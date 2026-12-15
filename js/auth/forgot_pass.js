@@ -1,0 +1,336 @@
+const requestCodeForm = document.getElementById('requestCodeForm');
+const resetPassForm = document.getElementById('resetPassForm');
+const fpEmailInput = document.getElementById('fpEmail');
+const fpCodeInput = document.getElementById('fpCode');
+const newPassInput = document.getElementById('newPassword');
+const confirmPassInput = document.getElementById('confirmNewPassword');
+const sendCodeBtn = document.getElementById('sendCodeBtn');
+const resetPassBtn = document.getElementById('resetPassBtn');
+const fpMessage = document.getElementById('fpMessage');
+const fpSubtitle = document.getElementById('fpSubtitle');
+const backToEmailBtn = document.getElementById('backToEmailBtn');
+const themeToggle = document.getElementById('themeToggle');
+
+const OFFLINE_RESET_STORAGE_KEY = 'leyeco_offline_reset_v1';
+let activeEmail = '';
+
+function showMessage(text, isError = false) {
+  if (!fpMessage) return;
+  fpMessage.textContent = text;
+  fpMessage.classList.remove('hidden', 'error');
+  if (isError) {
+    fpMessage.classList.add('error');
+  }
+}
+
+function hideMessage() {
+  if (!fpMessage) return;
+  fpMessage.classList.add('hidden');
+}
+
+function setButtonLoading(btn, isLoading, loadingText, idleText) {
+  if (!btn) return;
+  btn.disabled = isLoading;
+  (btn.querySelector('.auth-btn-label') || btn).textContent = isLoading ? loadingText : idleText;
+}
+
+const EYE_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+const EYE_OFF_ICON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
+
+document.querySelectorAll('.toggle-pass').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = document.getElementById(btn.dataset.target);
+    if (!input) return;
+    const isPassword = input.type === 'password';
+    input.type = isPassword ? 'text' : 'password';
+    btn.innerHTML = isPassword ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
+    btn.setAttribute('aria-label', isPassword ? 'Hide password' : 'Show password');
+  });
+});
+
+function getSavedTheme() {
+  return localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+}
+
+function applyTheme(theme) {
+  const normalized = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', normalized);
+  document.body.setAttribute('data-theme', normalized);
+  document.body.classList.toggle('light-mode', normalized === 'light');
+  document.body.classList.toggle('dark-mode', normalized === 'dark');
+
+  localStorage.setItem('leyeco_theme', normalized);
+  localStorage.setItem('theme', normalized);
+
+  if (themeToggle) {
+    themeToggle.textContent = normalized === 'dark' ? '☀️' : '🌙';
+    const label = normalized === 'dark' ? 'Light Mode' : 'Dark Mode';
+    themeToggle.setAttribute('aria-label', label);
+    themeToggle.setAttribute('title', label);
+  }
+}
+
+applyTheme(getSavedTheme());
+
+if (themeToggle) {
+  themeToggle.addEventListener('click', () => {
+    const current = document.body.getAttribute('data-theme') || 'light';
+    applyTheme(current === 'light' ? 'dark' : 'light');
+  });
+}
+
+function issueOfflineResetCode(email) {
+  const accounts = window.LeyecoAuthCrypto?.getLocalAccounts
+    ? window.LeyecoAuthCrypto.getLocalAccounts()
+    : [];
+  const hit = accounts.find((a) => String(a.email || '').toLowerCase() === email.toLowerCase());
+  if (!hit) {
+    return { ok: false, error: 'No account found for that email address.' };
+  }
+  const array = new Uint32Array(1);
+  if (window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(array);
+  } else {
+    array[0] = Math.floor(Math.random() * 900000);
+  }
+  const code = String(100000 + (array[0] % 900000));
+  const codeHash = window.LeyecoAuthCrypto ? window.LeyecoAuthCrypto.sha256Hex(`${email.toLowerCase()}::${code}`) : code;
+
+  sessionStorage.setItem(
+    OFFLINE_RESET_STORAGE_KEY,
+    JSON.stringify({
+      email: email.toLowerCase(),
+      codeHash,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+    })
+  );
+  return { ok: true, code };
+}
+
+function verifyAndApplyOfflineReset(email, code, newPassword) {
+  try {
+    const raw = sessionStorage.getItem(OFFLINE_RESET_STORAGE_KEY);
+    if (!raw) return { ok: false, error: 'No active reset request found. Please request a new code.' };
+    const record = JSON.parse(raw);
+    if (!record || record.email !== email.toLowerCase()) {
+      return { ok: false, error: 'Reset code does not match this email.' };
+    }
+    if (Date.now() > Number(record.expiresAt || 0)) {
+      sessionStorage.removeItem(OFFLINE_RESET_STORAGE_KEY);
+      return { ok: false, error: 'This reset code has expired. Please request a new code.' };
+    }
+    const checkHash = window.LeyecoAuthCrypto
+      ? window.LeyecoAuthCrypto.sha256Hex(`${email.toLowerCase()}::${code}`)
+      : code;
+    if (checkHash !== record.codeHash) {
+      return { ok: false, error: 'Invalid reset code. Please check the 6-digit code and try again.' };
+    }
+    const updated = window.LeyecoAuthCrypto?.updateAccountPasswordHash(email, newPassword);
+    if (!updated) {
+      return { ok: false, error: 'Account not found in local directory.' };
+    }
+    sessionStorage.removeItem(OFFLINE_RESET_STORAGE_KEY);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: 'Unable to complete offline password reset.' };
+  }
+}
+
+function transitionToStep2(email, displayMessage) {
+  activeEmail = email;
+  requestCodeForm?.classList.add('hidden');
+  resetPassForm?.classList.remove('hidden');
+  if (fpSubtitle) {
+    fpSubtitle.textContent = `Enter the 6-digit reset code for ${activeEmail} and set your new password.`;
+  }
+  showMessage(displayMessage);
+  fpCodeInput?.focus();
+}
+
+// Step 1: Request reset code
+if (requestCodeForm) {
+  requestCodeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideMessage();
+
+    const email = fpEmailInput ? fpEmailInput.value.trim() : '';
+    if (!email) {
+      showMessage('Please enter your email address.', true);
+      fpEmailInput?.focus();
+      return;
+    }
+
+    setButtonLoading(sendCodeBtn, true, 'Sending...', 'Send Reset Code');
+
+    try {
+      const res = await window.LeyecoData.fetch('auth/forgot_password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = await res.json();
+
+        if (!res.ok || !data.success) {
+          if (res.status >= 500) {
+            const localRes = issueOfflineResetCode(email);
+            if (!localRes.ok) {
+              showMessage(localRes.error, true);
+              return;
+            }
+            transitionToStep2(
+              email,
+              `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
+            );
+            return;
+          }
+          showMessage(data.error || 'Unable to generate password reset code.', true);
+          return;
+        }
+
+        const localDevCode = data.dev_reset_code || data.demo_code || '';
+        const codeNotice = localDevCode ? ` (Local XAMPP Reset Code: ${localDevCode})` : '';
+        transitionToStep2(email, (data.message || 'Reset code generated.') + codeNotice);
+        return;
+      }
+
+      const localRes = issueOfflineResetCode(email);
+      if (!localRes.ok) {
+        showMessage(localRes.error, true);
+        return;
+      }
+      transitionToStep2(
+        email,
+        `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
+      );
+    } catch (err) {
+      const localRes = issueOfflineResetCode(email);
+      if (!localRes.ok) {
+        showMessage(localRes.error, true);
+        return;
+      }
+      transitionToStep2(
+        email,
+        `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
+      );
+    } finally {
+      setButtonLoading(sendCodeBtn, false, 'Sending...', 'Send Reset Code');
+    }
+  });
+}
+
+// Back to Step 1
+if (backToEmailBtn) {
+  backToEmailBtn.addEventListener('click', () => {
+    hideMessage();
+    resetPassForm?.classList.add('hidden');
+    requestCodeForm?.classList.remove('hidden');
+    if (fpSubtitle) {
+      fpSubtitle.textContent = 'Enter your email to receive a password reset code.';
+    }
+    fpEmailInput?.focus();
+  });
+}
+
+// Step 2: Verify code & update password
+if (resetPassForm) {
+  resetPassForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideMessage();
+
+    const code = fpCodeInput ? fpCodeInput.value.trim() : '';
+    const newPassword = newPassInput ? newPassInput.value : '';
+    const confirmPassword = confirmPassInput ? confirmPassInput.value : '';
+
+    if (!code) {
+      showMessage('Please enter your 6-digit reset code.', true);
+      fpCodeInput?.focus();
+      return;
+    }
+
+    if (newPassword.length < 6) {
+      showMessage('New password must be at least 6 characters.', true);
+      newPassInput?.focus();
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      showMessage('New Password and Confirm New Password do not match.', true);
+      confirmPassInput?.focus();
+      return;
+    }
+
+    setButtonLoading(resetPassBtn, true, 'Updating...', 'Update Password');
+
+    try {
+      const res = await window.LeyecoData.fetch('auth/reset_password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: activeEmail,
+          code,
+          password: newPassword,
+        }),
+      });
+
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const data = await res.json();
+
+        if (!res.ok || !data.success) {
+          if (res.status >= 500) {
+            const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
+            if (!off.ok) {
+              showMessage(off.error, true);
+              return;
+            }
+            showMessage('Password updated successfully! Redirecting to Sign In...');
+            resetPassForm.reset();
+            setTimeout(() => {
+              window.location.href = './index.html';
+            }, 1300);
+            return;
+          }
+          showMessage(data.error || 'Unable to update password.', true);
+          return;
+        }
+
+        // Keep local SHA-256 hash cache synchronized with MySQL password update
+        window.LeyecoAuthCrypto?.updateAccountPasswordHash(activeEmail, newPassword);
+
+        showMessage(data.message || 'Password updated successfully! Redirecting to Sign In...');
+        resetPassForm.reset();
+        setTimeout(() => {
+          window.location.href = './index.html';
+        }, 1300);
+        return;
+      }
+
+      const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
+      if (!off.ok) {
+        showMessage(off.error, true);
+        return;
+      }
+      showMessage('Password updated successfully! Redirecting to Sign In...');
+      resetPassForm.reset();
+      setTimeout(() => {
+        window.location.href = './index.html';
+      }, 1300);
+    } catch (err) {
+      const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
+      if (!off.ok) {
+        showMessage(off.error, true);
+        return;
+      }
+      showMessage('Password updated successfully! Redirecting to Sign In...');
+      resetPassForm.reset();
+      setTimeout(() => {
+        window.location.href = './index.html';
+      }, 1300);
+    } finally {
+      setButtonLoading(resetPassBtn, false, 'Updating...', 'Update Password');
+    }
+  });
+}

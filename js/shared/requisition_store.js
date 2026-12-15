@@ -1,0 +1,3069 @@
+(function (global) {
+  'use strict';
+
+  const STORAGE_KEYS = {
+    REQUISITIONS: 'leyeco_requisitions',
+    USERS_SIGNATURES: 'leyeco_users_signatures',
+    CHANGE_REQUESTS: 'leyeco_sig_change_requests_v1',
+    SIG_HISTORY: 'leyeco_sig_history_v1',
+    CURRENT_USER: 'leyeco_current_user',
+    AOCS: 'leyeco_aocs_v1',
+    PURCHASE_ORDERS: 'leyeco_pos_v1',
+    ARCHIVE: 'leyeco_archive_v1',
+    NOTIFICATIONS: 'leyeco_notifications_v1',
+  };
+
+  /**
+   * Official FM-PUR-05 6-slot signatory workflow order.
+   */
+  const SIGNATORY_SLOTS = [
+    {
+      slotKey: 'requested_by',
+      stageName: 'Requestor',
+      boxTitle: 'Requested by:',
+      roleLabel: 'Name & Signature',
+    },
+    {
+      slotKey: 'recommending_approval',
+      stageName: 'Department Head',
+      boxTitle: 'Recommending Approval:',
+      roleLabel: 'Section Head/ Div. Head/Department Head',
+    },
+    {
+      slotKey: 'inventory_checked',
+      stageName: 'Warehouse Section Head',
+      boxTitle: 'Inventory Checked:',
+      roleLabel: 'Warehouse Head',
+    },
+    {
+      slotKey: 'budget_approved',
+      stageName: 'Budget Officer',
+      boxTitle: 'Budget Approved:',
+      roleLabel: 'Acctg. Div. Supervisor/Budget Officer',
+    },
+    {
+      slotKey: 'checked_by',
+      stageName: 'Auditor',
+      boxTitle: 'Checked by:',
+      roleLabel: 'Internal Auditor',
+    },
+    {
+      slotKey: 'approved_by',
+      stageName: 'General Manager',
+      boxTitle: 'Approved By:',
+      roleLabel: 'General Manager',
+    },
+  ];
+
+  const STAGE_FLOW = [
+    'Department Head',
+    'Warehouse Section Head',
+    'Budget Officer',
+    'Auditor',
+    'General Manager',
+    'BAC Canvassing',
+  ];
+
+  const ROLE_TO_SLOT = {
+    Requestor: 'requested_by',
+    'Department Head': 'recommending_approval',
+    'Warehouse Section Head': 'inventory_checked',
+    'Budget Officer': 'budget_approved',
+    Auditor: 'checked_by',
+    'General Manager': 'approved_by',
+  };
+
+  /**
+   * Generates a crisp transparent-background cursive SVG signature data URL
+   * so it floats cleanly right above the printed uppercase name on FM-PUR-05.
+   */
+  function makeSampleSignatureSvg(strokePath) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96" viewBox="0 0 320 96">
+      <path d="${strokePath}" fill="none" stroke="#0f172a" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`;
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+
+  const SAMPLE_SIGS = {
+    requestor: makeSampleSignatureSvg(
+      'M22,66 C38,20 58,24 52,68 C64,46 88,42 104,60 C120,76 144,30 168,54 C186,70 218,38 248,56 C272,68 292,46 304,50'
+    ),
+    deptHead: makeSampleSignatureSvg(
+      'M20,68 C38,16 56,22 50,72 C52,82 76,36 96,46 C112,56 100,76 122,66 C144,54 162,24 176,62 C192,76 226,42 258,54 C280,62 296,48 308,44'
+    ),
+    warehouse: makeSampleSignatureSvg(
+      'M18,64 C32,26 48,70 62,26 C74,66 94,24 110,64 C126,50 152,48 176,60 C200,72 232,34 264,54 C284,64 298,48 308,52'
+    ),
+    budgetOfficer: makeSampleSignatureSvg(
+      'M24,62 C44,14 66,22 54,68 C64,46 92,42 108,62 C122,78 146,30 168,50 C186,68 210,36 234,60 C260,72 286,46 306,54'
+    ),
+    budgetOfficerNew: makeSampleSignatureSvg(
+      'M20,66 C40,14 70,18 58,70 C70,38 100,42 118,62 C136,78 158,24 186,52 C204,68 232,30 258,60 C278,74 298,40 312,48'
+    ),
+    auditor: makeSampleSignatureSvg(
+      'M18,70 C32,18 52,24 58,68 C74,28 92,26 104,66 C118,46 146,50 170,62 C198,74 232,32 268,56 C290,68 302,44 312,52'
+    ),
+    gm: makeSampleSignatureSvg(
+      'M26,70 C50,14 72,18 78,68 C62,52 106,46 132,58 C158,70 176,28 200,60 C222,76 254,34 284,58 C298,68 308,44 314,50'
+    ),
+    bacSec: makeSampleSignatureSvg(
+      'M22,64 C36,24 58,20 56,66 C66,46 92,42 110,58 C132,74 162,28 190,56 C214,68 250,36 296,54'
+    ),
+    bacMem1: makeSampleSignatureSvg(
+      'M18,68 C40,18 62,28 54,68 C68,42 96,38 114,60 C138,76 170,28 206,58 C236,70 270,38 306,48'
+    ),
+    bacMem2: makeSampleSignatureSvg(
+      'M24,62 C44,18 68,26 60,64 C74,40 104,48 124,62 C150,74 182,30 220,56 C252,70 282,42 308,52'
+    ),
+    bacChair: makeSampleSignatureSvg(
+      'M20,70 C38,16 66,18 66,68 C82,38 112,34 134,58 C160,76 196,24 232,56 C262,74 288,36 312,48'
+    ),
+    purchaser: makeSampleSignatureSvg(
+      'M20,66 C42,20 62,24 58,64 C74,40 100,36 118,56 C140,74 174,26 208,54 C236,70 272,38 306,50'
+    ),
+  };
+
+  const BAC_COMMITTEE_SLOTS = [
+    { key: 'BAC Secretary', label: 'BAC Secretary / TWG', defaultName: 'Clarissa Lim' },
+    { key: 'BAC Member', label: 'BAC Committee Member 1', defaultName: 'Engr. Dennis Ramos' },
+    { key: 'BAC Member 2', label: 'BAC Committee Member 2', defaultName: 'Engr. Raul Santos' },
+    { key: 'BAC Chairperson', label: 'BAC Chairperson', defaultName: 'Atty. Sofia Gomez' },
+  ];
+
+  function formatNow() {
+    return new Date().toLocaleString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function formatDateOnly(dateObj = new Date()) {
+    return dateObj.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+    });
+  }
+
+  function createEmptySignatories(overrides = {}) {
+    const base = {
+      requested_by: {
+        name: '',
+        role_label: 'Name & Signature',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+      recommending_approval: {
+        name: 'Engr. Roberto Mendoza',
+        role_label: 'Section Head/ Div. Head/Department Head',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+      inventory_checked: {
+        name: 'Ramonito Villanueva',
+        role_label: 'Warehouse Head',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+      budget_approved: {
+        name: 'Elena Bautista',
+        role_label: 'Acctg. Div. Supervisor/Budget Officer',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+      checked_by: {
+        name: 'Atty. Marco Navarro',
+        role_label: 'Internal Auditor',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+      approved_by: {
+        name: 'Dir. Arturo Villanueva',
+        role_label: 'General Manager',
+        signature_data_url: null,
+        signed_at: null,
+        status: 'pending',
+      },
+    };
+
+    Object.keys(overrides).forEach((slotKey) => {
+      if (base[slotKey]) {
+        base[slotKey] = Object.assign({}, base[slotKey], overrides[slotKey]);
+      }
+    });
+
+    return base;
+  }
+
+  function defaultUsersSignatures() {
+    return {
+      'Department Head': {
+        key: 'Department Head',
+        fullName: 'Engr. Roberto Mendoza',
+        role: 'Department Head',
+        roleLabel: 'Section Head/ Div. Head/Department Head',
+        department: 'Engineering',
+        gender: 'male',
+        email: 'depthead@leyeco.com',
+        specimenSignature: null, // Null initially so First-Login modal showcases on dept_head.html
+        registeredAt: null,
+        simulateFirstLogin: false,
+      },
+      'Warehouse Section Head': {
+        key: 'Warehouse Section Head',
+        fullName: 'Ramonito Villanueva',
+        role: 'Warehouse Head',
+        roleLabel: 'Warehouse Head',
+        department: 'Warehouse',
+        gender: 'male',
+        email: 'warehouse@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.warehouse,
+        registeredAt: 'Nov 14, 2026, 09:45 AM',
+        simulateFirstLogin: false,
+      },
+      'Budget Officer': {
+        key: 'Budget Officer',
+        fullName: 'Elena Bautista',
+        role: 'Budget Officer',
+        roleLabel: 'Acctg. Div. Supervisor/Budget Officer',
+        department: 'Finance',
+        gender: 'female',
+        email: 'budget@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.budgetOfficer,
+        registeredAt: 'Nov 15, 2026, 09:10 AM',
+        simulateFirstLogin: false,
+      },
+      Auditor: {
+        key: 'Auditor',
+        fullName: 'Atty. Marco Navarro',
+        role: 'Auditor',
+        roleLabel: 'Internal Auditor',
+        department: 'Finance',
+        gender: 'male',
+        email: 'auditor@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.auditor,
+        registeredAt: 'Nov 16, 2026, 02:20 PM',
+        simulateFirstLogin: false,
+      },
+      'General Manager': {
+        key: 'General Manager',
+        fullName: 'Dir. Arturo Villanueva',
+        role: 'General Manager',
+        roleLabel: 'General Manager',
+        department: 'Administration',
+        gender: 'male',
+        email: 'gm@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.gm,
+        registeredAt: 'Nov 14, 2026, 08:30 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Secretary': {
+        key: 'BAC Secretary',
+        fullName: 'Clarissa Lim',
+        role: 'BAC Secretary',
+        roleLabel: 'BAC Secretary / TWG',
+        department: 'BAC',
+        gender: 'female',
+        email: 'bac@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacSec,
+        registeredAt: 'Nov 14, 2026, 08:40 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Member': {
+        key: 'BAC Member',
+        fullName: 'Engr. Dennis Ramos',
+        role: 'BAC Member',
+        roleLabel: 'BAC Committee Member 1',
+        department: 'BAC',
+        gender: 'male',
+        email: 'bacmember@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacMem1,
+        registeredAt: 'Nov 14, 2026, 08:45 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Member 2': {
+        key: 'BAC Member 2',
+        fullName: 'Engr. Raul Santos',
+        role: 'BAC Member 2',
+        roleLabel: 'BAC Committee Member 2',
+        department: 'BAC',
+        gender: 'male',
+        email: 'bacmember2@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacMem2,
+        registeredAt: 'Nov 14, 2026, 08:50 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Chairperson': {
+        key: 'BAC Chairperson',
+        fullName: 'Atty. Sofia Gomez',
+        role: 'BAC Chairperson',
+        roleLabel: 'BAC Chairperson',
+        department: 'BAC',
+        gender: 'female',
+        email: 'bacchair@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacChair,
+        registeredAt: 'Nov 14, 2026, 08:55 AM',
+        simulateFirstLogin: false,
+      },
+      Purchaser: {
+        key: 'Purchaser',
+        fullName: 'Lorna Mercado',
+        role: 'Purchaser',
+        roleLabel: 'Procurement Officer',
+        department: 'Procurement',
+        gender: 'female',
+        email: 'purchaser@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.purchaser,
+        registeredAt: 'Nov 14, 2026, 08:58 AM',
+        simulateFirstLogin: false,
+      },
+      'Warehouse Head': {
+        key: 'Warehouse Head',
+        fullName: 'Ramonito Villanueva',
+        role: 'Warehouse Head',
+        roleLabel: 'Warehouse Head',
+        department: 'Warehouse',
+        gender: 'male',
+        email: 'warehouse@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.warehouse,
+        registeredAt: 'Nov 14, 2026, 09:00 AM',
+        simulateFirstLogin: false,
+      },
+    };
+  }
+
+  function defaultRequisitions() {
+    return [
+      {
+        id: 101,
+        rf_control_no: 'RF-2026-001',
+        date: 'Dec 07, 2026',
+        department: 'Engineering',
+        requestor: 'Engr. Carlo Reyes',
+        purpose: 'Distribution line preventive maintenance and Feeder 3 conductor replacement',
+        current_stage: 'Department Head',
+        status: 'Pending Approval',
+        items: [
+          {
+            qty: 120,
+            unit: 'meter',
+            description: 'ACSR Conductor Wire #2 AWG',
+            est_unit_cost: 95,
+            warehouse_inventory: '',
+            balance_for_purchase: '',
+            remarks: 'Urgent line rehab',
+          },
+          {
+            qty: 20,
+            unit: 'pc',
+            description: 'Suspension Clamp Heavy Duty Aluminum',
+            est_unit_cost: 240,
+            warehouse_inventory: '',
+            balance_for_purchase: '',
+            remarks: 'Standard NEA spec',
+          },
+          {
+            qty: 15,
+            unit: 'pc',
+            description: 'Pin Insulator 15kV Porcelain',
+            est_unit_cost: 420,
+            warehouse_inventory: '',
+            balance_for_purchase: '',
+            remarks: 'Replacement spares',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Engr. Carlo Reyes',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 07, 2026, 09:15 AM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Engr. Carlo Reyes',
+            role: 'Requestor',
+            slotKey: 'requested_by',
+            action: 'Submitted & Signed',
+            remarks: 'Submitted official FM-PUR-05 requisition for Feeder 3 maintenance.',
+            timestamp: 'Dec 07, 2026, 09:15 AM',
+            signatureDataUrl: SAMPLE_SIGS.requestor,
+          },
+        ],
+      },
+      {
+        id: 102,
+        rf_control_no: 'RF-2026-002',
+        date: 'Dec 06, 2026',
+        department: 'Finance',
+        requestor: 'Ana Mae Cruz',
+        purpose: 'Monthly billing operations thermal receipt rolls and laser toner replenishment',
+        current_stage: 'Warehouse Section Head',
+        status: 'Pending Approval',
+        items: [
+          {
+            qty: 10,
+            unit: 'box',
+            description: 'Thermal Billing Roll 80mm x 70mm',
+            est_unit_cost: 850,
+            warehouse_inventory: '2 boxes',
+            balance_for_purchase: '8 boxes',
+            remarks: 'For main & area tellers',
+          },
+          {
+            qty: 3,
+            unit: 'pc',
+            description: 'Laser Toner Cartridge TN-2380 (Original)',
+            est_unit_cost: 3400,
+            warehouse_inventory: '0 pc',
+            balance_for_purchase: '3 pcs',
+            remarks: 'Billing printer backup',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Ana Mae Cruz',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 06, 2026, 01:40 PM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 06, 2026, 03:18 PM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Ana Mae Cruz',
+            role: 'Requestor',
+            slotKey: 'requested_by',
+            action: 'Submitted & Signed',
+            remarks: 'Submitted for Q4 billing cycle.',
+            timestamp: 'Dec 06, 2026, 01:40 PM',
+            signatureDataUrl: SAMPLE_SIGS.requestor,
+          },
+          {
+            approverName: 'Engr. Roberto Mendoza',
+            role: 'Department Head',
+            slotKey: 'recommending_approval',
+            action: 'Approved',
+            remarks: 'Verified urgent billing supplies requirement.',
+            timestamp: 'Dec 06, 2026, 03:18 PM',
+            signatureDataUrl: SAMPLE_SIGS.deptHead,
+          },
+        ],
+      },
+      {
+        id: 103,
+        rf_control_no: 'RF-2026-003',
+        date: 'Dec 05, 2026',
+        department: 'IT',
+        requestor: 'Kristine Salgado',
+        purpose: 'Uninterruptible Power Supply (UPS) units for SCADA substation monitoring terminals',
+        current_stage: 'Budget Officer',
+        status: 'Pending Approval',
+        items: [
+          {
+            qty: 3,
+            unit: 'unit',
+            description: 'Smart-UPS 1500VA / 1000W Pure Sinewave',
+            est_unit_cost: 14500,
+            warehouse_inventory: '0 unit',
+            balance_for_purchase: '3 units',
+            remarks: 'Critical SCADA uptime',
+          },
+          {
+            qty: 4,
+            unit: 'pc',
+            description: 'Heavy-Duty Surge Protector 6-Outlet',
+            est_unit_cost: 1250,
+            warehouse_inventory: '1 pc',
+            balance_for_purchase: '3 pcs',
+            remarks: 'Server rack protection',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Kristine Salgado',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 05, 2026, 10:12 AM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 05, 2026, 01:25 PM',
+            status: 'signed',
+          },
+          inventory_checked: {
+            name: 'Ramonito Villanueva',
+            signature_data_url: SAMPLE_SIGS.warehouse,
+            signed_at: 'Dec 05, 2026, 04:05 PM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Engr. Roberto Mendoza',
+            role: 'Department Head',
+            slotKey: 'recommending_approval',
+            action: 'Approved',
+            remarks: 'Endorsed for substation telemetry uptime.',
+            timestamp: 'Dec 05, 2026, 01:25 PM',
+            signatureDataUrl: SAMPLE_SIGS.deptHead,
+          },
+          {
+            approverName: 'Ramonito Villanueva',
+            role: 'Warehouse Section Head',
+            slotKey: 'inventory_checked',
+            action: 'Approved',
+            remarks: 'Checked stockroom: 0 UPS and 1 surge protector available.',
+            timestamp: 'Dec 05, 2026, 04:05 PM',
+            signatureDataUrl: SAMPLE_SIGS.warehouse,
+          },
+        ],
+      },
+      {
+        id: 104,
+        rf_control_no: 'RF-2026-004',
+        date: 'Dec 04, 2026',
+        department: 'Warehouse',
+        requestor: 'Juan Dela Cruz',
+        purpose: 'Dielectric PPE and safety equipment for distribution line maintenance crews',
+        current_stage: 'Auditor',
+        status: 'Pending Approval',
+        items: [
+          {
+            qty: 6,
+            unit: 'pair',
+            description: 'Dielectric Safety Boots (ASTM F2413)',
+            est_unit_cost: 2450,
+            warehouse_inventory: '0 pair',
+            balance_for_purchase: '6 pairs',
+            remarks: 'OSH compliance',
+          },
+          {
+            qty: 4,
+            unit: 'pair',
+            description: 'Insulated Lineman Rubber Gloves Class 2',
+            est_unit_cost: 3800,
+            warehouse_inventory: '0 pair',
+            balance_for_purchase: '4 pairs',
+            remarks: '17kV max use rating',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Juan Dela Cruz',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 04, 2026, 09:30 AM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 04, 2026, 11:45 AM',
+            status: 'signed',
+          },
+          inventory_checked: {
+            name: 'Ramonito Villanueva',
+            signature_data_url: SAMPLE_SIGS.warehouse,
+            signed_at: 'Dec 04, 2026, 02:10 PM',
+            status: 'signed',
+          },
+          budget_approved: {
+            name: 'Elena Bautista',
+            signature_data_url: SAMPLE_SIGS.budgetOfficer,
+            signed_at: 'Dec 05, 2026, 09:20 AM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Engr. Roberto Mendoza',
+            role: 'Department Head',
+            slotKey: 'recommending_approval',
+            action: 'Approved',
+            remarks: 'OSH compliance priority.',
+            timestamp: 'Dec 04, 2026, 11:45 AM',
+            signatureDataUrl: SAMPLE_SIGS.deptHead,
+          },
+          {
+            approverName: 'Ramonito Villanueva',
+            role: 'Warehouse Section Head',
+            slotKey: 'inventory_checked',
+            action: 'Approved',
+            remarks: 'Zero stock on hand; full quantity for purchase.',
+            timestamp: 'Dec 04, 2026, 02:10 PM',
+            signatureDataUrl: SAMPLE_SIGS.warehouse,
+          },
+          {
+            approverName: 'Elena Bautista',
+            role: 'Budget Officer',
+            slotKey: 'budget_approved',
+            action: 'Approved',
+            remarks: 'Charged to Safety & Welfare budget code 510-04.',
+            timestamp: 'Dec 05, 2026, 09:20 AM',
+            signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
+          },
+        ],
+      },
+      {
+        id: 105,
+        rf_control_no: 'RF-2026-005',
+        date: 'Dec 03, 2026',
+        department: 'Administration',
+        requestor: 'Juan Dela Cruz',
+        purpose: 'Annual substation transformer oil dielectric testing & filtration kit',
+        current_stage: 'General Manager',
+        status: 'Pending Approval',
+        items: [
+          {
+            qty: 2,
+            unit: 'drum',
+            description: 'Inhibited Insulating Transformer Oil (200L)',
+            est_unit_cost: 28500,
+            warehouse_inventory: '0 drum',
+            balance_for_purchase: '2 drums',
+            remarks: 'IEC 60296 compliant',
+          },
+          {
+            qty: 1,
+            unit: 'set',
+            description: 'Oil Sampling Syringe & Test Bottle Kit',
+            est_unit_cost: 6400,
+            warehouse_inventory: '0 set',
+            balance_for_purchase: '1 set',
+            remarks: 'For Tunga Substation',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Juan Dela Cruz',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 03, 2026, 08:50 AM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 03, 2026, 10:30 AM',
+            status: 'signed',
+          },
+          inventory_checked: {
+            name: 'Ramonito Villanueva',
+            signature_data_url: SAMPLE_SIGS.warehouse,
+            signed_at: 'Dec 03, 2026, 01:45 PM',
+            status: 'signed',
+          },
+          budget_approved: {
+            name: 'Elena Bautista',
+            signature_data_url: SAMPLE_SIGS.budgetOfficer,
+            signed_at: 'Dec 04, 2026, 09:15 AM',
+            status: 'signed',
+          },
+          checked_by: {
+            name: 'Atty. Marco Navarro',
+            signature_data_url: SAMPLE_SIGS.auditor,
+            signed_at: 'Dec 05, 2026, 03:40 PM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Engr. Roberto Mendoza',
+            role: 'Department Head',
+            slotKey: 'recommending_approval',
+            action: 'Approved',
+            remarks: 'Scheduled substation PM.',
+            timestamp: 'Dec 03, 2026, 10:30 AM',
+            signatureDataUrl: SAMPLE_SIGS.deptHead,
+          },
+          {
+            approverName: 'Ramonito Villanueva',
+            role: 'Warehouse Section Head',
+            slotKey: 'inventory_checked',
+            action: 'Approved',
+            remarks: 'Verified no drums remaining in warehouse.',
+            timestamp: 'Dec 03, 2026, 01:45 PM',
+            signatureDataUrl: SAMPLE_SIGS.warehouse,
+          },
+          {
+            approverName: 'Elena Bautista',
+            role: 'Budget Officer',
+            slotKey: 'budget_approved',
+            action: 'Approved',
+            remarks: 'Covered under Substation Maintenance CapEx.',
+            timestamp: 'Dec 04, 2026, 09:15 AM',
+            signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
+          },
+          {
+            approverName: 'Atty. Marco Navarro',
+            role: 'Auditor',
+            slotKey: 'checked_by',
+            action: 'Approved',
+            remarks: 'Pricing and technical specs verified compliant.',
+            timestamp: 'Dec 05, 2026, 03:40 PM',
+            signatureDataUrl: SAMPLE_SIGS.auditor,
+          },
+        ],
+      },
+      {
+        id: 106,
+        rf_control_no: 'RF-2026-006',
+        date: 'Dec 02, 2026',
+        department: 'Engineering',
+        requestor: 'Juan Dela Cruz',
+        purpose: 'Feeder 2 pole line hardware & primary distribution conductor expansion',
+        current_stage: 'BAC Canvassing',
+        status: 'Approved',
+        items: [
+          {
+            qty: 120,
+            unit: 'meter',
+            description: 'ACSR Conductor Wire #2 AWG',
+            est_unit_cost: 95,
+            warehouse_inventory: '0 meter',
+            balance_for_purchase: '120 meters',
+            remarks: 'Approved for BAC canvass',
+          },
+          {
+            qty: 20,
+            unit: 'pc',
+            description: 'Suspension Clamp Heavy Duty Aluminum',
+            est_unit_cost: 240,
+            warehouse_inventory: '0 pc',
+            balance_for_purchase: '20 pcs',
+            remarks: 'Standard NEA spec',
+          },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Juan Dela Cruz',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 02, 2026, 08:30 AM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 02, 2026, 10:15 AM',
+            status: 'signed',
+          },
+          inventory_checked: {
+            name: 'Ramonito Villanueva',
+            signature_data_url: SAMPLE_SIGS.warehouse,
+            signed_at: 'Dec 02, 2026, 01:20 PM',
+            status: 'signed',
+          },
+          budget_approved: {
+            name: 'Elena Bautista',
+            signature_data_url: SAMPLE_SIGS.budgetOfficer,
+            signed_at: 'Dec 02, 2026, 03:40 PM',
+            status: 'signed',
+          },
+          checked_by: {
+            name: 'Atty. Marco Navarro',
+            signature_data_url: SAMPLE_SIGS.auditor,
+            signed_at: 'Dec 03, 2026, 09:05 AM',
+            status: 'signed',
+          },
+          approved_by: {
+            name: 'Dir. Arturo Villanueva',
+            signature_data_url: SAMPLE_SIGS.gm,
+            signed_at: 'Dec 03, 2026, 11:10 AM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Juan Dela Cruz',
+            role: 'Requestor',
+            slotKey: 'requested_by',
+            action: 'Submitted & Signed',
+            remarks: 'Submitted for Feeder 2 expansion.',
+            timestamp: 'Dec 02, 2026, 08:30 AM',
+            signatureDataUrl: SAMPLE_SIGS.requestor,
+          },
+          {
+            approverName: 'Dir. Arturo Villanueva',
+            role: 'General Manager',
+            slotKey: 'approved_by',
+            action: 'Final Approved',
+            remarks: 'Approved for BAC canvassing & AOC processing.',
+            timestamp: 'Dec 03, 2026, 11:10 AM',
+            signatureDataUrl: SAMPLE_SIGS.gm,
+          },
+        ],
+      },
+    ];
+  }
+
+  function defaultChangeRequests() {
+    return [
+      {
+        id: 1,
+        roleKey: 'Budget Officer',
+        approverName: 'Elena Bautista',
+        role: 'Budget Officer',
+        department: 'Finance',
+        currentSignature: SAMPLE_SIGS.budgetOfficer,
+        proposedName: 'Elena Bautista-Cruz',
+        proposedSignature: SAMPLE_SIGS.budgetOfficerNew,
+        reason: 'Updated legal surname following civil registry update.',
+        status: 'pending',
+        submittedAt: 'Dec 07, 2026, 04:30 PM',
+        reviewedAt: null,
+      },
+    ];
+  }
+
+  function defaultSigHistory() {
+    return [
+      {
+        id: 1,
+        roleKey: 'General Manager',
+        approverName: 'Dir. Arturo Villanueva',
+        role: 'General Manager',
+        department: 'Administration',
+        signatureDataUrl: SAMPLE_SIGS.gm,
+        status: 'Active',
+        reason: 'Initial signature registration upon onboarding',
+        timestamp: 'Nov 14, 2026, 08:30 AM',
+      },
+      {
+        id: 2,
+        roleKey: 'Warehouse Section Head',
+        approverName: 'Ramonito Villanueva',
+        role: 'Warehouse Head',
+        department: 'Warehouse',
+        signatureDataUrl: SAMPLE_SIGS.warehouse,
+        status: 'Active',
+        reason: 'Initial signature registration upon onboarding',
+        timestamp: 'Nov 14, 2026, 09:45 AM',
+      },
+      {
+        id: 3,
+        roleKey: 'Budget Officer',
+        approverName: 'Elena Bautista',
+        role: 'Budget Officer',
+        department: 'Finance',
+        signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
+        status: 'Active',
+        reason: 'Initial signature registration upon onboarding',
+        timestamp: 'Nov 15, 2026, 09:10 AM',
+      },
+      {
+        id: 4,
+        roleKey: 'Auditor',
+        approverName: 'Atty. Marco Navarro',
+        role: 'Auditor',
+        department: 'Finance',
+        signatureDataUrl: SAMPLE_SIGS.auditor,
+        status: 'Active',
+        reason: 'Initial signature registration upon onboarding',
+        timestamp: 'Nov 16, 2026, 02:20 PM',
+      },
+    ];
+  }
+
+  function readJson(key, fallbackFactory) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) {
+        const initial = fallbackFactory();
+        localStorage.setItem(key, JSON.stringify(initial));
+        return initial;
+      }
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallbackFactory();
+    }
+  }
+
+  function writeJson(key, value) {
+    localStorage.setItem(key, JSON.stringify(value));
+  }
+
+  /* --------------------------------------------------------------------------
+   * MySQL + PHP Backend Sync Engine (`php/api/*.php`) with In-Tab Subscribers
+   * ----------------------------------------------------------------------- */
+  const inTabSubscribers = new Set();
+  const quoteCellTimers = {};
+  let serverHydrated = false;
+  let syncPromise = null;
+  let lastFocusSyncAt = 0;
+
+  function notifyStoreListeners(changedKey = null) {
+    inTabSubscribers.forEach((cb) => {
+      try {
+        cb(changedKey);
+      } catch (err) {
+        // ignore listener error
+      }
+    });
+    global.LeyecoUserPopover?.refreshNotifications?.();
+    global.dispatchEvent(new CustomEvent('leyeco:store-synced', { detail: { key: changedKey } }));
+  }
+
+  function applyServerPayload(data) {
+    if (!data || typeof data !== 'object') return;
+    let touched = false;
+
+    if (data.profiles && typeof data.profiles === 'object') {
+      writeJson(STORAGE_KEYS.USERS_SIGNATURES, data.profiles);
+      touched = true;
+    }
+    if (Array.isArray(data.requisitions)) {
+      writeJson(STORAGE_KEYS.REQUISITIONS, data.requisitions);
+      touched = true;
+    }
+    if (Array.isArray(data.changeRequests)) {
+      writeJson(STORAGE_KEYS.CHANGE_REQUESTS, data.changeRequests);
+      touched = true;
+    }
+    if (Array.isArray(data.sigHistory)) {
+      writeJson(STORAGE_KEYS.SIG_HISTORY, data.sigHistory);
+      touched = true;
+    }
+    if (Array.isArray(data.aocs)) {
+      writeJson(STORAGE_KEYS.AOCS, data.aocs);
+      touched = true;
+    }
+    if (Array.isArray(data.purchaseOrders)) {
+      writeJson(STORAGE_KEYS.PURCHASE_ORDERS, data.purchaseOrders);
+      touched = true;
+    }
+    if (Array.isArray(data.archive)) {
+      writeJson(STORAGE_KEYS.ARCHIVE, data.archive);
+      touched = true;
+    }
+    if (Array.isArray(data.notifications)) {
+      writeJson(STORAGE_KEYS.NOTIFICATIONS, data.notifications);
+      touched = true;
+    }
+
+    if (touched) {
+      serverHydrated = true;
+      notifyStoreListeners(null);
+    }
+  }
+
+  function handleUnauthorizedResponse(status, data) {
+    if (status === 401) {
+      try {
+        const cur = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
+        if (cur && cur.authSource === 'local_offline') return;
+      } catch (e) {
+        // ignore
+      }
+      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+      window.location.replace((data && data.redirect) || '../auth/index.html?auth=expired');
+    } else if (status === 403 && data && data.authorized === false && data.redirect) {
+      window.location.replace(data.redirect);
+    }
+  }
+
+  async function apiPost(endpoint, payload) {
+    try {
+      const route = `api/${String(endpoint || '').replace(/\.php$/i, '')}`;
+      const res = await global.LeyecoData.fetch(route, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) return null;
+      const data = await res.json();
+      if (res.status === 401 || res.status === 403) {
+        handleUnauthorizedResponse(res.status, data);
+        return null;
+      }
+      if (res.ok && data && data.success) {
+        applyServerPayload(data);
+        return data;
+      }
+    } catch (err) {
+      // Offline localStorage mode continues cleanly
+    }
+    return null;
+  }
+
+  async function syncFromServer() {
+    if (syncPromise) return syncPromise;
+    syncPromise = (async () => {
+      try {
+        const res = await global.LeyecoData.fetch('api/state', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return false;
+        const data = await res.json();
+        if (res.status === 401 || res.status === 403) {
+          handleUnauthorizedResponse(res.status, data);
+          return false;
+        }
+        if (res.ok && data && data.success) {
+          applyServerPayload(data);
+          return true;
+        }
+      } catch (err) {
+        // Server offline
+      } finally {
+        syncPromise = null;
+      }
+      return false;
+    })();
+    return syncPromise;
+  }
+
+  function pushCloud(taskFn) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || typeof taskFn !== 'function') return;
+    Promise.resolve(sdk.ready)
+      .then(() => {
+        if (!sdk.isSignedIn()) return;
+        return taskFn(sdk);
+      })
+      .catch((err) => {
+        console.error('Cloud sync error:', err);
+      });
+  }
+
+  function startCloudLiveSyncIfSignedIn() {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || !sdk.isSignedIn()) return;
+    let activeUser = null;
+    try {
+      activeUser = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
+    } catch (e) {
+      activeUser = null;
+    }
+    sdk.startLiveSync(activeUser, (partial) => {
+      if (!partial) return;
+      const merged = {};
+      if (partial.profiles && Object.keys(partial.profiles).length) {
+        merged.profiles = Object.assign({}, getProfiles(), partial.profiles);
+      }
+      if (Array.isArray(partial.requisitions) && partial.requisitions.length) {
+        merged.requisitions = partial.requisitions;
+      }
+      if (Array.isArray(partial.changeRequests) && partial.changeRequests.length) {
+        merged.changeRequests = partial.changeRequests;
+      }
+      if (Array.isArray(partial.notifications) && partial.notifications.length) {
+        merged.notifications = partial.notifications;
+      }
+      if (Object.keys(merged).length) {
+        applyServerPayload(merged);
+      }
+    });
+  }
+
+  function computeRequisitionTotal(req) {
+    return (req?.items || []).reduce((sum, item) => {
+      const qty = Number(item.qty ?? 0);
+      const cost = Number(item.est_unit_cost ?? item.cost ?? 0);
+      return sum + qty * cost;
+    }, 0);
+  }
+
+  /* --------------------------------------------------------------------------
+   * Users & Signatures Registry (`leyeco_users_signatures`)
+   * ----------------------------------------------------------------------- */
+  function getProfiles() {
+    const stored = readJson(STORAGE_KEYS.USERS_SIGNATURES, defaultUsersSignatures);
+    const defaults = defaultUsersSignatures();
+    let changed = false;
+    Object.keys(defaults).forEach((k) => {
+      if (!stored[k]) {
+        stored[k] = defaults[k];
+        changed = true;
+      } else if (!stored[k].gender && defaults[k].gender) {
+        stored[k].gender = defaults[k].gender;
+        changed = true;
+      }
+    });
+    if (changed) writeJson(STORAGE_KEYS.USERS_SIGNATURES, stored);
+    return stored;
+  }
+
+  function getProfile(roleKey) {
+    const profiles = getProfiles();
+    if (!profiles[roleKey]) {
+      profiles[roleKey] = {
+        key: roleKey,
+        fullName: roleKey,
+        role: roleKey,
+        roleLabel: roleKey,
+        department: 'Administration',
+        email: '',
+        specimenSignature: null,
+        registeredAt: null,
+        simulateFirstLogin: false,
+      };
+      writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
+    }
+
+    const baseProfile = Object.assign({}, profiles[roleKey]);
+    try {
+      const current = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
+      if (current && current.role === roleKey) {
+        if (current.full_name && !baseProfile.nameOverridden) {
+          baseProfile.fullName = current.full_name;
+        }
+        if (current.gender === 'female' || current.gender === 'male') {
+          baseProfile.gender = current.gender;
+        }
+        if (current.email) {
+          baseProfile.email = current.email;
+        }
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    return baseProfile;
+  }
+
+  function saveProfile(roleKey, updates, options = {}) {
+    const profiles = getProfiles();
+    profiles[roleKey] = Object.assign({}, getProfile(roleKey), updates);
+    writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
+    if (!options.skipRemote) {
+      apiPost('signatures.php', { action: 'save_profile', roleKey, updates });
+      pushCloud((sdk) => sdk.upsertApproverProfile(roleKey, profiles[roleKey]));
+    }
+    return profiles[roleKey];
+  }
+
+  function registerInitialSignature(roleKey, signatureDataUrl) {
+    const profile = saveProfile(
+      roleKey,
+      {
+        specimenSignature: signatureDataUrl,
+        registeredAt: formatNow(),
+        simulateFirstLogin: false,
+      },
+      { skipRemote: true }
+    );
+
+    const history = getSigHistory();
+    history.forEach((item) => {
+      if (item.roleKey === roleKey && item.status === 'Active') {
+        item.status = 'Archived';
+      }
+    });
+    const newEntry = {
+      id: Date.now(),
+      roleKey,
+      approverName: profile.fullName,
+      role: profile.role,
+      department: profile.department,
+      signatureDataUrl,
+      status: 'Active',
+      reason: 'Initial First-Login Signature Registration',
+      timestamp: formatNow(),
+    };
+    history.unshift(newEntry);
+    writeJson(STORAGE_KEYS.SIG_HISTORY, history);
+    apiPost('signatures.php', { action: 'register_initial', roleKey, signatureDataUrl });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.upsertApproverProfile(roleKey, profile),
+        sdk.createSignatureHistory(newEntry),
+      ])
+    );
+    return profile;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Requisitions CRUD (`leyeco_requisitions`)
+   * ----------------------------------------------------------------------- */
+  function getRequisitions() {
+    const list = readJson(STORAGE_KEYS.REQUISITIONS, defaultRequisitions);
+    if (!serverHydrated) {
+      const has106 = list.some((r) => Number(r.id) === 106 || r.rf_control_no === 'RF-2026-006');
+      if (!has106) {
+        const seed106 = defaultRequisitions().find((r) => Number(r.id) === 106);
+        if (seed106) {
+          list.push(seed106);
+          writeJson(STORAGE_KEYS.REQUISITIONS, list);
+        }
+      }
+    }
+    return list;
+  }
+
+  function saveRequisitions(list) {
+    writeJson(STORAGE_KEYS.REQUISITIONS, list);
+  }
+
+  function getRequisitionById(id) {
+    return getRequisitions().find((r) => Number(r.id) === Number(id)) || null;
+  }
+
+  function createRequisition({
+    requestorName,
+    department,
+    purpose,
+    items,
+    signatureDataUrl,
+    submittedByRole = null,
+  }) {
+    const list = getRequisitions();
+    const year = new Date().getFullYear();
+    const nextSeq = list.length + 1;
+    const rfControlNo = `RF-${year}-${String(nextSeq).padStart(3, '0')}`;
+    const nowText = formatNow();
+
+    const profiles = getProfiles();
+    const cleanItems = (items || []).map((item) => ({
+      qty: Number(item.qty || 1),
+      unit: (item.unit || '').trim(),
+      description: (item.description || item.desc || '').trim(),
+      est_unit_cost: Number(item.est_unit_cost ?? item.cost ?? 0),
+      warehouse_inventory: (item.warehouse_inventory || '').trim(),
+      balance_for_purchase: (item.balance_for_purchase || '').trim(),
+      remarks: (item.remarks || '').trim(),
+    }));
+
+    let currentUser = null;
+    try {
+      currentUser = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
+    } catch (e) {
+      currentUser = null;
+    }
+
+    const newReq = {
+      id: Date.now(),
+      rf_control_no: rfControlNo,
+      date: formatDateOnly(),
+      department,
+      requestor: requestorName,
+      requestor_email: currentUser?.email || '',
+      created_by_id: currentUser?.id || null,
+      submitted_by_role: submittedByRole || null,
+      purpose,
+      current_stage: 'Department Head',
+      status: 'Pending Approval',
+      items: cleanItems,
+      signatories: createEmptySignatories({
+        requested_by: {
+          name: requestorName,
+          signature_data_url: signatureDataUrl,
+          signed_at: nowText,
+          status: 'signed',
+        },
+        recommending_approval: {
+          name: profiles['Department Head']?.fullName || 'Engr. Roberto Mendoza',
+        },
+        inventory_checked: {
+          name: profiles['Warehouse Section Head']?.fullName || 'Ramonito Villanueva',
+        },
+        budget_approved: {
+          name: profiles['Budget Officer']?.fullName || 'Elena Bautista',
+        },
+        checked_by: {
+          name: profiles['Auditor']?.fullName || 'Atty. Marco Navarro',
+        },
+        approved_by: {
+          name: profiles['General Manager']?.fullName || 'Dir. Arturo Villanueva',
+        },
+      }),
+      approval_history: [
+        {
+          approverName: requestorName,
+          role: 'Requestor',
+          slotKey: 'requested_by',
+          action: 'Submitted & Signed',
+          remarks: 'Requisition submitted via FM-PUR-05.',
+          timestamp: nowText,
+          signatureDataUrl,
+        },
+      ],
+    };
+
+    list.unshift(newReq);
+    saveRequisitions(list);
+    const createdNotif = addNotification(
+      {
+        targetRole: 'Department Head',
+        title: `New Requisition ${rfControlNo}`,
+        message: `${requestorName} (${department}) submitted FM-PUR-05 awaiting Department Head signature.`,
+        type: 'requisition',
+        ref: rfControlNo,
+      },
+      { skipRemote: true }
+    );
+    apiPost('requisitions.php', {
+      action: 'create',
+      requestorName,
+      department,
+      purpose,
+      items: cleanItems,
+      signatureDataUrl,
+      submittedByRole,
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.saveRequisition(newReq, 'create'),
+        sdk.createNotification(createdNotif),
+      ])
+    );
+    return newReq;
+  }
+
+  function approveAndSignRequisition({ reqId, roleKey, signatureDataUrl, remarks, updatedItems }) {
+    const list = getRequisitions();
+    const req = list.find((r) => Number(r.id) === Number(reqId));
+    if (!req) return null;
+
+    const profile = getProfile(roleKey);
+    const slotKey = ROLE_TO_SLOT[roleKey];
+    const nowText = formatNow();
+    const isFinal = roleKey === 'General Manager';
+    const nextStageIdx = STAGE_FLOW.indexOf(roleKey) + 1;
+    const nextStage = STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+
+    if (Array.isArray(updatedItems) && updatedItems.length === req.items.length) {
+      req.items = req.items.map((item, idx) =>
+        Object.assign({}, item, {
+          warehouse_inventory: updatedItems[idx].warehouse_inventory ?? item.warehouse_inventory,
+          balance_for_purchase: updatedItems[idx].balance_for_purchase ?? item.balance_for_purchase,
+          remarks: updatedItems[idx].remarks ?? item.remarks,
+        })
+      );
+    }
+
+    if (!req.signatories) req.signatories = createEmptySignatories();
+    if (slotKey && req.signatories[slotKey]) {
+      req.signatories[slotKey] = Object.assign({}, req.signatories[slotKey], {
+        name: profile.fullName,
+        signature_data_url: signatureDataUrl,
+        signed_at: nowText,
+        status: 'signed',
+      });
+    }
+
+    req.approval_history = req.approval_history || [];
+    req.approval_history.push({
+      approverName: profile.fullName,
+      role: roleKey,
+      slotKey,
+      action: isFinal ? 'Final Approved' : 'Approved',
+      remarks:
+        (remarks || '').trim() ||
+        (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${nextStage}.`),
+      timestamp: nowText,
+      signatureDataUrl,
+    });
+
+    req.current_stage = nextStage;
+    if (isFinal) {
+      req.status = 'Approved';
+    }
+
+    saveRequisitions(list);
+    const notifStage = addNotification(
+      {
+        targetRole: nextStage,
+        title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${roleKey})`,
+        message: isFinal
+          ? `${profile.fullName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+          : `${profile.fullName} (${roleKey}) signed ${req.rf_control_no}. Forwarded to ${nextStage}.`,
+        type: 'signature',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true }
+    );
+    const notifReq = addNotification(
+      {
+        targetRole: 'Requestor',
+        title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${roleKey}`,
+        message: isFinal
+          ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
+          : `Your requisition ${req.rf_control_no} was approved by ${profile.fullName} (${roleKey}).`,
+        type: 'signature',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true }
+    );
+    apiPost('requisitions.php', {
+      action: 'approve',
+      reqId: req.id,
+      controlNo: req.rf_control_no,
+      roleKey,
+      signatureDataUrl,
+      remarks,
+      updatedItems,
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.saveRequisition(req, 'approve'),
+        sdk.createNotification(notifStage),
+        sdk.createNotification(notifReq),
+      ])
+    );
+    return req;
+  }
+
+  function disapproveRequisition({ reqId, roleKey, remarks }) {
+    const list = getRequisitions();
+    const req = list.find((r) => Number(r.id) === Number(reqId));
+    if (!req) return null;
+
+    const profile = getProfile(roleKey);
+    const slotKey = ROLE_TO_SLOT[roleKey];
+    const nowText = formatNow();
+
+    if (!req.signatories) req.signatories = createEmptySignatories();
+    if (slotKey && req.signatories[slotKey]) {
+      req.signatories[slotKey] = Object.assign({}, req.signatories[slotKey], {
+        name: profile.fullName,
+        signature_data_url: null,
+        signed_at: nowText,
+        status: 'disapproved',
+      });
+    }
+
+    req.approval_history = req.approval_history || [];
+    req.approval_history.push({
+      approverName: profile.fullName,
+      role: roleKey,
+      slotKey,
+      action: 'Disapproved & Returned',
+      remarks: (remarks || '').trim(),
+      timestamp: nowText,
+      signatureDataUrl: null,
+    });
+
+    req.status = 'Returned';
+    req.current_stage = 'Returned to Requestor';
+
+    saveRequisitions(list);
+    const retNotif = addNotification(
+      {
+        targetRole: 'Requestor',
+        title: `${req.rf_control_no} Disapproved / Returned`,
+        message: `${profile.fullName} (${roleKey}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
+        type: 'warning',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true }
+    );
+    apiPost('requisitions.php', {
+      action: 'disapprove',
+      reqId: req.id,
+      controlNo: req.rf_control_no,
+      roleKey,
+      remarks,
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.saveRequisition(req, 'disapprove'),
+        sdk.createNotification(retNotif),
+      ])
+    );
+    return req;
+  }
+
+  function resubmitRequisition({ reqId, requestorName, department, purpose, items, signatureDataUrl }) {
+    const list = getRequisitions();
+    const req = list.find((r) => Number(r.id) === Number(reqId));
+    if (!req) return null;
+
+    const nowText = formatNow();
+    const profiles = getProfiles();
+    const cleanItems = (items || []).map((item) => ({
+      qty: Number(item.qty || 1),
+      unit: (item.unit || '').trim(),
+      description: (item.description || item.desc || '').trim(),
+      est_unit_cost: Number(item.est_unit_cost ?? item.cost ?? 0),
+      warehouse_inventory: '',
+      balance_for_purchase: '',
+      remarks: (item.remarks || '').trim(),
+    }));
+
+    req.date = formatDateOnly();
+    req.requestor = requestorName || req.requestor;
+    req.department = department || req.department;
+    req.purpose = purpose;
+    req.items = cleanItems;
+    req.current_stage = 'Department Head';
+    req.status = 'Pending Approval';
+    req.signatories = createEmptySignatories({
+      requested_by: {
+        name: req.requestor,
+        signature_data_url: signatureDataUrl,
+        signed_at: nowText,
+        status: 'signed',
+      },
+      recommending_approval: {
+        name: profiles['Department Head']?.fullName || 'Engr. Roberto Mendoza',
+      },
+      inventory_checked: {
+        name: profiles['Warehouse Section Head']?.fullName || 'Ramonito Villanueva',
+      },
+      budget_approved: {
+        name: profiles['Budget Officer']?.fullName || 'Elena Bautista',
+      },
+      checked_by: {
+        name: profiles['Auditor']?.fullName || 'Atty. Marco Navarro',
+      },
+      approved_by: {
+        name: profiles['General Manager']?.fullName || 'Dir. Arturo Villanueva',
+      },
+    });
+
+    req.approval_history = req.approval_history || [];
+    req.approval_history.push({
+      approverName: req.requestor,
+      role: 'Requestor',
+      slotKey: 'requested_by',
+      action: 'Revised & Resubmitted',
+      remarks: 'Updated items/purpose and re-signed FM-PUR-05 for Department Head review.',
+      timestamp: nowText,
+      signatureDataUrl,
+    });
+
+    saveRequisitions(list);
+    const resubNotif = addNotification(
+      {
+        targetRole: 'Department Head',
+        title: `Resubmitted Requisition ${req.rf_control_no}`,
+        message: `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no} for Department Head approval.`,
+        type: 'requisition',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true }
+    );
+    apiPost('requisitions.php', {
+      action: 'resubmit',
+      reqId: req.id,
+      controlNo: req.rf_control_no,
+      requestorName: req.requestor,
+      department: req.department,
+      purpose,
+      items: cleanItems,
+      signatureDataUrl,
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.saveRequisition(req, 'resubmit'),
+        sdk.createNotification(resubNotif),
+      ])
+    );
+    return req;
+  }
+
+  function cancelRequisition({ reqId, remarks = 'Withdrawn / cancelled by requestor.' }) {
+    const list = getRequisitions();
+    const req = list.find((r) => Number(r.id) === Number(reqId));
+    if (!req) return null;
+
+    const nowText = formatNow();
+    req.status = 'Cancelled';
+    req.current_stage = 'Cancelled by Requestor';
+    req.approval_history = req.approval_history || [];
+    req.approval_history.push({
+      approverName: req.requestor,
+      role: 'Requestor',
+      slotKey: null,
+      action: 'Cancelled / Withdrawn',
+      remarks: (remarks || '').trim() || 'Withdrawn / cancelled by requestor.',
+      timestamp: nowText,
+      signatureDataUrl: null,
+    });
+
+    saveRequisitions(list);
+    apiPost('requisitions.php', {
+      action: 'cancel',
+      reqId: req.id,
+      controlNo: req.rf_control_no,
+      remarks: (remarks || '').trim(),
+    });
+    pushCloud((sdk) => sdk.saveRequisition(req, 'cancel'));
+    return req;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Change Requests & Signature Audit History
+   * ----------------------------------------------------------------------- */
+  function getChangeRequests() {
+    return readJson(STORAGE_KEYS.CHANGE_REQUESTS, defaultChangeRequests);
+  }
+
+  function submitChangeRequest({ roleKey, approverName, department, proposedName, reason, proposedSignature }) {
+    const profile = getProfile(roleKey);
+    const list = getChangeRequests();
+    const request = {
+      id: Date.now(),
+      roleKey,
+      approverName: approverName || profile.fullName,
+      role: profile.role || roleKey,
+      department: department || profile.department,
+      currentSignature: profile.specimenSignature || null,
+      proposedName: (proposedName || '').trim(),
+      proposedSignature,
+      reason: reason.trim(),
+      status: 'pending',
+      submittedAt: formatNow(),
+      reviewedAt: null,
+    };
+    list.unshift(request);
+    writeJson(STORAGE_KEYS.CHANGE_REQUESTS, list);
+    const sigNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: 'Signature Change Request',
+        message: `${request.approverName} (${String(request.role || '').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head')}) requested a signature/name update.`,
+        type: 'signature',
+        ref: String(request.id),
+      },
+      { skipRemote: true }
+    );
+    apiPost('signatures.php', {
+      action: 'submit_change',
+      roleKey,
+      approverName: request.approverName,
+      department: request.department,
+      proposedName: request.proposedName,
+      reason: request.reason,
+      proposedSignature,
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.createSignatureChangeRequest(request),
+        sdk.createNotification(sigNotif),
+      ])
+    );
+    return request;
+  }
+
+  function reviewChangeRequest(requestId, decision) {
+    const list = getChangeRequests();
+    const idx = list.findIndex((r) => r.id === requestId);
+    if (idx === -1) return null;
+
+    const req = list[idx];
+    req.status = decision === 'approve' ? 'approved' : 'rejected';
+    req.reviewedAt = formatNow();
+    writeJson(STORAGE_KEYS.CHANGE_REQUESTS, list);
+
+    let updatedProfile = null;
+    let newHistEntry = null;
+    if (decision === 'approve') {
+      const profile = getProfile(req.roleKey);
+      const history = getSigHistory();
+
+      history.forEach((h) => {
+        if (h.roleKey === req.roleKey && h.status === 'Active') {
+          h.status = 'Archived';
+        }
+      });
+
+      const nextName = req.proposedName ? req.proposedName : profile.fullName;
+      updatedProfile = saveProfile(
+        req.roleKey,
+        {
+          fullName: nextName,
+          nameOverridden: Boolean(req.proposedName),
+          specimenSignature: req.proposedSignature,
+          registeredAt: formatNow(),
+          simulateFirstLogin: false,
+        },
+        { skipRemote: true }
+      );
+
+      newHistEntry = {
+        id: Date.now() + 1,
+        ownerUid: req.ownerUid || undefined,
+        roleKey: req.roleKey,
+        approverName: nextName,
+        role: profile.role,
+        department: profile.department,
+        signatureDataUrl: req.proposedSignature,
+        status: 'Active',
+        reason: `Admin Approved Change Request: ${req.reason}`,
+        timestamp: formatNow(),
+      };
+      history.unshift(newHistEntry);
+      writeJson(STORAGE_KEYS.SIG_HISTORY, history);
+    }
+
+    const revNotif = addNotification(
+      {
+        targetRole: req.roleKey,
+        title: `Signature Request ${decision === 'approve' ? 'Approved' : 'Rejected'}`,
+        message:
+          decision === 'approve'
+            ? `Administrator approved your signature change request.`
+            : `Administrator rejected your signature change request.`,
+        type: decision === 'approve' ? 'signature' : 'warning',
+        ref: String(req.id),
+      },
+      { skipRemote: true }
+    );
+
+    apiPost('signatures.php', {
+      action: 'review_change',
+      requestId,
+      decision,
+    });
+
+    pushCloud((sdk) => {
+      const tasks = [
+        sdk.reviewSignatureChangeRequest(req.id, req.status, req.reviewedAt),
+        sdk.createNotification(revNotif),
+      ];
+      if (updatedProfile) {
+        tasks.push(sdk.upsertApproverProfile(req.roleKey, Object.assign({ __actorRole: 'Admin' }, updatedProfile)));
+      }
+      if (newHistEntry) {
+        tasks.push(sdk.createSignatureHistory(newHistEntry));
+      }
+      return Promise.all(tasks);
+    });
+
+    return req;
+  }
+
+  function getSigHistory() {
+    return readJson(STORAGE_KEYS.SIG_HISTORY, defaultSigHistory);
+  }
+
+  /* --------------------------------------------------------------------------
+   * Notifications (`leyeco_notifications_v1`)
+   * ----------------------------------------------------------------------- */
+  function defaultNotifications() {
+    return [
+      {
+        id: 9001,
+        targetRole: 'Department Head',
+        title: 'Pending Signature: RF-2026-001',
+        message: 'Engr. Carlo Reyes submitted RF-2026-001 (Engineering) for your Recommending Approval signature.',
+        type: 'signature',
+        ref: 'RF-2026-001',
+        timestamp: 'Dec 07, 2026, 09:15 AM',
+        read: false,
+      },
+      {
+        id: 9002,
+        targetRole: 'General Manager',
+        title: 'Final Sign-Off Required: RF-2026-005',
+        message: 'Auditor Atty. Marco Navarro signed RF-2026-005. Ready for General Manager final signature.',
+        type: 'signature',
+        ref: 'RF-2026-005',
+        timestamp: 'Dec 05, 2026, 03:40 PM',
+        read: false,
+      },
+      {
+        id: 9003,
+        targetRole: 'Admin',
+        title: 'Signature Change Request Pending',
+        message: 'Elena Bautista (Budget Officer) submitted a signature update request.',
+        type: 'signature',
+        ref: '1',
+        timestamp: 'Dec 07, 2026, 04:30 PM',
+        read: false,
+      },
+      {
+        id: 9004,
+        targetRole: 'BAC Secretary',
+        title: 'Ready for Canvassing: RF-2026-006',
+        message: 'RF-2026-006 (Feeder 2 hardware) was approved by the General Manager. Collect supplier quotations.',
+        type: 'aoc',
+        ref: 'RF-2026-006',
+        timestamp: 'Dec 03, 2026, 11:10 AM',
+        read: false,
+      },
+      {
+        id: 9005,
+        targetRole: 'Purchaser',
+        title: 'AOC Ready for PO: RF-2026-007',
+        message: 'AOC for RF-2026-007 received 4/4 BAC committee signatures. Ready to issue Purchase Order.',
+        type: 'aoc',
+        ref: 'RF-2026-007',
+        timestamp: 'Dec 06, 2026, 02:15 PM',
+        read: false,
+      },
+      {
+        id: 9006,
+        targetRole: 'Warehouse Head',
+        title: 'Incoming Delivery: PO-2026-001',
+        message: 'PO-2026-001 issued to Eastern Visayas Office Mart (Finance billing supplies). Ready for Log Deliveries.',
+        type: 'delivery',
+        ref: 'PO-2026-001',
+        timestamp: 'Dec 06, 2026, 04:00 PM',
+        read: false,
+      },
+      {
+        id: 9007,
+        targetRole: 'Warehouse Head',
+        title: 'Delivery Completed: PO-2025-089',
+        message: 'PO-2025-089 (RF-2025-089) was verified against PO and moved to Completed Archive.',
+        type: 'delivery',
+        ref: 'PO-2025-089',
+        timestamp: 'Nov 28, 2026, 03:20 PM',
+        read: true,
+        readAt: 'Nov 28, 2026, 03:25 PM',
+      },
+      {
+        id: 9008,
+        targetRole: 'Purchaser',
+        title: 'PO Issued: PO-2026-001',
+        message: 'PO-2026-001 (RF-2026-000) generated for Eastern Visayas Office Mart and forwarded to Warehouse.',
+        type: 'delivery',
+        ref: 'PO-2026-001',
+        timestamp: 'Dec 06, 2026, 04:00 PM',
+        read: true,
+        readAt: 'Dec 06, 2026, 04:05 PM',
+      },
+      {
+        id: 9009,
+        targetRole: 'BAC Secretary',
+        title: 'AOC Finalized: RF-2026-007',
+        message: 'All 4/4 BAC committee signatures completed on RF-2026-007. Ready for Procurement PO.',
+        type: 'aoc',
+        ref: 'RF-2026-007',
+        timestamp: 'Dec 06, 2026, 02:15 PM',
+        read: true,
+        readAt: 'Dec 06, 2026, 02:20 PM',
+      },
+      {
+        id: 9010,
+        targetRole: 'Requestor',
+        title: 'RF-2026-006 Ready for BAC',
+        message: 'Your requisition RF-2026-006 received General Manager final approval signature.',
+        type: 'signature',
+        ref: 'RF-2026-006',
+        timestamp: 'Dec 03, 2026, 11:10 AM',
+        read: true,
+        readAt: 'Dec 03, 2026, 11:30 AM',
+      },
+    ];
+  }
+
+  function addNotification({ targetRole = 'All', title, message, type = 'info', ref = '' }, options = {}) {
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const entry = {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      targetRole,
+      title,
+      message,
+      type,
+      ref,
+      timestamp: formatNow(),
+      read: false,
+    };
+    list.unshift(entry);
+    writeJson(STORAGE_KEYS.NOTIFICATIONS, list.slice(0, 50));
+    global.LeyecoUserPopover?.refreshNotifications?.();
+    if (!options.skipRemote) {
+      apiPost('notifications.php', { action: 'add', targetRole, title, message, type, ref });
+      pushCloud((sdk) => sdk.createNotification(entry));
+    }
+    return entry;
+  }
+
+  function matchesRoleFilter(notification, roleFilter) {
+    if (!roleFilter) return true;
+    const norm = String(roleFilter).toLowerCase();
+    const t = String(notification.targetRole || 'All').toLowerCase();
+    if (t === 'all') return true;
+    if (t === norm) return true;
+    if (norm.includes('bac') && t.includes('bac')) return true;
+    if (norm === 'warehouse section head' && t === 'warehouse section head') return true;
+    if (norm === 'warehouse head' && t === 'warehouse head') return true;
+    return false;
+  }
+
+  function getNotifications(roleFilter = null) {
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    return list.filter((n) => matchesRoleFilter(n, roleFilter));
+  }
+
+  function markNotificationRead(id) {
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const hit = list.find((n) => Number(n.id) === Number(id));
+    if (hit) {
+      hit.read = true;
+      if (!hit.readAt) hit.readAt = formatNow();
+      writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
+      apiPost('notifications.php', { action: 'mark_read', id: Number(id) });
+      pushCloud((sdk) => sdk.markNotificationRead(Number(id), hit.readAt));
+    }
+    return list;
+  }
+
+  function markAllNotificationsRead(roleFilter = null) {
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const nowText = formatNow();
+    const updatedIds = [];
+    list.forEach((n) => {
+      if (matchesRoleFilter(n, roleFilter) && !n.read) {
+        n.read = true;
+        n.readAt = nowText;
+        updatedIds.push(Number(n.id));
+      }
+    });
+    writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
+    apiPost('notifications.php', { action: 'mark_all_read', roleFilter });
+    if (updatedIds.length) {
+      pushCloud((sdk) => Promise.all(updatedIds.map((nid) => sdk.markNotificationRead(nid, nowText))));
+    }
+    return list;
+  }
+
+  function clearReadNotifications(roleFilter = null) {
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const removedIds = [];
+    const filtered = list.filter((n) => {
+      if (!n.read) return true;
+      const shouldRemove = matchesRoleFilter(n, roleFilter);
+      if (shouldRemove) removedIds.push(Number(n.id));
+      return !shouldRemove;
+    });
+    writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
+    apiPost('notifications.php', { action: 'clear_read', roleFilter });
+    if (removedIds.length) {
+      pushCloud((sdk) => Promise.all(removedIds.map((nid) => sdk.deleteNotification(nid))));
+    }
+    return filtered;
+  }
+
+  /* --------------------------------------------------------------------------
+   * BAC Canvassing & Abstract of Canvass (AOC) (`leyeco_aocs_v1`)
+   * ----------------------------------------------------------------------- */
+  function defaultAocs() {
+    return [
+      {
+        reqNo: 'RF-2026-006',
+        reqId: 106,
+        department: 'Engineering',
+        requestor: 'Juan Dela Cruz',
+        purpose: 'Feeder 2 pole line hardware & primary distribution conductor expansion',
+        status: 'For Committee Approval',
+        returnRemarks: '',
+        requiredSignatures: 4,
+        suppliers: [
+          {
+            id: 4001,
+            name: 'Leyte Power Supply Co.',
+            contact: 'Real St., Tacloban City • (053) 321-4410',
+            terms: '30 days price validity • Net 30',
+          },
+          {
+            id: 4002,
+            name: 'Tacloban Electrical Depot',
+            contact: 'Marasbaras, Tacloban City • 0917-445-8890',
+            terms: '15 days price validity • Net 15',
+          },
+        ],
+        signatures: [
+          {
+            roleKey: 'BAC Secretary',
+            slotRole: 'BAC Secretary / TWG',
+            signerName: 'Clarissa Lim',
+            signatureDataUrl: SAMPLE_SIGS.bacSec,
+            signedAt: 'Dec 04, 2026, 10:00 AM',
+          },
+        ],
+        quotations: [
+          {
+            id: 5001,
+            itemIndex: 0,
+            itemDesc: 'ACSR Conductor Wire #2 AWG',
+            qty: 120,
+            unit: 'meter',
+            supplier: 'Leyte Power Supply Co.',
+            brand: 'Phelps Dodge',
+            unitPrice: 92,
+            terms: '30 days price validity • Net 30',
+            isWinner: true,
+          },
+          {
+            id: 5002,
+            itemIndex: 0,
+            itemDesc: 'ACSR Conductor Wire #2 AWG',
+            qty: 120,
+            unit: 'meter',
+            supplier: 'Tacloban Electrical Depot',
+            brand: 'Standard Spec',
+            unitPrice: 98,
+            terms: '15 days price validity • Net 15',
+            isWinner: false,
+          },
+          {
+            id: 5003,
+            itemIndex: 1,
+            itemDesc: 'Suspension Clamp Heavy Duty Aluminum',
+            qty: 20,
+            unit: 'pc',
+            supplier: 'Leyte Power Supply Co.',
+            brand: 'MacLean Power',
+            unitPrice: 235,
+            terms: '30 days price validity • Net 30',
+            isWinner: true,
+          },
+          {
+            id: 5006,
+            itemIndex: 1,
+            itemDesc: 'Suspension Clamp Heavy Duty Aluminum',
+            qty: 20,
+            unit: 'pc',
+            supplier: 'Tacloban Electrical Depot',
+            brand: 'Local Foundry',
+            unitPrice: 260,
+            terms: '15 days price validity • Net 15',
+            isWinner: false,
+          },
+        ],
+        history: [
+          {
+            action: 'Submitted for Committee Approval',
+            actor: 'Clarissa Lim (BAC Secretary)',
+            remarks: '2 supplier quotations encoded and compared.',
+            timestamp: 'Dec 04, 2026, 10:00 AM',
+          },
+        ],
+        updatedAt: 'Dec 04, 2026, 10:00 AM',
+      },
+      {
+        reqNo: 'RF-2026-007',
+        reqId: 107,
+        department: 'IT',
+        requestor: 'Kristine Salgado',
+        purpose: 'Field metering tablets & portable thermal printer kit',
+        status: 'Finalized / Ready for Procurement (PO)',
+        returnRemarks: '',
+        requiredSignatures: 4,
+        suppliers: [
+          {
+            id: 4003,
+            name: 'Visayas Tech Solutions Inc.',
+            contact: 'Palo, Leyte • (053) 323-9001',
+            terms: '30 days validity • Net 15',
+          },
+          {
+            id: 4004,
+            name: 'Ormoc Digital Hub',
+            contact: 'Ormoc City • 0918-776-3321',
+            terms: '20 days validity • Check',
+          },
+        ],
+        signatures: [
+          { roleKey: 'BAC Secretary', slotRole: 'BAC Secretary / TWG', signerName: 'Clarissa Lim', signatureDataUrl: SAMPLE_SIGS.bacSec, signedAt: 'Dec 05, 2026, 09:00 AM' },
+          { roleKey: 'BAC Member', slotRole: 'BAC Committee Member 1', signerName: 'Engr. Dennis Ramos', signatureDataUrl: SAMPLE_SIGS.bacMem1, signedAt: 'Dec 05, 2026, 11:30 AM' },
+          { roleKey: 'BAC Member 2', slotRole: 'BAC Committee Member 2', signerName: 'Engr. Raul Santos', signatureDataUrl: SAMPLE_SIGS.bacMem2, signedAt: 'Dec 06, 2026, 09:45 AM' },
+          { roleKey: 'BAC Chairperson', slotRole: 'BAC Chairperson', signerName: 'Atty. Sofia Gomez', signatureDataUrl: SAMPLE_SIGS.bacChair, signedAt: 'Dec 06, 2026, 02:15 PM' },
+        ],
+        quotations: [
+          {
+            id: 5004,
+            itemIndex: 0,
+            itemDesc: 'Rugged Meter Reading Tablet 10"',
+            qty: 6,
+            unit: 'unit',
+            supplier: 'Visayas Tech Solutions Inc.',
+            brand: 'Samsung Galaxy Tab Active',
+            unitPrice: 21500,
+            terms: '30 days validity • Net 15',
+            isWinner: true,
+          },
+          {
+            id: 5005,
+            itemIndex: 0,
+            itemDesc: 'Rugged Meter Reading Tablet 10"',
+            qty: 6,
+            unit: 'unit',
+            supplier: 'Ormoc Digital Hub',
+            brand: 'Lenovo Tab M10',
+            unitPrice: 22900,
+            terms: '20 days validity • Check',
+            isWinner: false,
+          },
+        ],
+        history: [
+          {
+            action: 'Finalized / Ready for Procurement (PO)',
+            actor: 'Atty. Sofia Gomez (BAC Chairperson)',
+            remarks: 'All 4 committee signatures completed.',
+            timestamp: 'Dec 06, 2026, 02:15 PM',
+          },
+        ],
+        updatedAt: 'Dec 06, 2026, 02:15 PM',
+      },
+    ];
+  }
+
+  function normalizeAocRecord(aoc) {
+    if (!aoc) return aoc;
+    if (!Array.isArray(aoc.suppliers)) aoc.suppliers = [];
+    const knownNames = new Set(aoc.suppliers.map((s) => (s.name || '').toLowerCase()));
+    (aoc.quotations || []).forEach((q, idx) => {
+      const sName = (q.supplier || '').trim();
+      if (sName && !knownNames.has(sName.toLowerCase())) {
+        knownNames.add(sName.toLowerCase());
+        aoc.suppliers.push({
+          id: 4100 + idx,
+          name: sName,
+          contact: q.contact || 'Verified LEYECO Vendor',
+          terms: q.terms || 'Net 30',
+        });
+      }
+    });
+    if (aoc.status === 'AOC Finalized (Ready for PO)') {
+      aoc.status = 'Finalized / Ready for Procurement (PO)';
+    }
+    const sigSamples = [SAMPLE_SIGS.bacSec, SAMPLE_SIGS.bacMem1, SAMPLE_SIGS.bacMem2, SAMPLE_SIGS.bacChair];
+    aoc.signatures = (aoc.signatures || []).map((sig, i) => {
+      const slotDef = BAC_COMMITTEE_SLOTS[i] || {};
+      return Object.assign(
+        {
+          roleKey: sig.roleKey || slotDef.key || sig.role || 'BAC Member',
+          slotRole: sig.slotRole || slotDef.label || sig.role || 'BAC Member',
+          signerName: sig.signerName || slotDef.defaultName || 'BAC Member',
+          signatureDataUrl: sig.signatureDataUrl || sigSamples[i % sigSamples.length],
+        },
+        sig
+      );
+    });
+    if (!Array.isArray(aoc.history)) aoc.history = [];
+    return aoc;
+  }
+
+  function getAocs() {
+    const raw = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    return raw.map(normalizeAocRecord);
+  }
+
+  function saveAocs(list) {
+    writeJson(STORAGE_KEYS.AOCS, list);
+  }
+
+  function ensureAocForReq(reqNo) {
+    const aocs = getAocs();
+    let existing = aocs.find((a) => a.reqNo === reqNo);
+    if (existing) return existing;
+
+    const req = getRequisitions().find((r) => r.rf_control_no === reqNo);
+    existing = {
+      reqNo,
+      reqId: req ? req.id : Date.now(),
+      department: req ? req.department : 'Engineering',
+      requestor: req ? req.requestor : 'Staff',
+      purpose: req ? req.purpose : 'Approved requisition items',
+      status: 'Drafting AOC',
+      requiredSignatures: 4,
+      signatures: [],
+      quotations: [],
+      updatedAt: formatNow(),
+    };
+    aocs.unshift(existing);
+    saveAocs(aocs);
+    apiPost('bac.php', { action: 'ensure_aoc', reqNo });
+    return existing;
+  }
+
+  function addAocQuotation({ reqNo, itemIndex, itemDesc, qty, unit, supplier, brand, unitPrice, terms }) {
+    const aocs = getAocs();
+    let aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) {
+      aoc = ensureAocForReq(reqNo);
+      return addAocQuotation({ reqNo, itemIndex, itemDesc, qty, unit, supplier, brand, unitPrice, terms });
+    }
+    const hasWinner = aoc.quotations.some((q) => Number(q.itemIndex) === Number(itemIndex) && q.isWinner);
+    aoc.quotations.push({
+      id: Date.now() + Math.floor(Math.random() * 500),
+      itemIndex: Number(itemIndex),
+      itemDesc,
+      qty: Number(qty || 1),
+      unit: unit || 'unit',
+      supplier: supplier.trim(),
+      brand: brand.trim(),
+      unitPrice: Number(unitPrice || 0),
+      terms: terms.trim(),
+      isWinner: !hasWinner,
+    });
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+    apiPost('bac.php', { action: 'save_aoc', reqNo, aoc });
+    return aoc;
+  }
+
+  function addAocSupplier({ reqNo, name, contact, terms }) {
+    const aocs = getAocs();
+    let aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) {
+      aoc = ensureAocForReq(reqNo);
+      return addAocSupplier({ reqNo, name, contact, terms });
+    }
+    const cleanName = (name || '').trim();
+    if (!cleanName) return aoc;
+
+    aoc.suppliers = aoc.suppliers || [];
+    if (!aoc.suppliers.some((s) => s.name.toLowerCase() === cleanName.toLowerCase())) {
+      aoc.suppliers.push({
+        id: Date.now() + Math.floor(Math.random() * 400),
+        name: cleanName,
+        contact: (contact || '').trim() || 'On file',
+        terms: (terms || '').trim() || '30 days validity • Net 30',
+      });
+    }
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+    apiPost('bac.php', { action: 'add_supplier', reqNo, name: cleanName, contact, terms });
+    return aoc;
+  }
+
+  function removeAocSupplier({ reqNo, supplierName }) {
+    const aocs = getAocs();
+    const aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) return null;
+    const norm = (supplierName || '').trim().toLowerCase();
+    aoc.suppliers = (aoc.suppliers || []).filter((s) => s.name.toLowerCase() !== norm);
+    aoc.quotations = (aoc.quotations || []).filter((q) => (q.supplier || '').trim().toLowerCase() !== norm);
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+    apiPost('bac.php', { action: 'remove_supplier', reqNo, supplierName });
+    return aoc;
+  }
+
+  function upsertAocQuoteCell({ reqNo, itemIndex, itemDesc, qty, unit, supplier, brand, unitPrice, terms }) {
+    const aocs = getAocs();
+    let aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) {
+      aoc = ensureAocForReq(reqNo);
+      return upsertAocQuoteCell({ reqNo, itemIndex, itemDesc, qty, unit, supplier, brand, unitPrice, terms });
+    }
+    const supName = (supplier || '').trim();
+    if (!supName) return aoc;
+
+    const existing = (aoc.quotations || []).find(
+      (q) => Number(q.itemIndex) === Number(itemIndex) && (q.supplier || '').trim().toLowerCase() === supName.toLowerCase()
+    );
+
+    if (existing) {
+      existing.brand = (brand !== undefined ? brand : existing.brand).trim();
+      existing.unitPrice = Number(unitPrice !== undefined ? unitPrice : existing.unitPrice);
+      existing.terms = (terms !== undefined ? terms : existing.terms).trim();
+    } else {
+      const hasWinner = (aoc.quotations || []).some((q) => Number(q.itemIndex) === Number(itemIndex) && q.isWinner);
+      aoc.quotations.push({
+        id: Date.now() + Math.floor(Math.random() * 500),
+        itemIndex: Number(itemIndex),
+        itemDesc,
+        qty: Number(qty || 1),
+        unit: unit || 'unit',
+        supplier: supName,
+        brand: (brand || '').trim() || 'Standard Spec',
+        unitPrice: Number(unitPrice || 0),
+        terms: (terms || '').trim() || 'Net 30',
+        isWinner: !hasWinner && Number(unitPrice || 0) > 0,
+      });
+    }
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+
+    const timerKey = `${reqNo}::${itemIndex}::${supName.toLowerCase()}`;
+    if (quoteCellTimers[timerKey]) clearTimeout(quoteCellTimers[timerKey]);
+    const snapshot = JSON.parse(JSON.stringify(aoc));
+    quoteCellTimers[timerKey] = setTimeout(() => {
+      delete quoteCellTimers[timerKey];
+      apiPost('bac.php', { action: 'save_aoc', reqNo, aoc: snapshot });
+    }, 260);
+
+    return aoc;
+  }
+
+  function selectAocWinner({ reqNo, quoteId, itemIndex }) {
+    const aocs = getAocs();
+    const aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) return null;
+    let winningSupplier = '';
+    aoc.quotations = aoc.quotations.map((q) => {
+      if (Number(q.itemIndex) === Number(itemIndex)) {
+        const win = Number(q.id) === Number(quoteId);
+        if (win) winningSupplier = q.supplier || '';
+        return Object.assign({}, q, { isWinner: win });
+      }
+      return q;
+    });
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+    apiPost('bac.php', { action: 'select_winner', reqNo, quoteId, itemIndex, supplier: winningSupplier });
+    return aoc;
+  }
+
+  function submitAocForApproval(reqNo) {
+    const aocs = getAocs();
+    const aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) return null;
+    aoc.status = 'For Committee Approval';
+    aoc.returnRemarks = '';
+    aoc.updatedAt = formatNow();
+    aoc.history = aoc.history || [];
+    aoc.history.unshift({
+      action: 'Submitted for Committee Approval',
+      actor: 'BAC Secretariat',
+      remarks: 'Comparison matrix and winning suppliers submitted.',
+      timestamp: formatNow(),
+    });
+    saveAocs(aocs);
+    addNotification(
+      {
+        targetRole: 'BAC Member',
+        title: `AOC Submitted: ${reqNo}`,
+        message: `Abstract of Canvass for ${reqNo} (${aoc.department}) submitted to BAC Committee for review & signing.`,
+        type: 'aoc',
+        ref: reqNo,
+      },
+      { skipRemote: true }
+    );
+    apiPost('bac.php', { action: 'submit_for_approval', reqNo });
+    return aoc;
+  }
+
+  function returnAocForRecanvass({ reqNo, signerName, roleKey, remarks }) {
+    const aocs = getAocs();
+    const aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) return null;
+    const cleanRemarks = (remarks || '').trim() || 'Recanvass requested by BAC Committee.';
+    aoc.status = 'Returned for Recanvass';
+    aoc.returnRemarks = cleanRemarks;
+    aoc.signatures = [];
+    aoc.updatedAt = formatNow();
+    aoc.history = aoc.history || [];
+    aoc.history.unshift({
+      action: 'Returned for Recanvass',
+      actor: `${signerName || 'BAC Committee'} (${roleKey || 'BAC Member'})`,
+      remarks: cleanRemarks,
+      timestamp: formatNow(),
+    });
+    saveAocs(aocs);
+    addNotification(
+      {
+        targetRole: 'BAC Secretary',
+        title: `AOC Returned for Recanvass: ${reqNo}`,
+        message: `${signerName || 'BAC Committee'} returned ${reqNo} AOC: ${cleanRemarks}`,
+        type: 'warning',
+        ref: reqNo,
+      },
+      { skipRemote: true }
+    );
+    apiPost('bac.php', { action: 'return_recanvass', reqNo, signerName, roleKey, remarks: cleanRemarks });
+    return aoc;
+  }
+
+  function syncAocWinnersToPoQueue(aoc) {
+    if (!aoc || !Array.isArray(aoc.quotations)) return [];
+    const winners = aoc.quotations.filter((q) => q.isWinner);
+    if (!winners.length) return [];
+
+    const pos = getPurchaseOrders();
+    const bySupplier = {};
+    winners.forEach((w) => {
+      const supKey = (w.supplier || 'Awarded Supplier').trim();
+      if (!bySupplier[supKey]) {
+        bySupplier[supKey] = {
+          terms: w.terms || 'Net 30 days',
+          items: [],
+        };
+      }
+      bySupplier[supKey].items.push({
+        desc: `${w.itemDesc}${w.brand ? ` (${w.brand})` : ''}`,
+        unit: w.unit,
+        qty: Number(w.qty || 1),
+        unitPrice: Number(w.unitPrice || 0),
+      });
+    });
+
+    Object.keys(bySupplier).forEach((supplier, idx) => {
+      const exists = pos.some(
+        (p) => p.reqNo === aoc.reqNo && p.supplier.toLowerCase() === supplier.toLowerCase()
+      );
+      if (!exists) {
+        pos.unshift({
+          id: Date.now() + idx + Math.floor(Math.random() * 200),
+          reqNo: aoc.reqNo,
+          poNo: '',
+          supplier,
+          terms: bySupplier[supplier].terms,
+          department: aoc.department,
+          purpose: aoc.purpose,
+          status: 'Ready for PO',
+          items: bySupplier[supplier].items,
+          createdAt: formatNow(),
+        });
+      }
+    });
+
+    savePurchaseOrders(pos);
+    return pos;
+  }
+
+  function signAocCommittee({ reqNo, slotIndex = null, signerName, signerRole, signatureDataUrl = null }) {
+    const aocs = getAocs();
+    const aoc = aocs.find((a) => a.reqNo === reqNo);
+    if (!aoc) return null;
+
+    aoc.signatures = aoc.signatures || [];
+    const totalReq = Number(aoc.requiredSignatures || BAC_COMMITTEE_SLOTS.length);
+    const sigSamples = [SAMPLE_SIGS.bacSec, SAMPLE_SIGS.bacMem1, SAMPLE_SIGS.bacMem2, SAMPLE_SIGS.bacChair];
+
+    let targetIdx =
+      slotIndex !== null && slotIndex !== undefined
+        ? Number(slotIndex)
+        : BAC_COMMITTEE_SLOTS.findIndex((slot) => !aoc.signatures.some((s) => s.roleKey === slot.key));
+    if (targetIdx < 0 || targetIdx >= totalReq) {
+      targetIdx = Math.min(aoc.signatures.length, totalReq - 1);
+    }
+
+    const slotDef = BAC_COMMITTEE_SLOTS[targetIdx] || {
+      key: signerRole || 'BAC Member',
+      label: signerRole || 'BAC Committee Member',
+      defaultName: signerName || 'BAC Committee Member',
+    };
+
+    const existingRoleKey = slotDef.key;
+    const alreadySignedSlot = aoc.signatures.some((s) => s.roleKey === existingRoleKey);
+    if (!alreadySignedSlot && aoc.signatures.length < totalReq) {
+      const profile = getProfile(existingRoleKey);
+      const sigImg = signatureDataUrl || profile?.specimenSignature || sigSamples[targetIdx % sigSamples.length];
+      const finalName = signerName && targetIdx === 0 ? signerName : profile?.fullName || slotDef.defaultName;
+
+      aoc.signatures.push({
+        roleKey: existingRoleKey,
+        slotRole: slotDef.label,
+        signerName: finalName,
+        signatureDataUrl: sigImg,
+        signedAt: formatNow(),
+      });
+
+      aoc.history = aoc.history || [];
+      aoc.history.unshift({
+        action: `Signed by ${slotDef.label}`,
+        actor: finalName,
+        remarks: 'Committee member affixed e-signature on AOC.',
+        timestamp: formatNow(),
+      });
+    }
+
+    const hasChair = aoc.signatures.some((s) => s.roleKey === 'BAC Chairperson');
+    const done = aoc.signatures.length >= totalReq && hasChair;
+    aoc.status = done ? 'Finalized / Ready for Procurement (PO)' : 'Partial Committee Approval';
+    aoc.updatedAt = formatNow();
+    saveAocs(aocs);
+
+    if (done) {
+      syncAocWinnersToPoQueue(aoc);
+      const reqs = getRequisitions();
+      const hitReq = reqs.find((r) => r.rf_control_no === reqNo);
+      if (hitReq) {
+        hitReq.current_stage = 'Procurement PO';
+        saveRequisitions(reqs);
+      }
+      addNotification(
+        {
+          targetRole: 'Purchaser',
+          title: `AOC Finalized: ${reqNo}`,
+          message: `All ${totalReq}/${totalReq} BAC Committee signatures complete for ${reqNo}. Generate Purchase Order(s) now.`,
+          type: 'aoc',
+          ref: reqNo,
+        },
+        { skipRemote: true }
+      );
+      addNotification(
+        {
+          targetRole: 'Requestor',
+          title: `AOC Approved for ${reqNo}`,
+          message: `Winning suppliers finalized for ${reqNo}; forwarded to Procurement for PO issuance.`,
+          type: 'signature',
+          ref: reqNo,
+        },
+        { skipRemote: true }
+      );
+    }
+
+    apiPost('bac.php', {
+      action: 'sign_committee',
+      reqNo,
+      slotIndex,
+      signerName,
+      signerRole,
+      signatureDataUrl,
+    });
+
+    return aoc;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Purchase Orders (`leyeco_pos_v1`) & Warehouse Receiving / Archive (`leyeco_archive_v1`)
+   * ----------------------------------------------------------------------- */
+  function defaultPurchaseOrders() {
+    return [
+      {
+        id: 7001,
+        reqNo: 'RF-2026-007',
+        poNo: '',
+        supplier: 'Visayas Tech Solutions Inc.',
+        supplierContact: 'Palo, Leyte • (053) 323-9001',
+        terms: '14 days delivery • Net 15',
+        deliveryPlace: 'LEYECO III Central Warehouse, Tunga, Leyte',
+        department: 'IT',
+        purpose: 'Field metering tablets & portable thermal printer kit',
+        status: 'Ready for PO',
+        items: [
+          { desc: 'Rugged Meter Reading Tablet 10" (Samsung Galaxy Tab Active)', unit: 'unit', qty: 6, unitPrice: 21500 },
+        ],
+        createdAt: 'Dec 06, 2026, 02:15 PM',
+      },
+      {
+        id: 7002,
+        reqNo: 'RF-2026-000',
+        poNo: 'PO-2026-001',
+        supplier: 'Eastern Visayas Office Mart',
+        supplierContact: 'Justice Romualdez St., Tacloban City • (053) 321-7710',
+        terms: '7 days delivery • Check',
+        deliveryPlace: 'LEYECO III Central Warehouse, Tunga, Leyte',
+        department: 'Finance',
+        purpose: 'Billing office thermal receipt rolls and toner backup',
+        status: 'PO Issued',
+        items: [
+          { desc: 'Thermal Billing Roll 80mm', unit: 'box', qty: 10, unitPrice: 820 },
+          { desc: 'Laser Toner Cartridge TN-2380', unit: 'pc', qty: 2, unitPrice: 3250 },
+        ],
+        preparedByName: 'Lorna Mercado',
+        preparedBySignature: SAMPLE_SIGS.purchaser,
+        approvedByName: 'Dir. Arturo Villanueva',
+        approvedBySignature: SAMPLE_SIGS.gm,
+        createdAt: 'Dec 05, 2026, 10:00 AM',
+        issuedAt: 'Dec 06, 2026, 04:00 PM',
+      },
+    ];
+  }
+
+  function normalizePoRecord(po) {
+    if (!po) return po;
+    const purchaserProf = getProfile('Purchaser');
+    const gmProf = getProfile('General Manager');
+    if (!po.deliveryPlace) po.deliveryPlace = 'LEYECO III Central Warehouse, Tunga, Leyte';
+    if (!po.supplierContact) {
+      const aocs = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+      const hitAoc = aocs.find((a) => a.reqNo === po.reqNo);
+      const hitSup = hitAoc?.suppliers?.find(
+        (s) => (s.name || '').trim().toLowerCase() === (po.supplier || '').trim().toLowerCase()
+      );
+      po.supplierContact = hitSup?.contact || 'Verified LEYECO Vendor on file';
+    }
+    if (po.poNo) {
+      if (!po.preparedByName) po.preparedByName = purchaserProf?.fullName || 'Lorna Mercado';
+      if (!po.preparedBySignature) po.preparedBySignature = purchaserProf?.specimenSignature || SAMPLE_SIGS.purchaser;
+      if (!po.approvedByName) po.approvedByName = gmProf?.fullName || 'Dir. Arturo Villanueva';
+      if (!po.approvedBySignature) po.approvedBySignature = gmProf?.specimenSignature || SAMPLE_SIGS.gm;
+    }
+    return po;
+  }
+
+  function getPurchaseOrders() {
+    return readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders).map(normalizePoRecord);
+  }
+
+  function savePurchaseOrders(list) {
+    writeJson(STORAGE_KEYS.PURCHASE_ORDERS, list);
+  }
+
+  function generatePurchaseOrder(poAwardId, customDetails = {}) {
+    const pos = getPurchaseOrders();
+    const item = pos.find((p) => Number(p.id) === Number(poAwardId));
+    if (!item) return null;
+
+    if (customDetails.supplierContact) item.supplierContact = customDetails.supplierContact.trim();
+    if (customDetails.terms) item.terms = customDetails.terms.trim();
+    if (customDetails.deliveryPlace) item.deliveryPlace = customDetails.deliveryPlace.trim();
+
+    if (!item.poNo) {
+      const issuedCount = pos.filter((p) => p.poNo).length + 1;
+      item.poNo = `PO-2026-${String(issuedCount).padStart(3, '0')}`;
+    }
+
+    const purchaserProf = getProfile('Purchaser');
+    const gmProf = getProfile('General Manager');
+
+    item.preparedByName = customDetails.preparedByName || purchaserProf?.fullName || 'Lorna Mercado';
+    item.preparedBySignature =
+      customDetails.preparedBySignature || purchaserProf?.specimenSignature || SAMPLE_SIGS.purchaser;
+    item.approvedByName = gmProf?.fullName || 'Dir. Arturo Villanueva';
+    item.approvedBySignature = gmProf?.specimenSignature || SAMPLE_SIGS.gm;
+
+    item.status = 'PO Issued';
+    item.issuedAt = formatNow();
+    savePurchaseOrders(pos);
+
+    const reqs = getRequisitions();
+    const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
+    if (hitReq) {
+      hitReq.current_stage = 'Warehouse Receiving';
+      saveRequisitions(reqs);
+    }
+
+    addNotification(
+      {
+        targetRole: 'Warehouse Head',
+        title: `Purchase Order Issued: ${item.poNo}`,
+        message: `${item.poNo} (${item.reqNo}) issued to ${item.supplier}. Prepare for delivery logging.`,
+        type: 'delivery',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    addNotification(
+      {
+        targetRole: 'Requestor',
+        title: `PO Issued: ${item.poNo}`,
+        message: `Procurement issued ${item.poNo} for ${item.reqNo} (${item.supplier}).`,
+        type: 'info',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    apiPost('procurement.php', {
+      action: 'generate_po',
+      poAwardId: item.id,
+      reqNo: item.reqNo,
+      supplier: item.supplier,
+      customDetails,
+    });
+    return normalizePoRecord(item);
+  }
+
+  async function dispatchPurchaseOrderEmail(poId) {
+    const pos = getPurchaseOrders();
+    const item = pos.find((p) => Number(p.id) === Number(poId));
+    return apiPost('procurement.php', {
+      action: 'dispatch_po_email',
+      poId: item ? item.id : Number(poId),
+      poNo: item ? item.poNo : '',
+    });
+  }
+
+  function defaultArchiveRecords() {
+    return [
+      {
+        id: 8001,
+        reqNo: 'RF-2025-089',
+        poNo: 'PO-2025-089',
+        department: 'Finance',
+        requestor: 'Ana Mae Cruz',
+        purpose: 'Annual official receipt booklets & teller ribbon stock replenishment',
+        supplier: 'Eastern Visayas Office Mart',
+        supplierContact: 'Justice Romualdez St., Tacloban City',
+        terms: '7 days delivery • Check',
+        completedDate: 'Nov 28, 2026',
+        amount: 9450,
+        remarks: 'Complete delivery verified DR #3904.',
+        warehouseByName: 'Ramonito Villanueva',
+        warehouseBySignature: SAMPLE_SIGS.warehouse,
+        receivedItems: [
+          { desc: 'Official Thermal Receipt Roll 80mm', orderedQty: 10, receivedQty: 10, unit: 'box', unitPrice: 720, verified: true },
+          { desc: 'Teller Printer Ribbon FX-2190', orderedQty: 5, receivedQty: 5, unit: 'pc', unitPrice: 450, verified: true },
+        ],
+        status: 'Completed & Archived',
+      },
+      {
+        id: 8002,
+        reqNo: 'RF-2025-092',
+        poNo: 'PO-2025-092',
+        department: 'Engineering',
+        requestor: 'Engr. Carlo Reyes',
+        purpose: 'Feeder 1 Guy Anchor & Pole Bracket replacement hardware',
+        supplier: 'Leyte Power Supply Co.',
+        supplierContact: 'Real St., Tacloban City • (053) 321-4410',
+        terms: '15 days delivery • Net 30',
+        completedDate: 'Dec 01, 2026',
+        amount: 46800,
+        remarks: 'Delivered & inspected with zero variance.',
+        warehouseByName: 'Ramonito Villanueva',
+        warehouseBySignature: SAMPLE_SIGS.warehouse,
+        receivedItems: [
+          { desc: 'Galvanized Guy Anchor Rod 5/8"', orderedQty: 30, receivedQty: 30, unit: 'pc', unitPrice: 960, verified: true },
+          { desc: 'Pole Mount Crossarm Bracket', orderedQty: 20, receivedQty: 20, unit: 'pc', unitPrice: 900, verified: true },
+        ],
+        status: 'Completed & Archived',
+      },
+    ];
+  }
+
+  function normalizeArchiveRecord(rec) {
+    if (!rec) return rec;
+    const whProf = getProfile('Warehouse Head');
+    if (!rec.warehouseByName) rec.warehouseByName = whProf?.fullName || 'Ramonito Villanueva';
+    if (!rec.warehouseBySignature) rec.warehouseBySignature = whProf?.specimenSignature || SAMPLE_SIGS.warehouse;
+    if (!rec.receivedItems || !rec.receivedItems.length) {
+      rec.receivedItems = [
+        { desc: 'Verified PO Line Items', orderedQty: 1, receivedQty: 1, unit: 'lot', unitPrice: Number(rec.amount || 0), verified: true },
+      ];
+    }
+    return rec;
+  }
+
+  function getArchiveRecords() {
+    return readJson(STORAGE_KEYS.ARCHIVE, defaultArchiveRecords).map(normalizeArchiveRecord);
+  }
+
+  function saveArchiveRecords(list) {
+    writeJson(STORAGE_KEYS.ARCHIVE, list);
+  }
+
+  function completeDeliveryAndArchive({ poId, receivedItems, remarks, receivedBy }) {
+    const pos = getPurchaseOrders();
+    const item = pos.find((p) => Number(p.id) === Number(poId));
+    if (!item) return null;
+
+    const whProf = getProfile('Warehouse Head');
+    const receiverName = receivedBy || whProf?.fullName || 'Ramonito Villanueva';
+    const receiverSig = whProf?.specimenSignature || SAMPLE_SIGS.warehouse;
+
+    item.status = 'Completed & Archived';
+    item.completedDate = formatDateOnly();
+    item.receivingRemarks = (remarks || '').trim() || 'Verified complete against Purchase Order.';
+    item.receivedItems = receivedItems || item.items;
+    savePurchaseOrders(pos);
+
+    const amount = (item.items || []).reduce(
+      (sum, it) => sum + Number(it.qty || it.orderedQty || 0) * Number(it.unitPrice || 0),
+      0
+    );
+
+    const archive = getArchiveRecords();
+    const record = normalizeArchiveRecord({
+      id: Date.now(),
+      reqNo: item.reqNo,
+      poNo: item.poNo || item.reqNo,
+      department: item.department,
+      requestor: item.requestor || 'Staff Requestor',
+      purpose: item.purpose || '',
+      supplier: item.supplier,
+      supplierContact: item.supplierContact || 'Verified LEYECO Vendor',
+      terms: item.terms || 'Net 30',
+      completedDate: formatDateOnly(),
+      amount,
+      remarks: item.receivingRemarks,
+      warehouseByName: receiverName,
+      warehouseBySignature: receiverSig,
+      receivedItems: item.receivedItems,
+      status: 'Completed & Archived',
+    });
+    archive.unshift(record);
+    saveArchiveRecords(archive);
+
+    const reqs = getRequisitions();
+    const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
+    if (hitReq) {
+      hitReq.status = 'Completed';
+      hitReq.current_stage = 'Completed & Archived';
+      if (record.requestor === 'Staff Requestor' && hitReq.requestor) {
+        record.requestor = hitReq.requestor;
+        saveArchiveRecords(archive);
+      }
+      saveRequisitions(reqs);
+    }
+
+    addNotification(
+      {
+        targetRole: 'Requestor',
+        title: `Delivery Completed: ${item.poNo}`,
+        message: `${item.poNo} (${item.reqNo}) received cleanly at Warehouse and moved to Archive.`,
+        type: 'delivery',
+        ref: item.reqNo,
+      },
+      { skipRemote: true }
+    );
+    addNotification(
+      {
+        targetRole: 'Purchaser',
+        title: `PO Delivered & Closed: ${item.poNo}`,
+        message: `${item.supplier} delivery for ${item.poNo} has been logged & archived by Warehouse.`,
+        type: 'delivery',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    apiPost('warehouse.php', {
+      action: 'complete_delivery',
+      poId: item.id,
+      poNo: item.poNo,
+      receivedItems: item.receivedItems,
+      remarks: item.receivingRemarks,
+      receivedBy: receiverName,
+    });
+    return record;
+  }
+
+  function logPartialDelivery({ poId, receivedItems, remarks, receivedBy }) {
+    const pos = getPurchaseOrders();
+    const item = pos.find((p) => Number(p.id) === Number(poId));
+    if (!item) return null;
+
+    const whProf = getProfile('Warehouse Head');
+    const receiverName = receivedBy || whProf?.fullName || 'Ramonito Villanueva';
+    const cleanRemarks = (remarks || '').trim() || 'Partial delivery logged; remaining items on backorder.';
+    const nowText = formatNow();
+
+    item.status = 'Partially Delivered';
+    item.receivedItems = receivedItems || item.items;
+    item.receivingRemarks = item.receivingRemarks
+      ? `${item.receivingRemarks} | [${nowText} • ${receiverName}] ${cleanRemarks}`
+      : `[${nowText} • ${receiverName}] ${cleanRemarks}`;
+    savePurchaseOrders(pos);
+
+    const reqs = getRequisitions();
+    const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
+    if (hitReq && hitReq.status !== 'Completed') {
+      hitReq.current_stage = 'Warehouse Partial Delivery (Backorder)';
+      saveRequisitions(reqs);
+    }
+
+    const backorderCount = (item.receivedItems || []).filter(
+      (ri) => Number(ri.receivedQty ?? 0) < Number(ri.orderedQty ?? ri.qty ?? 0)
+    ).length;
+
+    addNotification(
+      {
+        targetRole: 'Purchaser',
+        title: `Partial Delivery Logged: ${item.poNo}`,
+        message: `${item.poNo} (${item.supplier}): partial receipt recorded by ${receiverName} (${backorderCount} item(s) still on backorder).`,
+        type: 'warning',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    addNotification(
+      {
+        targetRole: 'Requestor',
+        title: `Partial Delivery: ${item.poNo}`,
+        message: `Warehouse logged a partial delivery for ${item.poNo} (${item.reqNo}). Remaining balance stays open for supplier backorder.`,
+        type: 'delivery',
+        ref: item.reqNo,
+      },
+      { skipRemote: true }
+    );
+
+    apiPost('warehouse.php', {
+      action: 'partial_delivery',
+      poId: item.id,
+      poNo: item.poNo,
+      receivedItems: item.receivedItems,
+      remarks: cleanRemarks,
+      receivedBy: receiverName,
+    });
+
+    return normalizePoRecord(item);
+  }
+
+  /* --------------------------------------------------------------------------
+   * Cross-Tab & Server Sync Subscription (`window` `storage` + MySQL sync)
+   * ----------------------------------------------------------------------- */
+  function subscribeToStorage(callback) {
+    inTabSubscribers.add(callback);
+    const watched = new Set(Object.values(STORAGE_KEYS));
+    const handler = (event) => {
+      if (!event.key || watched.has(event.key)) {
+        callback(event.key);
+      }
+    };
+    window.addEventListener('storage', handler);
+    return () => {
+      inTabSubscribers.delete(callback);
+      window.removeEventListener('storage', handler);
+    };
+  }
+
+  // Initial background pull from Firestore/server state + live sync + focus refresh
+  syncFromServer();
+  window.addEventListener('leyeco:firebase-auth-changed', (ev) => {
+    if (ev?.detail?.user) {
+      syncFromServer();
+      startCloudLiveSyncIfSignedIn();
+    }
+  });
+  window.addEventListener('focus', () => {
+    const now = Date.now();
+    if (now - lastFocusSyncAt > 4000) {
+      lastFocusSyncAt = now;
+      syncFromServer();
+    }
+  });
+
+  /* --------------------------------------------------------------------------
+   * HTML5 <canvas> Signature Pad (Mouse, Touch & Stylus — Transparent PNG Export)
+   * ----------------------------------------------------------------------- */
+  function createSignaturePad(canvas, onChange) {
+    if (!canvas) return null;
+    const ctx = canvas.getContext('2d');
+    let isDrawing = false;
+    let hasStrokes = false;
+    let lastPoint = null;
+
+    function prepareSurface() {
+      const rect = canvas.getBoundingClientRect();
+      const width = rect.width || canvas.width || 460;
+      const height = rect.height || canvas.height || 165;
+      const dpr = Math.max(window.devicePixelRatio || 1, 1);
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    }
+
+    function getPoint(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top,
+      };
+    }
+
+    function handlePointerDown(e) {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      canvas.setPointerCapture?.(e.pointerId);
+      isDrawing = true;
+      lastPoint = getPoint(e);
+
+      ctx.beginPath();
+      ctx.arc(lastPoint.x, lastPoint.y, 1.35, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+
+      hasStrokes = true;
+      onChange?.(true);
+    }
+
+    function handlePointerMove(e) {
+      if (!isDrawing) return;
+      e.preventDefault();
+      const current = getPoint(e);
+      ctx.beginPath();
+      ctx.moveTo(lastPoint.x, lastPoint.y);
+      ctx.lineTo(current.x, current.y);
+      ctx.stroke();
+      lastPoint = current;
+      hasStrokes = true;
+    }
+
+    function handlePointerUp(e) {
+      if (!isDrawing) return;
+      e.preventDefault();
+      isDrawing = false;
+      lastPoint = null;
+    }
+
+    canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('pointermove', handlePointerMove);
+    canvas.addEventListener('pointerup', handlePointerUp);
+    canvas.addEventListener('pointercancel', handlePointerUp);
+    canvas.addEventListener('pointerleave', handlePointerUp);
+
+    prepareSurface();
+
+    return {
+      clear() {
+        hasStrokes = false;
+        prepareSurface();
+        onChange?.(false);
+      },
+      resize() {
+        if (!hasStrokes) {
+          prepareSurface();
+        }
+      },
+      isEmpty() {
+        return !hasStrokes;
+      },
+      toDataURL() {
+        return canvas.toDataURL('image/png');
+      },
+    };
+  }
+
+  const StoreAPI = {
+    STORAGE_KEYS,
+    SIGNATORY_SLOTS,
+    BAC_COMMITTEE_SLOTS,
+    STAGE_FLOW,
+    ROLE_TO_SLOT,
+    formatNow,
+    formatDateOnly,
+    computeRequisitionTotal,
+    getProfiles,
+    getProfile,
+    saveProfile,
+    registerInitialSignature,
+    getRequisitions,
+    saveRequisitions,
+    getRequisitionById,
+    createRequisition,
+    approveAndSignRequisition,
+    disapproveRequisition,
+    resubmitRequisition,
+    cancelRequisition,
+    getChangeRequests,
+    submitChangeRequest,
+    reviewChangeRequest,
+    getSigHistory,
+    getSignatureHistory: getSigHistory,
+    getNotifications,
+    addNotification,
+    markNotificationRead,
+    markAllNotificationsRead,
+    clearReadNotifications,
+    getAocs,
+    saveAocs,
+    ensureAocForReq,
+    addAocSupplier,
+    removeAocSupplier,
+    upsertAocQuoteCell,
+    addAocQuotation,
+    selectAocWinner,
+    submitAocForApproval,
+    returnAocForRecanvass,
+    signAocCommittee,
+    getPurchaseOrders,
+    savePurchaseOrders,
+    generatePurchaseOrder,
+    dispatchPurchaseOrderEmail,
+    getArchiveRecords,
+    getArchive: getArchiveRecords,
+    saveArchiveRecords,
+    completeDeliveryAndArchive,
+    logPartialDelivery,
+    subscribeToStorage,
+    syncFromServer,
+    createSignaturePad,
+  };
+
+  global.LeyecoRequisitionStore = StoreAPI;
+  // Backward-compatible alias for Admin Dashboard & existing modules
+  global.LeyecoSignatureStore = StoreAPI;
+})(window);

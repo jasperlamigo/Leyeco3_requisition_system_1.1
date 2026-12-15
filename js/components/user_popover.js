@@ -1,0 +1,2356 @@
+(function (global) {
+  'use strict';
+
+  const THEME_KEYS = ['leyeco_theme', 'theme'];
+  const CURRENT_USER_KEY = 'leyeco_current_user';
+  const ACCOUNTS_STORAGE_KEY = 'leyeco_accounts_v1';
+  const CHANGE_REQUESTS_KEY = 'leyeco_sig_change_requests_v1';
+  const USERS_SIG_KEY = 'leyeco_users_signatures';
+  const AVATARS_STORAGE_KEY = 'leyeco_avatars_v1';
+  const BUTTON_SOUND_KEY = 'leyeco_button_sound_v1';
+
+  let sharedAudioCtx = null;
+
+  function isButtonSoundEnabled() {
+    try {
+      return localStorage.getItem(BUTTON_SOUND_KEY) !== 'off';
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function setButtonSoundEnabled(enabled) {
+    try {
+      localStorage.setItem(BUTTON_SOUND_KEY, enabled ? 'on' : 'off');
+    } catch (e) {
+      // ignore storage errors
+    }
+  }
+
+  function getSharedAudioContext() {
+    const AudioCtx = global.AudioContext || global.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
+
+  function playButtonClickSound() {
+    if (!isButtonSoundEnabled()) return;
+    try {
+      const ctx = getSharedAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(640, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.045);
+      gain.gain.setValueAtTime(0.08, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.055);
+    } catch (e) {
+      // ignore audio errors
+    }
+  }
+
+  function playNotifBellRingSound(mode = 'tap') {
+    if (!isButtonSoundEnabled()) return;
+    try {
+      const ctx = getSharedAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+
+      const strikeBell = (startTime, baseFreq, decaySec, levelScale = 1) => {
+        const partials = [
+          { ratio: 1, amp: 0.11 * levelScale, decay: decaySec },
+          { ratio: 2.0, amp: 0.048 * levelScale, decay: decaySec * 0.72 },
+          { ratio: 2.756, amp: 0.026 * levelScale, decay: decaySec * 0.48 },
+        ];
+
+        partials.forEach((p) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(baseFreq * p.ratio, startTime);
+
+          gain.gain.setValueAtTime(0.0001, startTime);
+          gain.gain.linearRampToValueAtTime(p.amp, startTime + 0.005);
+          gain.gain.exponentialRampToValueAtTime(0.0001, startTime + p.decay);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(startTime);
+          osc.stop(startTime + p.decay + 0.02);
+        });
+      };
+
+      if (mode === 'alert') {
+        // Classic bright double bell ring for newly arriving notifications
+        strikeBell(now, 1318.5, 0.42, 1.0);
+        strikeBell(now + 0.16, 1567.98, 0.56, 1.05);
+      } else {
+        // Crisp single metallic bell chime when clicking/tapping the bell icon
+        strikeBell(now, 1396.91, 0.44, 0.92);
+      }
+    } catch (e) {
+      // ignore audio errors
+    }
+  }
+
+  let notifBellRingTimer = null;
+
+  function triggerNotifBellEffect(mode = 'tap') {
+    const bellBtn = document.getElementById('notifBellBtn');
+    if (bellBtn) {
+      bellBtn.classList.remove('ringing', 'ringing-alert');
+      void bellBtn.offsetWidth;
+      bellBtn.classList.add('ringing');
+      if (mode === 'alert') {
+        bellBtn.classList.add('ringing-alert');
+      }
+      if (notifBellRingTimer) clearTimeout(notifBellRingTimer);
+      notifBellRingTimer = setTimeout(() => {
+        bellBtn.classList.remove('ringing', 'ringing-alert');
+        notifBellRingTimer = null;
+      }, mode === 'alert' ? 950 : 720);
+    }
+    playNotifBellRingSound(mode);
+  }
+
+  if (!global.__leyecoButtonSoundBound) {
+    global.__leyecoButtonSoundBound = true;
+    // Unlock shared AudioContext smoothly on first user interaction for incoming alerts
+    const unlockAudio = () => {
+      try {
+        if (isButtonSoundEnabled()) getSharedAudioContext();
+      } catch (e) {
+        // ignore
+      }
+    };
+    document.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+    document.addEventListener(
+      'click',
+      (e) => {
+        const btn = e.target.closest(
+          'button, [role="button"], .menu-option-card, .icon-btn, .primary-3d-btn, .ghost-3d-btn, .danger-3d-btn, .notif-bell-btn, .popover-action-btn, .settings-icon-btn'
+        );
+        if (!btn || btn.disabled) return;
+        if (btn.id === 'toggleButtonSoundBtn') return;
+        if (btn.id === 'notifBellBtn' || btn.classList.contains('notif-bell-btn')) return;
+        playButtonClickSound();
+      },
+      true
+    );
+  }
+
+  /* --------------------------------------------------------------------------
+   * Role-Based Portal Access Matrix & Server/Client Session Guard
+   * ----------------------------------------------------------------------- */
+  const PORTAL_ROLE_GUARD_RULES = [
+    { match: '/admin/dashboard.html', allowed: ['admin', 'super_admin'] },
+    { match: '/requestor/dashboard.html', allowed: ['requestor', 'requester'] },
+    { match: '/approvals/dept_head.html', allowed: ['department head', 'depthead', 'approver'] },
+    { match: '/approvals/warehouse_check.html', allowed: ['warehouse head', 'warehouse section head', 'warehousecheck'] },
+    { match: '/approvals/budget_officer.html', allowed: ['budget officer', 'budget'] },
+    { match: '/approvals/auditor.html', allowed: ['internal auditor', 'auditor'] },
+    { match: '/approvals/general_manager.html', allowed: ['general manager', 'gm'] },
+  ];
+
+  function getPortalRedirectForRole(role) {
+    const norm = String(role || '').trim().toLowerCase();
+    if (norm === 'admin' || norm === 'super_admin') return '../admin/dashboard.html';
+    if (norm === 'department head' || norm === 'depthead' || norm === 'approver') return '../approvals/dept_head.html';
+    if (norm === 'warehouse head' || norm === 'warehouse section head' || norm === 'warehousecheck') return '../approvals/warehouse_check.html';
+    if (norm === 'budget officer' || norm === 'budget') return '../approvals/budget_officer.html';
+    if (norm === 'internal auditor' || norm === 'auditor') return '../approvals/auditor.html';
+    if (norm === 'general manager' || norm === 'gm') return '../approvals/general_manager.html';
+    return '../requestor/dashboard.html';
+  }
+
+  function findCurrentPortalRule() {
+    const path = (window.location.pathname || '').replaceAll('\\', '/').toLowerCase();
+    return PORTAL_ROLE_GUARD_RULES.find((r) => path.endsWith(r.match)) || null;
+  }
+
+  const ADMIN_PORTAL_LINKS = [
+    { label: 'Admin Dashboard', href: '../admin/dashboard.html', match: '/admin/dashboard.html' },
+    { label: 'Requestor Portal', href: '../requestor/dashboard.html', match: '/requestor/dashboard.html' },
+    { label: 'Department Head', href: '../approvals/dept_head.html', match: '/approvals/dept_head.html' },
+    { label: 'Warehouse Head', href: '../approvals/warehouse_check.html', match: '/approvals/warehouse_check.html' },
+    { label: 'Budget Officer', href: '../approvals/budget_officer.html', match: '/approvals/budget_officer.html' },
+    { label: 'Auditor', href: '../approvals/auditor.html', match: '/approvals/auditor.html' },
+    { label: 'General Manager', href: '../approvals/general_manager.html', match: '/approvals/general_manager.html' },
+  ];
+
+  function isRoleAllowedOnCurrentPortal(userOrRole) {
+    const rule = findCurrentPortalRule();
+    if (!rule) return true;
+    const rolesToCheck = [];
+    if (userOrRole && typeof userOrRole === 'object') {
+      if (userOrRole.role) rolesToCheck.push(String(userOrRole.role).trim().toLowerCase());
+      if (userOrRole.secondary_role) rolesToCheck.push(String(userOrRole.secondary_role).trim().toLowerCase());
+    } else {
+      const norm = String(userOrRole || '').trim().toLowerCase();
+      if (norm) rolesToCheck.push(norm);
+      const cached = readCachedSessionUser();
+      if (cached?.secondary_role) rolesToCheck.push(String(cached.secondary_role).trim().toLowerCase());
+    }
+    if (!rolesToCheck.length) return false;
+    if (rolesToCheck.includes('admin') || rolesToCheck.includes('super_admin')) return true;
+    return rolesToCheck.some((r) => rule.allowed.includes(r));
+  }
+
+  function readCachedSessionUser() {
+    try {
+      const u = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+      if (!u || typeof u !== 'object') return null;
+      if (!u.role || (u.status && u.status !== 'active')) return null;
+      return u;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function enforcePortalSessionGuard() {
+    const rule = findCurrentPortalRule();
+    if (!rule) return;
+
+    const cachedUser = readCachedSessionUser();
+
+    // Immediate client check before full paint
+    if (!cachedUser) {
+      document.documentElement.style.visibility = 'hidden';
+    } else if (!isRoleAllowedOnCurrentPortal(cachedUser)) {
+      window.location.replace(getPortalRedirectForRole(cachedUser.role));
+      return;
+    }
+
+    try {
+      const res = await window.LeyecoData.fetch('auth/session', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      const contentType = res.headers.get('content-type') || '';
+
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+
+        if (data.success && data.authenticated && data.user) {
+          const srvUser = Object.assign({}, data.user, { authSource: 'server' });
+          localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(srvUser));
+
+          if (srvUser.avatarDataUrl) {
+            const map = getSavedAvatarMap();
+            if (srvUser.email) map[`email:${srvUser.email.toLowerCase()}`] = srvUser.avatarDataUrl;
+            if (srvUser.role) map[`role:${srvUser.role.toLowerCase()}`] = srvUser.avatarDataUrl;
+            localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+          }
+
+          if (!isRoleAllowedOnCurrentPortal(srvUser)) {
+            window.location.replace(data.redirect || getPortalRedirectForRole(srvUser.role));
+            return;
+          }
+
+          document.documentElement.style.visibility = '';
+          refreshTopbarIdentity();
+          global.dispatchEvent(new CustomEvent('leyeco:user-updated', { detail: srvUser }));
+          global.LeyecoRequisitionStore?.syncFromServer?.();
+          return;
+        }
+
+        // Server explicitly confirms no active PHP session
+        if (data.success && data.authenticated === false) {
+          // Only allow offline demo session if explicitly created when server was offline
+          if (cachedUser && cachedUser.authSource === 'local_offline') {
+            document.documentElement.style.visibility = '';
+            return;
+          }
+          localStorage.removeItem(CURRENT_USER_KEY);
+          localStorage.removeItem('leyeco_firebase_session_v1');
+          window.location.replace('../auth/index.html?auth=required');
+          return;
+        }
+      }
+    } catch (err) {
+      // PHP/Apache or MySQL offline — fall back to cached local session check
+    }
+
+    if (!cachedUser) {
+      localStorage.removeItem(CURRENT_USER_KEY);
+      localStorage.removeItem('leyeco_firebase_session_v1');
+      window.location.replace('../auth/index.html?auth=required');
+      return;
+    }
+
+    if (!isRoleAllowedOnCurrentPortal(cachedUser)) {
+      window.location.replace(getPortalRedirectForRole(cachedUser.role));
+      return;
+    }
+
+    document.documentElement.style.visibility = '';
+  }
+
+  enforcePortalSessionGuard();
+
+  function getSavedTheme() {
+    return localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+  }
+
+  function getThemeIconSvg(theme) {
+    if (theme === 'dark') {
+      // Sun icon for switching to Light Mode
+      return `
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>`;
+    }
+    // Moon icon for switching to Dark Mode
+    return `
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+      </svg>`;
+  }
+
+  function applyTheme(theme) {
+    const normalized = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', normalized);
+    document.body.setAttribute('data-theme', normalized);
+    THEME_KEYS.forEach((k) => localStorage.setItem(k, normalized));
+
+    const pillBtn = document.getElementById('popoverThemeToggle');
+    if (pillBtn) {
+      const targetLabel = normalized === 'dark' ? 'Light Mode' : 'Dark Mode';
+      pillBtn.innerHTML = getThemeIconSvg(normalized);
+      pillBtn.setAttribute('data-label', targetLabel);
+      pillBtn.setAttribute('aria-label', targetLabel);
+    }
+  }
+
+  function toggleTheme() {
+    const current =
+      document.body.getAttribute('data-theme') ||
+      document.documentElement.getAttribute('data-theme') ||
+      'light';
+    applyTheme(current === 'dark' ? 'light' : 'dark');
+  }
+
+  function escapeHtml(val) {
+    return String(val ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  }
+
+  function formatDisplayRole(val) {
+    return String(val || '').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head');
+  }
+
+  function formatDisplayNotifText(val) {
+    return String(val || '')
+      .replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head')
+      .replace(/\bspecimen\s+signature/gi, 'signature')
+      .replace(/\bspecimen\s+e-signature/gi, 'e-signature')
+      .replace(/\s*\/\s*Internal Audit\b/gi, '');
+  }
+
+  function inferGenderFromIdentity(name, role, email) {
+    const lowName = String(name || '').toLowerCase();
+    const lowRole = String(role || '').toLowerCase();
+    const femaleHints = ['elena', 'clarissa', 'lorna', 'sofia', 'maria', 'ana ', 'kristine'];
+    if (
+      femaleHints.some((h) => lowName.includes(h)) ||
+      lowRole === 'budget officer' ||
+      lowRole === 'bac secretary' ||
+      lowRole === 'purchaser' ||
+      lowRole === 'bac chairperson' ||
+      lowRole === 'approvals queue'
+    ) {
+      return 'female';
+    }
+    return 'male';
+  }
+
+  function resolveUserIdentity() {
+    const body = document.body;
+    const approverRole = body.dataset.approverRole || '';
+    const defaultName = body.dataset.userName || approverRole || 'Staff User';
+    const defaultRole = approverRole || body.dataset.userRole || 'Staff';
+    const defaultDept = body.dataset.userDept || 'LEYECO III';
+
+    let name = defaultName;
+    let role = defaultRole;
+    let department = defaultDept;
+    let email = '';
+    let gender = body.dataset.userGender || '';
+    let specimenSignature = null;
+
+    if (approverRole && global.LeyecoRequisitionStore?.getProfile) {
+      const profile = global.LeyecoRequisitionStore.getProfile(approverRole);
+      if (profile) {
+        name = profile.fullName || name;
+        role = profile.role || role;
+        department = profile.department || department;
+        email = profile.email || email;
+        gender = profile.gender || gender;
+        specimenSignature = !profile.simulateFirstLogin ? profile.specimenSignature : null;
+      }
+    } else {
+      try {
+        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+        if (current) {
+          const currentRole = (current.role || '').toLowerCase();
+          const expectedRole = defaultRole.toLowerCase();
+          if (!defaultRole || currentRole === expectedRole || currentRole === 'requester') {
+            name = current.full_name || current.name || name;
+            department = current.department || department;
+            email = current.email || email;
+            gender = current.gender || gender;
+            if (current.role && currentRole === expectedRole) {
+              role = current.role;
+            }
+          }
+        }
+      } catch (e) {
+        // ignore invalid JSON
+      }
+    }
+
+    if (!gender) {
+      try {
+        const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || '[]');
+        const hit = accounts.find(
+          (a) =>
+            (email && (a.email || '').toLowerCase() === email.toLowerCase()) ||
+            ((a.role || '').toLowerCase() === String(role).toLowerCase() &&
+              (a.full_name || '').toLowerCase() === String(name).toLowerCase())
+        );
+        if (hit?.gender) gender = hit.gender;
+        if (!email && hit?.email) email = hit.email;
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    if (gender !== 'female' && gender !== 'male') {
+      gender = inferGenderFromIdentity(name, role, email);
+    }
+
+    const sessionUser = readCachedSessionUser();
+    const sessionRoleNorm = String(sessionUser?.role || '').trim().toLowerCase();
+    const isSessionAdmin = sessionRoleNorm === 'admin' || sessionRoleNorm === 'super_admin';
+
+    const isAdmin =
+      isSessionAdmin ||
+      String(role || '').toLowerCase() === 'admin' ||
+      String(body.dataset.userRole || '').toLowerCase() === 'admin' ||
+      window.location.pathname.replaceAll('\\', '/').toLowerCase().includes('/admin/');
+
+    return {
+      name,
+      role,
+      department,
+      email,
+      gender,
+      specimenSignature: isAdmin && !approverRole ? null : specimenSignature,
+      isApprover: Boolean(approverRole),
+      isAdmin,
+      isSessionAdmin,
+      roleKey: approverRole || role,
+    };
+  }
+
+  function getSavedAvatarMap() {
+    try {
+      return JSON.parse(localStorage.getItem(AVATARS_STORAGE_KEY) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function getUserAvatarKeys(identity) {
+    const keys = [];
+    if (identity.email) keys.push(`email:${identity.email.toLowerCase()}`);
+    if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}::${String(identity.name || '').toLowerCase()}`);
+    if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}`);
+    return keys;
+  }
+
+  function getSavedAvatarForIdentity(identity) {
+    const map = getSavedAvatarMap();
+    const keys = getUserAvatarKeys(identity);
+    for (let i = 0; i < keys.length; i++) {
+      if (map[keys[i]]) return map[keys[i]];
+    }
+    try {
+      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+      if (current?.avatarDataUrl && (!identity.email || current.email === identity.email)) {
+        return current.avatarDataUrl;
+      }
+    } catch (e) {
+      // ignore
+    }
+    return null;
+  }
+
+  function saveUserAvatar(identity, dataUrl) {
+    const map = getSavedAvatarMap();
+    getUserAvatarKeys(identity).forEach((k) => {
+      map[k] = dataUrl;
+    });
+    localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+
+    try {
+      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+      if (current) {
+        current.avatarDataUrl = dataUrl;
+        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(current));
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    window.LeyecoData.fetch('auth/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'upload_avatar', avatar_data_url: dataUrl }),
+    }).catch(() => null);
+  }
+
+  function renderGenderPersonSvg(gender, size) {
+    if (gender === 'female') {
+      return `
+        <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.5 11.5C6.5 7 8.8 4 12 4s5.5 3 5.5 7.5c0 1.4.4 2.6.9 3.5h-2.1M6.5 11.5c0 1.4-.4 2.6-.9 3.5h2.1" />
+          <circle cx="12" cy="9.2" r="3.4" />
+          <path d="M6 20.5c0-3.1 2.7-5 6-5s6 1.9 6 5" />
+        </svg>`;
+    }
+    return `
+      <svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8.5 7.5C9.2 5.2 10.6 4.2 12.2 4.2c2.1 0 3.5 1.3 3.7 3.5" />
+        <circle cx="12" cy="9.2" r="3.6" />
+        <path d="M5 20.5c0-3.4 3.1-5.4 7-5.4s7 2 7 5.4" />
+      </svg>`;
+  }
+
+  function renderAvatarInner(identity, iconSize) {
+    const uploadedUrl = getSavedAvatarForIdentity(identity);
+    if (uploadedUrl) {
+      return `<img src="${uploadedUrl}" alt="${escapeHtml(identity.name)} profile photo" />`;
+    }
+    return renderGenderPersonSvg(identity.gender, iconSize);
+  }
+
+  function resizeAvatarFile(file, callback) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const targetSize = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = targetSize;
+          canvas.height = targetSize;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+          callback(canvas.toDataURL('image/png'));
+        } catch (err) {
+          callback(rawDataUrl);
+        }
+      };
+      img.onerror = () => callback(rawDataUrl);
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function logoutUser() {
+    try {
+      await global.LeyecoFirebaseSDK?.signOutFirebase?.();
+    } catch (e) {
+      // ignore firebase signout error
+    }
+    try {
+      await window.LeyecoData.fetch('auth/logout', {
+        method: 'POST',
+      });
+    } catch (e) {
+      // ignore offline error
+    }
+    localStorage.removeItem(CURRENT_USER_KEY);
+    localStorage.removeItem('leyeco_firebase_session_v1');
+    window.location.replace('../auth/index.html');
+  }
+
+  function createFallbackCanvasPad(canvas) {
+    if (!canvas) return null;
+    if (global.LeyecoRequisitionStore?.createSignaturePad) {
+      return global.LeyecoRequisitionStore.createSignaturePad(canvas);
+    }
+
+    const ctx = canvas.getContext('2d');
+    let drawing = false;
+    let hasStrokes = false;
+    let last = null;
+
+    function prep() {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width || canvas.width || 440;
+      const h = rect.height || canvas.height || 165;
+      const dpr = Math.max(window.devicePixelRatio || 1, 1);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    }
+
+    function pt(e) {
+      const r = canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      canvas.setPointerCapture?.(e.pointerId);
+      drawing = true;
+      last = pt(e);
+      ctx.beginPath();
+      ctx.arc(last.x, last.y, 1.35, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+      hasStrokes = true;
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drawing) return;
+      e.preventDefault();
+      const cur = pt(e);
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(cur.x, cur.y);
+      ctx.stroke();
+      last = cur;
+      hasStrokes = true;
+    });
+
+    const stop = () => {
+      drawing = false;
+      last = null;
+    };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    canvas.addEventListener('pointerleave', stop);
+    prep();
+
+    return {
+      clear() {
+        hasStrokes = false;
+        prep();
+      },
+      resize() {
+        if (!hasStrokes) prep();
+      },
+      isEmpty() {
+        return !hasStrokes;
+      },
+      toDataURL() {
+        return canvas.toDataURL('image/png');
+      },
+    };
+  }
+
+  function submitSignatureChange(identity, { proposedName, reason, proposedSignature }) {
+    if (global.LeyecoRequisitionStore?.submitChangeRequest) {
+      return global.LeyecoRequisitionStore.submitChangeRequest({
+        roleKey: identity.roleKey,
+        approverName: identity.name,
+        department: identity.department,
+        proposedName,
+        reason,
+        proposedSignature,
+      });
+    }
+
+    const list = JSON.parse(localStorage.getItem(CHANGE_REQUESTS_KEY) || '[]');
+    const req = {
+      id: Date.now(),
+      roleKey: identity.roleKey,
+      approverName: identity.name,
+      role: identity.role,
+      department: identity.department,
+      currentSignature: null,
+      proposedName: (proposedName || '').trim(),
+      proposedSignature,
+      reason: reason.trim(),
+      status: 'pending',
+      submittedAt: new Date().toLocaleString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      reviewedAt: null,
+    };
+    list.unshift(req);
+    localStorage.setItem(CHANGE_REQUESTS_KEY, JSON.stringify(list));
+    return req;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Strict Settings Modal (ONLY: Request Signature Change & Delete Account)
+   * + Sub-modals: Signature Change Request Form Modal & Delete Account Confirm
+   * ----------------------------------------------------------------------- */
+  let sigChangePad = null;
+
+  function ensureSettingsModals() {
+    if (document.getElementById('globalSettingsModal')) return;
+
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = `
+      <!-- SETTINGS CARD (Compact, anchored below Settings icon, no title) -->
+      <div id="globalSettingsModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog" role="dialog" aria-modal="true" aria-label="Settings">
+          <div id="globalSettingsFeedback" class="alert-banner hidden"></div>
+
+          <div class="global-settings-icon-row">
+            <div class="settings-icon-item" id="sigChangeSettingsItem" data-label="Request Signature Change">
+              <button
+                type="button"
+                id="openSigChangeModalBtn"
+                class="primary-3d-btn settings-icon-btn"
+                aria-label="Request Signature Change"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                </svg>
+              </button>
+            </div>
+
+            <div class="settings-icon-item" data-label="Button Sound: On" id="soundSettingsItem">
+              <button
+                type="button"
+                id="toggleButtonSoundBtn"
+                class="ghost-3d-btn settings-icon-btn"
+                aria-label="Toggle Button Sound"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+              </button>
+            </div>
+
+            <div class="settings-icon-item" data-label="Delete Account">
+              <button
+                type="button"
+                id="openDeleteAccountModalBtn"
+                class="danger-3d-btn settings-icon-btn"
+                aria-label="Delete Account"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="3 6 5 6 21 6"></polyline>
+                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  <line x1="10" y1="11" x2="10" y2="17"></line>
+                  <line x1="14" y1="11" x2="14" y2="17"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SIGNATURE CHANGE REQUEST FORM MODAL -->
+      <div id="globalSigChangeModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog" style="max-width: 560px;" role="dialog" aria-modal="true" aria-labelledby="globalSigChangeTitle">
+          <div class="global-settings-head">
+            <h3 id="globalSigChangeTitle">Signature Change</h3>
+            <button type="button" id="closeSigChangeModalBtn" class="ghost-3d-btn" aria-label="Close" title="Close">&#10005;</button>
+          </div>
+
+          <div id="globalSigChangeBanner" class="alert-banner hidden"></div>
+
+          <form id="globalSigChangeForm" style="display:flex; flex-direction:column; gap:0.85rem;">
+            <div class="field-group" style="display:flex; flex-direction:column; gap:0.35rem;">
+              <label for="globalSigNewName" style="font-size:0.82rem; font-weight:700;">Name</label>
+              <input type="text" id="globalSigNewName" class="global-settings-input" placeholder="Leave blank to keep your current name" />
+            </div>
+
+            <div class="field-group" style="display:flex; flex-direction:column; gap:0.35rem;">
+              <label for="globalSigReason" style="font-size:0.82rem; font-weight:700;">Reason</label>
+              <textarea id="globalSigReason" class="global-settings-textarea" rows="2" placeholder="State the reason for updating your signature..." required></textarea>
+            </div>
+
+            <div class="req-sig-block">
+              <div class="req-sig-head" style="display:flex; justify-content:space-between; align-items:center;">
+                <strong>New Signature</strong>
+                <button type="button" id="clearGlobalSigChangeBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path><path d="M6 11l7 7"></path></svg></button>
+              </div>
+              <div class="req-sig-split">
+                <div class="req-sig-pad-card">
+                  <canvas id="globalSigChangeCanvas" class="global-sig-canvas req-sig-canvas"></canvas>
+                </div>
+
+                <div id="globalSigLivePreviewBox" class="req-sig-preview-card">
+                  <div class="req-sig-preview-label">Live View</div>
+                  <div class="fm-sig-stage">
+                    <div class="fm-sig-ink-slot">
+                      <img id="globalSigLivePreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
+                    </div>
+                    <div class="fm-sig-name" id="globalSigLivePreviewName">STAFF REQUESTOR</div>
+                    <div class="fm-sig-role">Signature Over Printed Name</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="global-modal-actions">
+              <button type="submit" class="primary-3d-btn" aria-label="Submit" title="Submit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg></button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- DELETE ACCOUNT CONFIRMATION MODAL -->
+      <div id="globalDeleteAccModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog delete-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="globalDeleteAccMsg">
+          <p id="globalDeleteAccMsg" class="delete-confirm-msg">Permanently remove this account. Are you sure to delete this account?</p>
+          <div class="global-modal-actions centered">
+            <button type="button" id="confirmGlobalDeleteBtn" class="danger-3d-btn">Accept</button>
+            <button type="button" id="cancelGlobalDeleteBtn" class="ghost-3d-btn">Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(wrapper);
+
+    const settingsModal = document.getElementById('globalSettingsModal');
+    const sigChangeModal = document.getElementById('globalSigChangeModal');
+    const deleteModal = document.getElementById('globalDeleteAccModal');
+    const sigCanvas = document.getElementById('globalSigChangeCanvas');
+    const sigBanner = document.getElementById('globalSigChangeBanner');
+    const settingsFeedback = document.getElementById('globalSettingsFeedback');
+
+    function bindBackdropDismiss(modalEl, onClose) {
+      if (!modalEl) return;
+      let downOnBackdrop = false;
+      modalEl.addEventListener('pointerdown', (e) => {
+        downOnBackdrop = e.target === modalEl;
+      });
+      modalEl.addEventListener('click', (e) => {
+        if (downOnBackdrop && e.target === modalEl) onClose();
+        downOnBackdrop = false;
+      });
+    }
+
+    const settingsDialog = settingsModal?.querySelector('.global-settings-dialog');
+    let settingsHoverCloseTimer = null;
+
+    function cancelSettingsHoverClose() {
+      if (settingsHoverCloseTimer) {
+        clearTimeout(settingsHoverCloseTimer);
+        settingsHoverCloseTimer = null;
+      }
+    }
+
+    function scheduleSettingsHoverClose() {
+      cancelSettingsHoverClose();
+      settingsHoverCloseTimer = setTimeout(() => {
+        settingsModal?.classList.add('hidden');
+      }, 180);
+    }
+
+    const supportsSettingsHover = () =>
+      Boolean(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+
+    settingsDialog?.addEventListener('mouseenter', () => {
+      if (!supportsSettingsHover()) return;
+      cancelSettingsHoverClose();
+    });
+    settingsDialog?.addEventListener('mouseleave', () => {
+      if (!supportsSettingsHover()) return;
+      scheduleSettingsHoverClose();
+    });
+    if (settingsModal) {
+      settingsModal.__cancelHoverClose = cancelSettingsHoverClose;
+      settingsModal.__scheduleHoverClose = scheduleSettingsHoverClose;
+    }
+
+    document.getElementById('closeGlobalSettingsBtn')?.addEventListener('click', () => {
+      settingsModal?.classList.add('hidden');
+    });
+
+    bindBackdropDismiss(settingsModal, () => {
+      settingsModal?.classList.add('hidden');
+    });
+
+    function updateGlobalSigLivePreview() {
+      const nameInput = document.getElementById('globalSigNewName');
+      const previewNameEl = document.getElementById('globalSigLivePreviewName');
+      const previewImgEl = document.getElementById('globalSigLivePreviewImg');
+      if (previewNameEl) {
+        const identity = resolveUserIdentity();
+        const typed = (nameInput?.value || '').trim();
+        previewNameEl.textContent = (typed || identity.name || 'STAFF REQUESTOR').toUpperCase();
+      }
+      if (previewImgEl && sigChangePad) {
+        if (!sigChangePad.isEmpty()) {
+          previewImgEl.src = sigChangePad.toDataURL();
+          previewImgEl.classList.remove('hidden');
+        } else {
+          previewImgEl.removeAttribute('src');
+          previewImgEl.classList.add('hidden');
+        }
+      }
+    }
+
+    document.getElementById('globalSigNewName')?.addEventListener('input', updateGlobalSigLivePreview);
+    if (sigCanvas) {
+      let globalSigRaf = 0;
+      const scheduleGlobalSigPreview = () => {
+        if (globalSigRaf) return;
+        globalSigRaf = requestAnimationFrame(() => {
+          globalSigRaf = 0;
+          updateGlobalSigLivePreview();
+        });
+      };
+      ['pointerdown', 'pointermove', 'mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach((evt) => {
+        sigCanvas.addEventListener(evt, scheduleGlobalSigPreview, { passive: true });
+      });
+      ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach((evt) => {
+        sigCanvas.addEventListener(evt, () => setTimeout(updateGlobalSigLivePreview, 10));
+      });
+    }
+
+    function openSigChangeModal() {
+      settingsModal?.classList.add('hidden');
+      sigBanner?.classList.add('hidden');
+      sigChangeModal?.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        if (!sigChangePad) {
+          sigChangePad = createFallbackCanvasPad(sigCanvas);
+        } else {
+          sigChangePad.clear();
+          sigChangePad.resize();
+        }
+        updateGlobalSigLivePreview();
+      });
+    }
+
+    document.getElementById('openSigChangeModalBtn')?.addEventListener('click', openSigChangeModal);
+
+    const soundBtn = document.getElementById('toggleButtonSoundBtn');
+    const soundItem = document.getElementById('soundSettingsItem');
+    const SPEAKER_ON_SVG = `
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>`;
+    const SPEAKER_OFF_SVG = `
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>`;
+
+    function syncSoundToggleUI() {
+      const enabled = isButtonSoundEnabled();
+      if (soundBtn) {
+        soundBtn.innerHTML = enabled ? SPEAKER_ON_SVG : SPEAKER_OFF_SVG;
+        soundBtn.classList.toggle('primary-3d-btn', enabled);
+        soundBtn.classList.toggle('ghost-3d-btn', !enabled);
+        soundBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      }
+      if (soundItem) {
+        soundItem.setAttribute('data-label', enabled ? 'Button Sound: On' : 'Button Sound: Off');
+      }
+    }
+
+    syncSoundToggleUI();
+    soundBtn?.addEventListener('click', () => {
+      const next = !isButtonSoundEnabled();
+      setButtonSoundEnabled(next);
+      syncSoundToggleUI();
+      if (next) playButtonClickSound();
+    });
+
+    function closeSigChangeModal() {
+      sigChangeModal?.classList.add('hidden');
+    }
+
+    document.getElementById('closeSigChangeModalBtn')?.addEventListener('click', closeSigChangeModal);
+    document.getElementById('cancelGlobalSigChangeBtn')?.addEventListener('click', closeSigChangeModal);
+    bindBackdropDismiss(sigChangeModal, closeSigChangeModal);
+
+    document.getElementById('clearGlobalSigChangeBtn')?.addEventListener('click', () => {
+      sigBanner?.classList.add('hidden');
+      sigChangePad?.clear();
+      updateGlobalSigLivePreview();
+    });
+
+    document.getElementById('globalSigChangeForm')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const reasonEl = document.getElementById('globalSigReason');
+      const nameEl = document.getElementById('globalSigNewName');
+      const reason = (reasonEl?.value || '').trim();
+      const proposedName = (nameEl?.value || '').trim();
+
+      if (!reason) {
+        if (sigBanner) {
+          sigBanner.textContent = 'Please enter the reason for your Signature Change request.';
+          sigBanner.classList.remove('hidden');
+          sigBanner.classList.add('error');
+        }
+        reasonEl?.focus();
+        return;
+      }
+
+      if (!sigChangePad || sigChangePad.isEmpty()) {
+        if (sigBanner) {
+          sigBanner.textContent = 'Please sign on the canvas before submitting.';
+          sigBanner.classList.remove('hidden');
+          sigBanner.classList.add('error');
+        }
+        return;
+      }
+
+      const identity = resolveUserIdentity();
+      submitSignatureChange(identity, {
+        proposedName,
+        reason,
+        proposedSignature: sigChangePad.toDataURL(),
+      });
+
+      e.target.reset();
+      sigChangePad.clear();
+      closeSigChangeModal();
+
+      if (settingsFeedback) {
+        settingsFeedback.textContent =
+          'Signature Change Request submitted to Admin Signature Registry!';
+        settingsFeedback.classList.remove('hidden', 'error');
+      }
+      settingsModal?.classList.remove('hidden');
+      global.dispatchEvent(new CustomEvent('leyeco:sig-request-submitted'));
+    });
+
+    // Delete Account Confirmation
+    document.getElementById('openDeleteAccountModalBtn')?.addEventListener('click', () => {
+      settingsModal?.classList.add('hidden');
+      deleteModal?.classList.remove('hidden');
+    });
+
+    document.getElementById('cancelGlobalDeleteBtn')?.addEventListener('click', () => {
+      deleteModal?.classList.add('hidden');
+    });
+
+    bindBackdropDismiss(deleteModal, () => {
+      deleteModal?.classList.add('hidden');
+    });
+
+    global.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (sigChangeModal && !sigChangeModal.classList.contains('hidden')) {
+        closeSigChangeModal();
+      } else if (deleteModal && !deleteModal.classList.contains('hidden')) {
+        deleteModal.classList.add('hidden');
+      } else if (settingsModal && !settingsModal.classList.contains('hidden')) {
+        settingsModal.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('confirmGlobalDeleteBtn')?.addEventListener('click', async () => {
+      const identity = resolveUserIdentity();
+
+      try {
+        await window.LeyecoData.fetch('auth/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete_account' }),
+        });
+      } catch (err) {
+        // ignore offline error
+      }
+
+      if (identity.isApprover) {
+        try {
+          const profiles = JSON.parse(localStorage.getItem(USERS_SIG_KEY) || '{}');
+          delete profiles[identity.roleKey];
+          localStorage.setItem(USERS_SIG_KEY, JSON.stringify(profiles));
+        } catch (err) {
+          // ignore
+        }
+      }
+
+      try {
+        const avatarMap = getSavedAvatarMap();
+        getUserAvatarKeys(identity).forEach((k) => {
+          delete avatarMap[k];
+        });
+        localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(avatarMap));
+      } catch (err) {
+        // ignore
+      }
+
+      try {
+        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+        const targetEmail = (current?.email || identity.email || '').toLowerCase();
+        if (targetEmail) {
+          const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || '[]');
+          const filtered = accounts.filter(
+            (a) => (a.email || '').toLowerCase() !== targetEmail
+          );
+          localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(filtered));
+        }
+      } catch (err) {
+        // ignore
+      }
+
+      localStorage.removeItem(CURRENT_USER_KEY);
+      deleteModal?.classList.add('hidden');
+      window.location.replace('../auth/index.html');
+    });
+  }
+
+  function syncSettingsRoleVisibility() {
+    const isAdmin = resolveUserIdentity().isAdmin;
+    const sigItem = document.getElementById('sigChangeSettingsItem');
+    const iconRow = document.querySelector('#globalSettingsModal .global-settings-icon-row');
+    if (sigItem) {
+      sigItem.classList.toggle('hidden', isAdmin);
+    }
+    if (iconRow) {
+      iconRow.classList.toggle('two-items', isAdmin);
+    }
+  }
+
+  function openSettingsModal(anchorEl = null) {
+    ensureSettingsModals();
+    syncSettingsRoleVisibility();
+    document.getElementById('globalSettingsFeedback')?.classList.add('hidden');
+    const modal = document.getElementById('globalSettingsModal');
+    const dialog = modal?.querySelector('.global-settings-dialog');
+    if (!modal) return;
+
+    modal.classList.remove('hidden');
+
+    if (dialog) {
+      const targetEl = anchorEl || document.getElementById('popoverSettingsBtn') || document.getElementById('userPillBtn');
+      const userCard = document.getElementById('userPopoverCard');
+      const targetRect = targetEl ? targetEl.getBoundingClientRect() : null;
+      const cardRect =
+        userCard && getComputedStyle(userCard).visibility !== 'hidden'
+          ? userCard.getBoundingClientRect()
+          : null;
+      const isMobile = window.innerWidth <= 768;
+
+      const dialogWidth = dialog.offsetWidth || 210;
+      const dialogHeight = dialog.offsetHeight || 96;
+
+      if (isMobile) {
+        const baseTop =
+          cardRect && cardRect.height > 0 && targetRect && targetRect.height > 0
+            ? Math.max(cardRect.bottom + 26, targetRect.bottom + 42)
+            : cardRect && cardRect.height > 0
+              ? cardRect.bottom + 26
+              : targetRect && targetRect.height > 0
+                ? targetRect.bottom + 42
+                : 96;
+        const maxTop = Math.max(12, window.innerHeight - dialogHeight - 12);
+        const top = Math.min(Math.max(12, Math.round(baseTop)), maxTop);
+        dialog.style.top = `${top}px`;
+        dialog.style.left = '';
+        dialog.style.right = '';
+      } else if (targetRect && targetRect.width > 0 && targetRect.height > 0) {
+        const baseTop =
+          cardRect && cardRect.height > 0
+            ? Math.max(cardRect.bottom + 26, targetRect.bottom + 42)
+            : targetRect.bottom + 42;
+        const maxTop = Math.max(12, window.innerHeight - dialogHeight - 12);
+        const top = Math.min(Math.max(12, Math.round(baseTop)), maxTop);
+        const centerX = targetRect.left + targetRect.width / 2;
+        const maxLeft = Math.max(12, window.innerWidth - dialogWidth - 12);
+        const left = Math.min(Math.max(12, Math.round(centerX - dialogWidth / 2)), maxLeft);
+        dialog.style.top = `${top}px`;
+        dialog.style.left = `${left}px`;
+        dialog.style.right = 'auto';
+      } else {
+        dialog.style.top = '72px';
+        dialog.style.left = '';
+        dialog.style.right = '16px';
+      }
+    }
+  }
+
+  function openSignatureChangeModal() {
+    if (resolveUserIdentity().isAdmin) return;
+    ensureSettingsModals();
+    syncSettingsRoleVisibility();
+    document.getElementById('openSigChangeModalBtn')?.click();
+  }
+
+  function refreshTopbarIdentity() {
+    const identity = resolveUserIdentity();
+    const pillBtn = document.getElementById('userPillBtn');
+    const topbarAvatar = document.getElementById('topbarAvatarCircle');
+    const popoverAvatar = document.getElementById('popoverAvatarCircle');
+    const popName = document.getElementById('popoverUserName');
+    const popRole = document.getElementById('popoverUserRole');
+    const popSpec = document.getElementById('popoverSpecimenWrap');
+
+    const displayRole = formatDisplayRole(identity.role);
+    if (pillBtn) {
+      pillBtn.setAttribute('aria-label', `${identity.name} (${displayRole})`);
+      pillBtn.removeAttribute('title');
+    }
+    if (topbarAvatar) topbarAvatar.innerHTML = renderAvatarInner(identity, 22);
+    if (popoverAvatar) popoverAvatar.innerHTML = renderAvatarInner(identity, 42);
+    if (popName) popName.textContent = identity.name;
+    if (popRole) popRole.textContent = displayRole;
+    if (popSpec) {
+      if (identity.specimenSignature) {
+        popSpec.innerHTML = `<img src="${identity.specimenSignature}" alt="Signature" />`;
+        popSpec.classList.remove('hidden');
+      } else {
+        popSpec.innerHTML = '';
+        popSpec.classList.add('hidden');
+      }
+    }
+    const switcher = document.getElementById('popoverPortalSwitcher');
+    if (switcher) {
+      switcher.classList.toggle('hidden', !identity.isSessionAdmin);
+    }
+  }
+
+  const PENDING_NAV_KEY = 'leyeco_pending_nav';
+
+  function getPortalNotifications(roleKey) {
+    if (global.LeyecoRequisitionStore?.getNotifications) {
+      return global.LeyecoRequisitionStore.getNotifications(roleKey);
+    }
+    try {
+      const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
+      if (!roleKey) return list;
+      const norm = String(roleKey).toLowerCase();
+      return list.filter((n) => {
+        const t = String(n.targetRole || 'All').toLowerCase();
+        if (t === 'all' || t === norm) return true;
+        if (norm.includes('bac') && t.includes('bac')) return true;
+        if (norm === 'warehouse section head' && t === 'warehouse section head') return true;
+        if (norm === 'warehouse head' && t === 'warehouse head') return true;
+        return false;
+      });
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function markNotifReadById(id) {
+    if (global.LeyecoRequisitionStore?.markNotificationRead) {
+      global.LeyecoRequisitionStore.markNotificationRead(id);
+    } else {
+      try {
+        const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
+        const hit = list.find((item) => Number(item.id) === Number(id));
+        if (hit) {
+          hit.read = true;
+          hit.readAt = new Date().toLocaleString();
+        }
+        localStorage.setItem('leyeco_notifications_v1', JSON.stringify(list));
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  function resolveNotificationRoute(n) {
+    if (!n) return null;
+    const title = String(n.title || '').toLowerCase();
+    const target = String(n.targetRole || '').toLowerCase();
+    const type = String(n.type || '').toLowerCase();
+    const ref = String(n.ref || '').trim();
+
+    if (
+      title.includes('incoming delivery') ||
+      (type === 'delivery' &&
+        (title.includes('issued') || ref.toUpperCase().startsWith('PO-')) &&
+        !title.includes('completed') &&
+        !title.includes('closed'))
+    ) {
+      if (target === 'requestor') {
+        return { pagePath: 'requestor/dashboard.html', view: 'history', ref };
+      }
+      return { pagePath: 'warehouse/receiving.html', view: 'inspect', ref };
+    }
+
+    if (type === 'delivery' || title.includes('completed') || title.includes('closed')) {
+      if (target === 'purchaser') {
+        return { pagePath: 'procurement/po_hub.html', view: 'history', ref };
+      }
+      if (target === 'requestor') {
+        return { pagePath: 'requestor/dashboard.html', view: 'history', ref };
+      }
+      return { pagePath: 'warehouse/receiving.html', view: 'archive', ref };
+    }
+
+    if (type === 'aoc' || title.includes('aoc') || title.includes('canvass')) {
+      if (target === 'purchaser' || title.includes('aoc ready for po')) {
+        return { pagePath: 'procurement/po_hub.html', view: 'ready', ref };
+      }
+      if (title.includes('finalized') || title.includes('approved')) {
+        return { pagePath: 'bac/canvassing.html', view: 'approved', ref };
+      }
+      if (title.includes('submitted')) {
+        return { pagePath: 'bac/canvassing.html', view: 'approvals', ref };
+      }
+      return { pagePath: 'bac/canvassing.html', view: 'builder', ref };
+    }
+
+    if (target === 'admin' || title.includes('signature change') || title.includes('registration')) {
+      if (title.includes('registration') || title.includes('account')) {
+        return { pagePath: 'admin/dashboard.html', view: 'approvals', ref };
+      }
+      return { pagePath: 'admin/dashboard.html', view: 'sig-requests', ref };
+    }
+
+    if (target === 'department head') {
+      return { pagePath: 'approvals/dept_head.html', view: 'awaiting', ref };
+    }
+    if (target === 'warehouse section head') {
+      return { pagePath: 'approvals/warehouse_check.html', view: 'awaiting', ref };
+    }
+    if (target === 'budget officer') {
+      return { pagePath: 'approvals/budget_officer.html', view: 'awaiting', ref };
+    }
+    if (target === 'auditor') {
+      return { pagePath: 'approvals/auditor.html', view: 'awaiting', ref };
+    }
+    if (target === 'general manager') {
+      return { pagePath: 'approvals/general_manager.html', view: 'awaiting', ref };
+    }
+
+    if (target === 'requestor') {
+      if (title.includes('disapproved') || title.includes('returned')) {
+        return { pagePath: 'requestor/dashboard.html', view: 'returned', ref };
+      }
+      if (title.includes('ready for bac') || title.includes('approved')) {
+        return { pagePath: 'requestor/dashboard.html', view: 'approved', ref };
+      }
+      return { pagePath: 'requestor/dashboard.html', view: 'pending', ref };
+    }
+
+    if (ref.toUpperCase().startsWith('PO-')) {
+      return { pagePath: 'procurement/po_hub.html', view: 'history', ref };
+    }
+    return null;
+  }
+
+  function closeUserPopoverImmediately(forceKeepClosed = true) {
+    const wrap = document.getElementById('userMenuWrap');
+    const pillBtn = document.getElementById('userPillBtn');
+    const settingsModal = document.getElementById('globalSettingsModal');
+
+    settingsModal?.__cancelHoverClose?.();
+    settingsModal?.classList.add('hidden');
+
+    if (wrap) {
+      wrap.classList.remove('open', 'hover-open');
+      if (forceKeepClosed) {
+        wrap.classList.add('force-closed');
+      } else {
+        wrap.classList.remove('force-closed');
+      }
+    }
+    pillBtn?.setAttribute('aria-expanded', 'false');
+    pillBtn?.blur();
+  }
+
+  function closeNotifPopoverImmediately(forceKeepClosed = true) {
+    const notifWrap = document.getElementById('notifMenuWrap');
+    const notifBtn = document.getElementById('notifBellBtn');
+    const settingsWrap = document.getElementById('notifSettingsWrap');
+    const settingsDropdown = document.getElementById('notifSettingsDropdown');
+    const settingsBtn = document.getElementById('notifSettingsBtn');
+
+    settingsWrap?.classList.remove('open');
+    settingsDropdown?.classList.add('hidden');
+    settingsBtn?.setAttribute('aria-expanded', 'false');
+
+    if (notifWrap) {
+      notifWrap.classList.remove('open', 'hover-open');
+      if (forceKeepClosed) {
+        notifWrap.classList.add('force-closed');
+      } else {
+        notifWrap.classList.remove('force-closed');
+      }
+    }
+    notifBtn?.setAttribute('aria-expanded', 'false');
+    notifBtn?.blur();
+  }
+
+  function navigateFromNotification(n) {
+    if (!n) return;
+    markNotifReadById(n.id);
+    closeNotifPopoverImmediately();
+    closeNotificationHistoryView(true);
+    renderTopbarNotifications();
+
+    const route = resolveNotificationRoute(n);
+    if (!route) return;
+
+    const currentPath = window.location.pathname.replaceAll('\\', '/').toLowerCase();
+    if (currentPath.endsWith('/' + route.pagePath.toLowerCase())) {
+      global.__leyecoPendingNav = route;
+      window.dispatchEvent(new CustomEvent('leyeco:navigate', { detail: route }));
+      return;
+    }
+
+    try {
+      sessionStorage.setItem(PENDING_NAV_KEY, JSON.stringify(route));
+    } catch (e) {
+      // ignore storage errors
+    }
+    window.location.href = '../' + route.pagePath;
+  }
+
+  let savedHeaderSnapshot = null;
+
+  function ensureNotificationHistorySection() {
+    const main = document.querySelector('main.main-content') || document.querySelector('main');
+    if (!main) return null;
+
+    let section = document.getElementById('notifHistoryView');
+    if (section) return section;
+
+    section = document.createElement('section');
+    section.id = 'notifHistoryView';
+    section.className = 'panel-card hidden no-print';
+    section.innerHTML = `
+      <div class="panel-head">
+        <div>
+          <span class="eyebrow">Viewed &amp; Archived Alerts</span>
+          <h2>Notification History</h2>
+          <span class="panel-hint">Previously read or navigated notifications for this workspace role</span>
+        </div>
+        <div class="notif-history-controls">
+          <input type="text" id="notifHistorySearch" class="mini-search" placeholder="Search title, RF/PO ref, or message..." />
+          <select id="notifHistoryFilter" class="filter-select" aria-label="Filter notification type">
+            <option value="">All Types</option>
+            <option value="delivery">Deliveries</option>
+            <option value="signature">Signatures</option>
+            <option value="aoc">AOC &amp; Bids</option>
+            <option value="requisition">Requisitions</option>
+            <option value="warning">Returned / Warnings</option>
+            <option value="info">General Info</option>
+          </select>
+          <button type="button" id="notifClearHistoryBtn" class="danger-3d-btn">Clear History</button>
+          <button type="button" id="notifHistoryBackBtn" class="ghost-3d-btn">Back</button>
+        </div>
+      </div>
+      <div id="notifHistoryList" class="notif-history-list"></div>
+    `;
+
+    const banner = main.querySelector('.alert-banner');
+    if (banner && banner.nextSibling) {
+      main.insertBefore(section, banner.nextSibling);
+    } else {
+      main.appendChild(section);
+    }
+
+    document.getElementById('notifHistorySearch')?.addEventListener('input', renderNotificationHistoryView);
+    document.getElementById('notifHistoryFilter')?.addEventListener('change', renderNotificationHistoryView);
+    document.getElementById('notifHistoryBackBtn')?.addEventListener('click', () => {
+      closeNotificationHistoryView(false);
+    });
+    document.getElementById('notifClearHistoryBtn')?.addEventListener('click', () => {
+      const roleKey = resolveUserIdentity().roleKey;
+      if (global.LeyecoRequisitionStore?.clearReadNotifications) {
+        global.LeyecoRequisitionStore.clearReadNotifications(roleKey);
+      } else {
+        try {
+          const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
+          const remaining = list.filter((n) => !n.read);
+          localStorage.setItem('leyeco_notifications_v1', JSON.stringify(remaining));
+        } catch (err) {
+          // ignore
+        }
+      }
+      renderNotificationHistoryView();
+      renderTopbarNotifications();
+    });
+
+    return section;
+  }
+
+  function renderNotificationHistoryView() {
+    const listEl = document.getElementById('notifHistoryList');
+    if (!listEl) return;
+
+    const identity = resolveUserIdentity();
+    const q = (document.getElementById('notifHistorySearch')?.value || '').trim().toLowerCase();
+    const typeFilter = (document.getElementById('notifHistoryFilter')?.value || '').trim().toLowerCase();
+
+    const readItems = getPortalNotifications(identity.roleKey).filter((n) => {
+      if (!n.read) return false;
+      const matchesType = !typeFilter || String(n.type || 'info').toLowerCase() === typeFilter;
+      const matchesSearch =
+        !q ||
+        (n.title || '').toLowerCase().includes(q) ||
+        (n.message || '').toLowerCase().includes(q) ||
+        (n.ref || '').toLowerCase().includes(q);
+      return matchesType && matchesSearch;
+    });
+
+    if (!readItems.length) {
+      listEl.innerHTML = `<div class="notif-empty">No viewed notifications in history match your current filter.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = readItems
+      .map(
+        (n) => `
+          <div class="notif-history-card">
+            <div class="notif-history-main">
+              <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+                <span class="notif-type-badge">${escapeHtml(n.type || 'info')}</span>
+                <strong>${escapeHtml(formatDisplayNotifText(n.title))}</strong>
+              </div>
+              <p>${escapeHtml(formatDisplayNotifText(n.message))}</p>
+              <div class="notif-history-meta">
+                <span><strong>Received:</strong> ${escapeHtml(n.timestamp || '—')}</span>
+                <span><strong>Viewed:</strong> ${escapeHtml(n.readAt || n.timestamp || 'Read')}</span>
+                ${n.ref ? `<span><strong>Ref:</strong> ${escapeHtml(n.ref)}</span>` : ''}
+              </div>
+            </div>
+            <button type="button" class="ghost-3d-btn js-history-open-btn" data-notif-id="${n.id}">Open View &rarr;</button>
+          </div>`
+      )
+      .join('');
+
+    listEl.querySelectorAll('.js-history-open-btn[data-notif-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.notifId);
+        const target = getPortalNotifications(identity.roleKey).find((x) => Number(x.id) === id);
+        if (target) navigateFromNotification(target);
+      });
+    });
+  }
+
+  function openNotificationHistoryView() {
+    closeNotifPopoverImmediately();
+    const main = document.querySelector('main.main-content') || document.querySelector('main');
+    const historySection = ensureNotificationHistorySection();
+    if (!main || !historySection) return;
+
+    Array.from(main.children).forEach((child) => {
+      if (
+        child === historySection ||
+        child.classList.contains('page-header') ||
+        child.classList.contains('workspace-toolbar') ||
+        child.classList.contains('alert-banner')
+      ) {
+        return;
+      }
+      child.classList.add('notif-suppressed-view');
+    });
+
+    const headerEl = main.querySelector('.page-header');
+    if (headerEl && !savedHeaderSnapshot) {
+      const h1 = headerEl.querySelector('h1');
+      const p = headerEl.querySelector('p');
+      const eyebrow = headerEl.querySelector('.eyebrow');
+      savedHeaderSnapshot = {
+        h1El: h1,
+        pEl: p,
+        eyebrowEl: eyebrow,
+        h1Text: h1 ? h1.textContent : '',
+        pText: p ? p.textContent : '',
+        eyebrowText: eyebrow ? eyebrow.textContent : '',
+      };
+      if (eyebrow) eyebrow.textContent = 'Notifications & Alerts';
+      if (h1) h1.textContent = 'Notification History';
+      if (p) p.textContent = 'Inspect previously viewed notifications and jump directly to their related workspace views.';
+    }
+
+    historySection.classList.remove('hidden');
+    renderNotificationHistoryView();
+  }
+
+  function closeNotificationHistoryView(skipRestoreHeader = false) {
+    const main = document.querySelector('main.main-content') || document.querySelector('main');
+    const historySection = document.getElementById('notifHistoryView');
+    if (historySection) historySection.classList.add('hidden');
+
+    if (main) {
+      main.querySelectorAll('.notif-suppressed-view').forEach((el) => {
+        el.classList.remove('notif-suppressed-view');
+      });
+    }
+
+    if (!skipRestoreHeader && savedHeaderSnapshot) {
+      if (savedHeaderSnapshot.eyebrowEl) savedHeaderSnapshot.eyebrowEl.textContent = savedHeaderSnapshot.eyebrowText;
+      if (savedHeaderSnapshot.h1El) savedHeaderSnapshot.h1El.textContent = savedHeaderSnapshot.h1Text;
+      if (savedHeaderSnapshot.pEl) savedHeaderSnapshot.pEl.textContent = savedHeaderSnapshot.pText;
+    }
+    savedHeaderSnapshot = null;
+  }
+
+  let hasInitializedNotifTracking = false;
+  let knownUnreadNotifIds = new Set();
+
+  function renderTopbarNotifications() {
+    const identity = resolveUserIdentity();
+    const listEl = document.getElementById('notifPopoverList');
+    const badgeEl = document.getElementById('notifCountBadge');
+    if (!listEl || !badgeEl) return;
+
+    const allForRole = getPortalNotifications(identity.roleKey);
+    const unreadItems = allForRole.filter((n) => !n.read);
+
+    const currentUnreadIds = new Set(
+      unreadItems.map((n) => String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`))
+    );
+    let hasBrandNewUnread = false;
+    if (hasInitializedNotifTracking) {
+      currentUnreadIds.forEach((id) => {
+        if (!knownUnreadNotifIds.has(id)) {
+          hasBrandNewUnread = true;
+        }
+      });
+    } else {
+      hasInitializedNotifTracking = true;
+    }
+    knownUnreadNotifIds = currentUnreadIds;
+
+    badgeEl.textContent = String(unreadItems.length);
+    badgeEl.classList.toggle('hidden', unreadItems.length === 0);
+
+    if (hasBrandNewUnread) {
+      triggerNotifBellEffect('alert');
+    }
+
+    if (!unreadItems.length) {
+      listEl.innerHTML = `<div class="notif-empty">No unread notifications right now.<br/>Use <strong>⚙ &rarr; View Notification History</strong> for past alerts.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = unreadItems
+      .slice(0, 12)
+      .map(
+        (n) => `
+          <button type="button" class="notif-item unread" data-notif-id="${n.id}">
+            <div class="notif-item-top">
+              <strong>${escapeHtml(formatDisplayNotifText(n.title))}</strong>
+              <span style="width:7px;height:7px;border-radius:50%;background:var(--primary);display:inline-block;flex-shrink:0;margin-top:0.32rem;"></span>
+            </div>
+            <p>${escapeHtml(formatDisplayNotifText(n.message))}</p>
+            <small>${escapeHtml(n.timestamp || '')}</small>
+          </button>`
+      )
+      .join('');
+
+    listEl.querySelectorAll('.notif-item[data-notif-id]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = Number(btn.dataset.notifId);
+        const notif = unreadItems.find((x) => Number(x.id) === id);
+        if (notif) {
+          navigateFromNotification(notif);
+        }
+      });
+    });
+
+    if (!document.getElementById('notifHistoryView')?.classList.contains('hidden')) {
+      renderNotificationHistoryView();
+    }
+  }
+
+  function initBurgerHoverMenu() {
+    const HOVER_LEAVE_GRACE_MS = 180;
+
+    document.querySelectorAll('.burger-menu-wrap').forEach((menuWrap) => {
+      const btn = menuWrap.querySelector('.burger-menu-btn');
+      const card = menuWrap.querySelector('.menu-dropdown-card');
+      if (!btn || !card) return;
+
+      const totalCards = card.querySelectorAll('.menu-option-card').length;
+      const sectionBlocks = card.querySelectorAll('.menu-section-block').length;
+      if (totalCards >= 5 || sectionBlocks > 1) {
+        card.classList.add('menu-wide');
+      } else if (totalCards === 3) {
+        card.classList.add('menu-medium');
+      }
+
+      card.querySelectorAll('.menu-hub-grid').forEach((grid) => {
+        const directCount = grid.querySelectorAll(':scope > .menu-option-card').length;
+        if (directCount === 2) {
+          grid.classList.add('menu-grid-2');
+        } else if (directCount === 3 || directCount >= 5) {
+          grid.classList.add('menu-grid-3');
+        }
+      });
+
+      let hoverCloseTimer = null;
+
+      function clearHoverCloseTimer() {
+        if (hoverCloseTimer) {
+          clearTimeout(hoverCloseTimer);
+          hoverCloseTimer = null;
+        }
+      }
+
+      function keepMenuHoverOpen(forceUnblock = false) {
+        clearHoverCloseTimer();
+        closeNotifPopoverImmediately(false);
+        closeUserPopoverImmediately(false);
+        if (forceUnblock) {
+          menuWrap.classList.remove('force-closed');
+        }
+        if (!menuWrap.classList.contains('force-closed')) {
+          menuWrap.classList.add('hover-open');
+          btn.setAttribute('aria-expanded', 'true');
+        }
+      }
+
+      function scheduleMenuHoverClose() {
+        clearHoverCloseTimer();
+        hoverCloseTimer = setTimeout(() => {
+          hoverCloseTimer = null;
+          menuWrap.classList.remove('hover-open', 'force-closed');
+          btn.setAttribute('aria-expanded', menuWrap.classList.contains('open') ? 'true' : 'false');
+        }, HOVER_LEAVE_GRACE_MS);
+      }
+
+      menuWrap.addEventListener('mouseenter', () => keepMenuHoverOpen(true));
+      btn.addEventListener('mouseenter', () => keepMenuHoverOpen(true));
+      card.addEventListener('mouseenter', () => keepMenuHoverOpen(false));
+
+      menuWrap.addEventListener('mouseleave', scheduleMenuHoverClose);
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearHoverCloseTimer();
+        closeNotifPopoverImmediately(false);
+        closeUserPopoverImmediately(false);
+
+        if (menuWrap.classList.contains('open')) {
+          menuWrap.classList.remove('open', 'hover-open');
+          menuWrap.classList.add('force-closed');
+          btn.setAttribute('aria-expanded', 'false');
+        } else {
+          menuWrap.classList.remove('force-closed');
+          menuWrap.classList.add('open');
+          btn.setAttribute('aria-expanded', 'true');
+        }
+      });
+
+      card.addEventListener('click', (e) => {
+        const option = e.target.closest('.menu-option-card');
+        if (option) {
+          clearHoverCloseTimer();
+          closeNotificationHistoryView(true);
+          menuWrap.classList.remove('open', 'hover-open');
+          menuWrap.classList.add('force-closed');
+          btn.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!menuWrap.contains(e.target)) {
+          clearHoverCloseTimer();
+          menuWrap.classList.remove('open', 'hover-open');
+          btn.setAttribute('aria-expanded', 'false');
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && (menuWrap.classList.contains('open') || menuWrap.classList.contains('hover-open'))) {
+          clearHoverCloseTimer();
+          menuWrap.classList.remove('open', 'hover-open');
+          menuWrap.classList.add('force-closed');
+          btn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    });
+  }
+
+  function initTopbarTabScrollBars() {
+    const topbar = document.querySelector('header.topbar');
+
+    document.querySelectorAll('.workspace-toolbar.req-top-nav-bar').forEach((bar) => {
+      if (bar.parentElement?.classList.contains('tab-bar-shell')) return;
+      const shell = document.createElement('div');
+      shell.className = 'tab-bar-shell no-print';
+
+      if (topbar && topbar.parentNode) {
+        topbar.parentNode.insertBefore(shell, topbar.nextSibling);
+      } else if (bar.parentNode) {
+        bar.parentNode.insertBefore(shell, bar);
+      }
+      shell.appendChild(bar);
+
+      // Desktop mouse wheel scrolls the tab bar smoothly left & right
+      bar.addEventListener(
+        'wheel',
+        (e) => {
+          if (bar.scrollWidth <= bar.clientWidth + 2) return;
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault();
+            bar.scrollLeft += e.deltaY;
+          }
+        },
+        { passive: false }
+      );
+
+      // Desktop click-and-drag horizontal scrolling
+      let isMouseDown = false;
+      let hasDragged = false;
+      let startX = 0;
+      let startScrollLeft = 0;
+
+      bar.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || bar.scrollWidth <= bar.clientWidth + 2) return;
+        isMouseDown = true;
+        hasDragged = false;
+        startX = e.pageX;
+        startScrollLeft = bar.scrollLeft;
+        bar.classList.add('is-dragging');
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!isMouseDown) return;
+        const delta = e.pageX - startX;
+        if (Math.abs(delta) > 5) {
+          hasDragged = true;
+        }
+        if (hasDragged) {
+          bar.scrollLeft = startScrollLeft - delta;
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (!isMouseDown) return;
+        isMouseDown = false;
+        bar.classList.remove('is-dragging');
+        if (hasDragged) {
+          setTimeout(() => {
+            hasDragged = false;
+          }, 0);
+        }
+      });
+
+      bar.addEventListener(
+        'click',
+        (e) => {
+          if (hasDragged) {
+            e.preventDefault();
+            e.stopPropagation();
+            hasDragged = false;
+            return;
+          }
+          const tab = e.target.closest('.req-top-tab');
+          if (tab) {
+            tab.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+          }
+        },
+        true
+      );
+    });
+  }
+
+  function initTopbarUserPopover() {
+    initBurgerHoverMenu();
+    initTopbarTabScrollBars();
+    const container = document.querySelector('.topbar-actions');
+    if (!container) return;
+
+    const identity = resolveUserIdentity();
+
+    container.innerHTML = `
+      <div class="notif-menu-wrap" id="notifMenuWrap">
+        <button
+          type="button"
+          class="notif-bell-btn"
+          id="notifBellBtn"
+          aria-label="Notifications"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          <span class="notif-bell-icon" aria-hidden="true">🔔</span>
+          <span class="notif-count-badge hidden" id="notifCountBadge">0</span>
+        </button>
+
+        <div class="notif-popover-card" id="notifPopoverCard" role="region" aria-label="Notifications">
+          <div class="notif-head">
+            <strong>Notifications</strong>
+            <div class="notif-settings-wrap" id="notifSettingsWrap">
+              <button
+                type="button"
+                id="notifSettingsBtn"
+                class="notif-settings-btn"
+                title="Notification Options"
+                aria-label="Notification Options"
+                aria-haspopup="true"
+                aria-expanded="false"
+              >&#9881;&#xFE0E;</button>
+
+              <div class="notif-settings-dropdown hidden" id="notifSettingsDropdown" role="menu">
+                <button type="button" id="notifMarkAllBtn" class="notif-menu-action-btn" role="menuitem" title="Mark all read" aria-label="Mark all read">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 6L7 17l-5-5"></path>
+                    <path d="M22 10l-7.5 7.5L13 16"></path>
+                  </svg>
+                </button>
+                <button type="button" id="notifHistoryBtn" class="notif-menu-action-btn" role="menuitem" title="View Notification History" aria-label="View Notification History">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="notifPopoverList" class="notif-list"></div>
+        </div>
+      </div>
+
+      <div class="user-menu-wrap" id="userMenuWrap">
+        <button
+          type="button"
+          class="user-pill-btn"
+          id="userPillBtn"
+          aria-label="${escapeHtml(identity.name)}"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          <span class="topbar-avatar-circle" id="topbarAvatarCircle">${renderAvatarInner(identity, 22)}</span>
+          <span class="avatar-online-dot" aria-hidden="true"></span>
+        </button>
+
+        <div class="user-popover-card" id="userPopoverCard" role="menu">
+          <div class="popover-profile-head">
+            <div class="popover-avatar-wrap">
+              <div class="popover-avatar-circle" id="popoverAvatarCircle">${renderAvatarInner(identity, 42)}</div>
+              <button
+                type="button"
+                class="avatar-camera-btn"
+                id="avatarUploadBtn"
+                aria-label="Upload Profile Picture"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+              </button>
+              <input type="file" id="avatarFileInput" accept="image/*" style="display:none;" />
+            </div>
+
+            <strong id="popoverUserName">${escapeHtml(identity.name)}</strong>
+            <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.role))}</span>
+            <div id="popoverSpecimenWrap" class="popover-specimen-box ${identity.specimenSignature ? '' : 'hidden'}">
+              ${identity.specimenSignature ? `<img src="${identity.specimenSignature}" alt="Signature" />` : ''}
+            </div>
+          </div>
+
+          <div class="popover-portal-switcher ${identity.isSessionAdmin ? '' : 'hidden'}" id="popoverPortalSwitcher">
+            <label for="adminPortalSelect">Switch Portal</label>
+            <select id="adminPortalSelect" aria-label="Switch Portal">
+              ${ADMIN_PORTAL_LINKS.map((item) => {
+                const curPath = (window.location.pathname || '').replaceAll('\\', '/').toLowerCase();
+                const sel = curPath.endsWith(item.match) ? 'selected' : '';
+                return `<option value="${item.href}" ${sel}>${escapeHtml(item.label)}</option>`;
+              }).join('')}
+            </select>
+          </div>
+
+          <div class="popover-actions">
+            <button
+              type="button"
+              id="popoverThemeToggle"
+              class="popover-action-btn"
+              data-label="Dark Mode"
+              aria-label="Dark Mode"
+            ></button>
+            <button
+              type="button"
+              id="popoverSettingsBtn"
+              class="popover-action-btn"
+              data-label="Settings"
+              aria-label="Settings"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="popoverLogoutBtn"
+              class="popover-action-btn danger"
+              data-label="Log Out"
+              aria-label="Log Out"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                <polyline points="16 17 21 12 16 7"></polyline>
+                <line x1="21" y1="12" x2="9" y2="12"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const wrap = document.getElementById('userMenuWrap');
+    const pillBtn = document.getElementById('userPillBtn');
+    const notifWrap = document.getElementById('notifMenuWrap');
+    const notifBtn = document.getElementById('notifBellBtn');
+    const settingsWrap = document.getElementById('notifSettingsWrap');
+    const settingsBtn = document.getElementById('notifSettingsBtn');
+    const settingsDropdown = document.getElementById('notifSettingsDropdown');
+
+    const supportsHover = () =>
+      Boolean(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+
+    let notifHoverOpenedAt = 0;
+    let userHoverOpenedAt = 0;
+
+    notifWrap?.addEventListener('mouseenter', () => {
+      if (!supportsHover()) return;
+      closeUserPopoverImmediately(true);
+      notifWrap.classList.remove('force-closed');
+      notifWrap.classList.add('hover-open');
+      notifHoverOpenedAt = Date.now();
+      notifBtn?.setAttribute('aria-expanded', 'true');
+      renderTopbarNotifications();
+    });
+
+    notifWrap?.addEventListener('mouseleave', () => {
+      if (!supportsHover()) return;
+      notifWrap.classList.remove('hover-open', 'force-closed');
+      notifHoverOpenedAt = 0;
+      notifBtn?.setAttribute('aria-expanded', notifWrap.classList.contains('open') ? 'true' : 'false');
+    });
+
+    notifBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerNotifBellEffect('tap');
+      closeUserPopoverImmediately(true);
+      document.querySelectorAll('.burger-menu-wrap.open').forEach((m) => m.classList.remove('open'));
+      settingsWrap?.classList.remove('open');
+      settingsDropdown?.classList.add('hidden');
+      settingsBtn?.setAttribute('aria-expanded', 'false');
+
+      const isPinnedOpen = notifWrap.classList.contains('open');
+      const isForceClosed = notifWrap.classList.contains('force-closed');
+      const hoveredOpenLongEnough =
+        supportsHover() &&
+        !isForceClosed &&
+        notifWrap.classList.contains('hover-open') &&
+        notifHoverOpenedAt > 0 &&
+        Date.now() - notifHoverOpenedAt > 360;
+
+      if (isPinnedOpen || hoveredOpenLongEnough) {
+        closeNotifPopoverImmediately(true);
+        notifHoverOpenedAt = 0;
+        return;
+      }
+
+      notifWrap.classList.remove('force-closed');
+      notifWrap.classList.add('open');
+      notifBtn.setAttribute('aria-expanded', 'true');
+      renderTopbarNotifications();
+    });
+
+    let notifOptionsHoverTimer = null;
+    function openNotifOptionsMenu() {
+      if (notifOptionsHoverTimer) {
+        clearTimeout(notifOptionsHoverTimer);
+        notifOptionsHoverTimer = null;
+      }
+      settingsDropdown?.classList.remove('hidden');
+      settingsWrap?.classList.add('open');
+      settingsBtn?.setAttribute('aria-expanded', 'true');
+    }
+    function scheduleNotifOptionsClose() {
+      if (notifOptionsHoverTimer) clearTimeout(notifOptionsHoverTimer);
+      notifOptionsHoverTimer = setTimeout(() => {
+        settingsDropdown?.classList.add('hidden');
+        settingsWrap?.classList.remove('open');
+        settingsBtn?.setAttribute('aria-expanded', 'false');
+      }, 160);
+    }
+
+    settingsWrap?.addEventListener('mouseenter', () => {
+      if (!supportsHover()) return;
+      openNotifOptionsMenu();
+    });
+    settingsWrap?.addEventListener('mouseleave', () => {
+      if (!supportsHover()) return;
+      scheduleNotifOptionsClose();
+    });
+
+    settingsBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = settingsDropdown?.classList.contains('hidden');
+      settingsDropdown?.classList.toggle('hidden', !willOpen);
+      settingsWrap?.classList.toggle('open', Boolean(willOpen));
+      settingsBtn.setAttribute('aria-expanded', String(Boolean(willOpen)));
+    });
+
+    document.getElementById('notifMarkAllBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (global.LeyecoRequisitionStore?.markAllNotificationsRead) {
+        global.LeyecoRequisitionStore.markAllNotificationsRead(resolveUserIdentity().roleKey);
+      } else {
+        try {
+          const nowStr = new Date().toLocaleString();
+          const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
+          list.forEach((n) => {
+            if (!n.read) {
+              n.read = true;
+              n.readAt = nowStr;
+            }
+          });
+          localStorage.setItem('leyeco_notifications_v1', JSON.stringify(list));
+        } catch (err) {
+          // ignore
+        }
+      }
+      settingsDropdown?.classList.add('hidden');
+      settingsWrap?.classList.remove('open');
+      settingsBtn?.setAttribute('aria-expanded', 'false');
+      renderTopbarNotifications();
+    });
+
+    document.getElementById('notifHistoryBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openNotificationHistoryView();
+    });
+
+    wrap?.addEventListener('mouseenter', () => {
+      if (!supportsHover()) return;
+      closeNotifPopoverImmediately(true);
+      wrap.classList.remove('force-closed');
+      wrap.classList.add('hover-open');
+      userHoverOpenedAt = Date.now();
+      pillBtn?.setAttribute('aria-expanded', 'true');
+    });
+
+    wrap?.addEventListener('mouseleave', () => {
+      if (!supportsHover()) return;
+      wrap.classList.remove('hover-open', 'force-closed');
+      userHoverOpenedAt = 0;
+      pillBtn?.setAttribute('aria-expanded', wrap.classList.contains('open') ? 'true' : 'false');
+    });
+
+    pillBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeNotifPopoverImmediately(true);
+      document.querySelectorAll('.burger-menu-wrap.open').forEach((m) => m.classList.remove('open'));
+
+      const isPinnedOpen = wrap.classList.contains('open');
+      const isForceClosed = wrap.classList.contains('force-closed');
+      const hoveredOpenLongEnough =
+        !isForceClosed &&
+        wrap.classList.contains('hover-open') &&
+        userHoverOpenedAt > 0 &&
+        Date.now() - userHoverOpenedAt > 360;
+
+      if (isPinnedOpen || hoveredOpenLongEnough) {
+        closeUserPopoverImmediately(true);
+        userHoverOpenedAt = 0;
+        return;
+      }
+
+      wrap.classList.remove('force-closed');
+      wrap.classList.add('open');
+      pillBtn.setAttribute('aria-expanded', 'true');
+    });
+
+    document.addEventListener('click', (e) => {
+      const settingsModalEl = document.getElementById('globalSettingsModal');
+      const settingsDialogEl = settingsModalEl?.querySelector('.global-settings-dialog');
+      const clickedInsideSettings = Boolean(settingsDialogEl && settingsDialogEl.contains(e.target));
+
+      if (wrap && !wrap.contains(e.target) && !clickedInsideSettings) {
+        closeUserPopoverImmediately(false);
+        userHoverOpenedAt = 0;
+      }
+      if (settingsWrap && !settingsWrap.contains(e.target)) {
+        settingsWrap.classList.remove('open');
+        settingsDropdown?.classList.add('hidden');
+        settingsBtn?.setAttribute('aria-expanded', 'false');
+      }
+      if (notifWrap && !notifWrap.contains(e.target)) {
+        closeNotifPopoverImmediately(false);
+        notifHoverOpenedAt = 0;
+      }
+    });
+
+    document.addEventListener(
+      'click',
+      (e) => {
+        const histEl = document.getElementById('notifHistoryView');
+        if (
+          histEl &&
+          !histEl.classList.contains('hidden') &&
+          e.target.closest('#openMenuBtn, #approverBurgerBtn, #adminBurgerBtn, .menu-option-card')
+        ) {
+          closeNotificationHistoryView(true);
+        }
+      },
+      true
+    );
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (wrap?.classList.contains('open') || wrap?.classList.contains('hover-open')) {
+          closeUserPopoverImmediately(true);
+          userHoverOpenedAt = 0;
+        }
+        if (settingsWrap?.classList.contains('open')) {
+          settingsWrap.classList.remove('open');
+          settingsDropdown?.classList.add('hidden');
+          settingsBtn?.setAttribute('aria-expanded', 'false');
+        } else if (notifWrap?.classList.contains('open') || notifWrap?.classList.contains('hover-open')) {
+          closeNotifPopoverImmediately(true);
+          notifHoverOpenedAt = 0;
+        }
+      }
+    });
+
+    document.getElementById('popoverThemeToggle')?.addEventListener('click', toggleTheme);
+    document.getElementById('popoverLogoutBtn')?.addEventListener('click', logoutUser);
+    document.getElementById('adminPortalSelect')?.addEventListener('change', (e) => {
+      const targetHref = e.target.value;
+      if (targetHref) {
+        window.location.href = targetHref;
+      }
+    });
+
+    const avatarUploadBtn = document.getElementById('avatarUploadBtn');
+    const avatarFileInput = document.getElementById('avatarFileInput');
+
+    avatarUploadBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      avatarFileInput?.click();
+    });
+
+    avatarFileInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !file.type.startsWith('image/')) return;
+      resizeAvatarFile(file, (dataUrl) => {
+        saveUserAvatar(resolveUserIdentity(), dataUrl);
+        refreshTopbarIdentity();
+      });
+      e.target.value = '';
+    });
+
+    const popoverSettingsBtn = document.getElementById('popoverSettingsBtn');
+    popoverSettingsBtn?.addEventListener('mouseenter', (e) => {
+      if (!supportsHover()) return;
+      const modal = document.getElementById('globalSettingsModal');
+      modal?.__cancelHoverClose?.();
+      openSettingsModal(e.currentTarget);
+    });
+    popoverSettingsBtn?.addEventListener('mouseleave', () => {
+      if (!supportsHover()) return;
+      const modal = document.getElementById('globalSettingsModal');
+      modal?.__scheduleHoverClose?.();
+    });
+    popoverSettingsBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const modal = document.getElementById('globalSettingsModal');
+      modal?.__cancelHoverClose?.();
+      if (!supportsHover() && modal && !modal.classList.contains('hidden')) {
+        modal.classList.add('hidden');
+        return;
+      }
+      openSettingsModal(e.currentTarget);
+    });
+
+    document.addEventListener('click', (e) => {
+      const modal = document.getElementById('globalSettingsModal');
+      if (modal && !modal.classList.contains('hidden')) {
+        const dialog = modal.querySelector('.global-settings-dialog');
+        if (dialog && !dialog.contains(e.target) && !popoverSettingsBtn?.contains(e.target)) {
+          modal.classList.add('hidden');
+        }
+      }
+    });
+
+    renderTopbarNotifications();
+    applyTheme(getSavedTheme());
+  }
+
+  window.addEventListener('storage', (e) => {
+    if (!e.key || THEME_KEYS.includes(e.key)) {
+      applyTheme(getSavedTheme());
+    }
+    refreshTopbarIdentity();
+    renderTopbarNotifications();
+  });
+
+  window.addEventListener('leyeco:store-synced', () => {
+    refreshTopbarIdentity();
+    renderTopbarNotifications();
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initTopbarUserPopover);
+  } else {
+    initTopbarUserPopover();
+  }
+
+  function consumePendingNavigation() {
+    if (global.__leyecoPendingNav) {
+      const route = global.__leyecoPendingNav;
+      global.__leyecoPendingNav = null;
+      return route;
+    }
+    try {
+      const raw = sessionStorage.getItem(PENDING_NAV_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(PENDING_NAV_KEY);
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  global.LeyecoUserPopover = {
+    refresh: refreshTopbarIdentity,
+    refreshNotifications: renderTopbarNotifications,
+    ringNotificationBell: triggerNotifBellEffect,
+    openNotificationHistoryView,
+    closeNotificationHistoryView,
+    consumePendingNavigation,
+    applyTheme,
+    toggleTheme,
+    openSettingsModal,
+    openSignatureChangeModal,
+  };
+})(window);

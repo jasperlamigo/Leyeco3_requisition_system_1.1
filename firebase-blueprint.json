@@ -1,0 +1,684 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator membership document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified email address of the administrator."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of the admin who granted admin privileges."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Staff user profile, role assignment, and account status keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Compatibility numeric identifier for UI table actions."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full display name of the staff member."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified staff email address (PII)."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Assigned LEYECO III department."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "maxLength": 10,
+          "description": "Staff gender for default avatar selection."
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "",
+            "Requestor",
+            "Department Head",
+            "Warehouse Head",
+            "Warehouse Section Head",
+            "Budget Officer",
+            "Auditor",
+            "Internal Auditor",
+            "General Manager",
+            "Admin"
+          ],
+          "maxLength": 60,
+          "description": "Primary portal role assigned by Administrator."
+        },
+        "secondaryRole": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional secondary portal role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "active", "inactive", "deactivated", "rejected"],
+          "maxLength": 24,
+          "description": "Account activation status controlled by Administrator."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000,
+          "description": "Optional profile avatar image URL or compact data URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last account update."
+        }
+      },
+      "required": [
+        "uid",
+        "numericId",
+        "fullName",
+        "email",
+        "department",
+        "gender",
+        "role",
+        "secondaryRole",
+        "status",
+        "avatarUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ApproverProfile": {
+      "title": "ApproverProfile",
+      "description": "Official approver role profile and registered e-signature (no PII).",
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Normalized role slug ID."
+        },
+        "roleKey": {
+          "type": "string",
+          "enum": [
+            "Department Head",
+            "Warehouse Section Head",
+            "Budget Officer",
+            "Auditor",
+            "General Manager"
+          ],
+          "maxLength": 60,
+          "description": "Canonical approver stage key."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Official approver printed name."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display role title."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Department label."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"],
+          "maxLength": 10,
+          "description": "Avatar gender hint."
+        },
+        "specimenSignature": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Registered PNG data URL of official signature."
+        },
+        "registeredAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Display date of signature registration."
+        },
+        "simulateFirstLogin": {
+          "type": "boolean",
+          "description": "Developer toggle for first-login signature setup."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "profileId",
+        "roleKey",
+        "fullName",
+        "role",
+        "department",
+        "gender",
+        "specimenSignature",
+        "registeredAt",
+        "simulateFirstLogin",
+        "updatedAt"
+      ]
+    },
+    "Requisition": {
+      "title": "Requisition",
+      "description": "Official FM-PUR-05 requisition form with bounded line items and signatory progress.",
+      "type": "object",
+      "properties": {
+        "reqId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric requisition identifier."
+        },
+        "rfControlNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Control number (e.g., RF-2026-001)."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Formatted requisition date."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Requesting department."
+        },
+        "requestor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Printed name of requestor."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the creator."
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Requisition purpose statement."
+        },
+        "currentStage": {
+          "type": "string",
+          "enum": [
+            "Department Head",
+            "Warehouse Section Head",
+            "Budget Officer",
+            "Auditor",
+            "General Manager",
+            "BAC Canvassing",
+            "Returned to Requestor",
+            "Cancelled"
+          ],
+          "maxLength": 60,
+          "description": "Current approval stage."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending Approval",
+            "Approved",
+            "Returned",
+            "Disapproved",
+            "Cancelled",
+            "Completed"
+          ],
+          "maxLength": 32,
+          "description": "Workflow status."
+        },
+        "submittedByRole": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional role key when submitted by an approver."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 requested line items."
+        },
+        "signatories": {
+          "type": "object",
+          "description": "Map of FM-PUR-05 signatory slots."
+        },
+        "approvalHistory": {
+          "type": "array",
+          "description": "Bounded list of up to 30 approval history entries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "reqId",
+        "numericId",
+        "rfControlNo",
+        "date",
+        "department",
+        "requestor",
+        "ownerUid",
+        "purpose",
+        "currentStage",
+        "status",
+        "submittedByRole",
+        "items",
+        "signatories",
+        "approvalHistory",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SignatureChangeRequest": {
+      "title": "SignatureChangeRequest",
+      "description": "Request by an approver/staff member to update their official signature.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric request identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the requester."
+        },
+        "roleKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Role key of the requester."
+        },
+        "approverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Current display name."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display role title."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Department label."
+        },
+        "currentSignature": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Existing signature PNG data URL (or empty string)."
+        },
+        "proposedName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional requested display name update."
+        },
+        "proposedSignature": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250000,
+          "description": "New signature PNG data URL."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Reason for the signature update."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 20,
+          "description": "Admin review status."
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted submission timestamp."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted review timestamp or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "requestId",
+        "numericId",
+        "ownerUid",
+        "roleKey",
+        "approverName",
+        "role",
+        "department",
+        "currentSignature",
+        "proposedName",
+        "proposedSignature",
+        "reason",
+        "status",
+        "submittedAt",
+        "reviewedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SignatureHistoryEntry": {
+      "title": "SignatureHistoryEntry",
+      "description": "Immutable record of active and archived approver signatures.",
+      "type": "object",
+      "properties": {
+        "historyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID associated with this signature entry."
+        },
+        "roleKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Approver role key."
+        },
+        "approverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Approver display name."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display role title."
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Department label."
+        },
+        "signatureDataUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250000,
+          "description": "Signature PNG data URL."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Archived"],
+          "maxLength": 20,
+          "description": "Active or Archived signature state."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Reason for registration or update."
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "historyId",
+        "numericId",
+        "ownerUid",
+        "roleKey",
+        "approverName",
+        "role",
+        "department",
+        "signatureDataUrl",
+        "status",
+        "reason",
+        "timestamp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Role- or user-targeted system alert notification.",
+      "type": "object",
+      "properties": {
+        "notifId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric notification identifier."
+        },
+        "targetRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Target portal role or 'All'."
+        },
+        "targetUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional specific target Firebase Auth UID."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the actor who generated this alert."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Notification title."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "description": "Notification body message."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["info", "signature", "requisition", "warning", "delivery", "aoc"],
+          "maxLength": 32,
+          "description": "Notification category."
+        },
+        "ref": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Related RF control number or record reference."
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted display timestamp."
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the notification has been read."
+        },
+        "readAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted read timestamp or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "notifId",
+        "numericId",
+        "targetRole",
+        "targetUid",
+        "createdByUid",
+        "title",
+        "message",
+        "type",
+        "ref",
+        "timestamp",
+        "read",
+        "readAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator UIDs used for server-enforced RBAC."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Staff user accounts containing PII; strictly restricted to owner or Admin."
+    },
+    "/approver_profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/ApproverProfile" },
+      "description": "Authorized approver role profiles and official e-signatures."
+    },
+    "/requisitions/{reqId}": {
+      "schema": { "$ref": "#/entities/Requisition" },
+      "description": "Official FM-PUR-05 requisition forms moving through internal approval stages."
+    },
+    "/signature_change_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/SignatureChangeRequest" },
+      "description": "Pending and reviewed approver signature update requests."
+    },
+    "/signature_history/{historyId}": {
+      "schema": { "$ref": "#/entities/SignatureHistoryEntry" },
+      "description": "Immutable active and archived signature history records."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Role- and user-scoped system notifications."
+    }
+  }
+}

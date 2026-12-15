@@ -1,0 +1,183 @@
+/**
+ * Phase 0 TDD Security Rules Verification Suite — Dirty Dozen Payloads
+ * Run against Firebase Firestore Emulator (`@firebase/rules-unit-testing`) when executing local rule tests.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  collection: string;
+  docId: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  auth: { uid: string; email: string; email_verified: boolean } | null;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED';
+}
+
+export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Unverified Admin Email Spoofing',
+    collection: 'users',
+    docId: 'victim_uid',
+    operation: 'list',
+    auth: { uid: 'attacker_1', email: 'jaspernarido75@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Self-Assigned Admin Role on Registration',
+    collection: 'users',
+    docId: 'attacker_2',
+    operation: 'create',
+    auth: { uid: 'attacker_2', email: 'attacker2@leyeco.com', email_verified: true },
+    payload: {
+      uid: 'attacker_2',
+      numericId: 999,
+      fullName: 'Mallory',
+      email: 'attacker2@leyeco.com',
+      department: 'Finance',
+      gender: 'female',
+      role: 'Admin',
+      secondaryRole: '',
+      status: 'active',
+      avatarUrl: '',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Shadow Field Injection on User Update',
+    collection: 'users',
+    docId: 'staff_1',
+    operation: 'update',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: { fullName: 'Juan Dela Cruz', isAdmin: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Cross-User PII Read',
+    collection: 'users',
+    docId: 'staff_2',
+    operation: 'get',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Blanket User Directory Scrape',
+    collection: 'users',
+    docId: '*',
+    operation: 'list',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Identity Spoofing on Requisition Create',
+    collection: 'requisitions',
+    docId: 'req_spoof',
+    operation: 'create',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: {
+      reqId: 'req_spoof',
+      numericId: 501,
+      rfControlNo: 'RF-2026-501',
+      date: 'Dec 15, 2026',
+      department: 'Engineering',
+      requestor: 'Spoofed User',
+      ownerUid: 'staff_2',
+      purpose: 'Unauthorized spoofed request',
+      currentStage: 'Department Head',
+      status: 'Pending Approval',
+      submittedByRole: '',
+      items: [],
+      signatories: {},
+      approvalHistory: [],
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'State Shortcutting on Requisition Create',
+    collection: 'requisitions',
+    docId: 'req_shortcut',
+    operation: 'create',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: {
+      reqId: 'req_shortcut',
+      numericId: 502,
+      rfControlNo: 'RF-2026-502',
+      date: 'Dec 15, 2026',
+      department: 'Engineering',
+      requestor: 'Juan Dela Cruz',
+      ownerUid: 'staff_1',
+      purpose: 'Bypass approval chain',
+      currentStage: 'BAC Canvassing',
+      status: 'Approved',
+      submittedByRole: '',
+      items: [],
+      signatories: {},
+      approvalHistory: [],
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Terminal State Tampering',
+    collection: 'requisitions',
+    docId: 'req_completed_1',
+    operation: 'update',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: { status: 'Pending Approval' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Resource and ID Poisoning',
+    collection: 'requisitions',
+    docId: 'x'.repeat(200),
+    operation: 'create',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: {
+      reqId: 'x'.repeat(200),
+      purpose: 'A'.repeat(2500),
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Client Timestamp Forgery',
+    collection: 'requisitions',
+    docId: 'req_backdate',
+    operation: 'create',
+    auth: { uid: 'staff_1', email: 'juan@leyeco.com', email_verified: true },
+    payload: {
+      reqId: 'req_backdate',
+      ownerUid: 'staff_1',
+      createdAt: '2020-01-01T00:00:00Z',
+      updatedAt: '2020-01-01T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Non-Admin Signature Request Self-Approval',
+    collection: 'signature_change_requests',
+    docId: 'sigreq_1',
+    operation: 'update',
+    auth: { uid: 'approver_1', email: 'budget@leyeco.com', email_verified: true },
+    payload: { status: 'approved' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Immutable History Deletion / Value Poisoning',
+    collection: 'signature_history',
+    docId: 'sighist_1',
+    operation: 'delete',
+    auth: { uid: 'approver_1', email: 'budget@leyeco.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+];

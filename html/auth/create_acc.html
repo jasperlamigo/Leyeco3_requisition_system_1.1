@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#d97706" />
+  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <link rel="manifest" href="../../manifest.webmanifest" />
+  <title>LEYECO III — Create Account</title>
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/style.css" />
+  <link rel="stylesheet" href="../../css/auth/index.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo" title="LEYECO III"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" /></div>
+      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+        <div class="brand-lockup-text">
+          <span class="brand-leyeco">LEYECO</span>
+          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
+        </div>
+        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
+      </div>
+    </div>
+
+    <button id="themeToggleBtn" type="button" class="icon-btn" aria-label="Toggle Theme">
+      <span id="themeIcon">🌙</span>
+
+    </button>
+  </header>
+
+  <main class="auth-wrapper">
+    <section class="auth-card">
+      <div class="auth-form-area">
+        <div class="form-header">
+          <h2>Create Account</h2>
+        </div>
+
+        <div id="authMessage" class="auth-message hidden"></div>
+
+        <form id="createAccForm">
+          <div class="input-group">
+            <label for="regName">Full Name</label>
+            <input type="text" id="regName" placeholder="Juan Dela Cruz" required />
+          </div>
+
+          <div class="input-row">
+            <div class="input-group">
+              <label for="regDepartment">Department</label>
+              <select id="regDepartment" required>
+                <option value="">Select Department</option>
+                <option value="FSD (FINANCE SERVICES DEPARTMENT)">FSD (FINANCE SERVICES DEPARTMENT)</option>
+                <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
+                <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
+                <option value="OGM (OFFICE OF THE GENERAL SERVICES)">OGM (OFFICE OF THE GENERAL SERVICES)</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label for="regGender">Gender</label>
+              <select id="regGender" required>
+                <option value="">Select Gender</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="input-row">
+            <div class="input-group">
+              <label for="regRole">Primary Role</label>
+              <select id="regRole" required>
+                <option value="">Select Role</option>
+                <option value="Requestor">Requestor</option>
+                <option value="Department Head">Department Head</option>
+                <option value="Warehouse Head">Warehouse Head</option>
+                <option value="Budget Officer">Budget Officer</option>
+                <option value="Internal Auditor">Internal Auditor</option>
+                <option value="General Manager">General Manager</option>
+              </select>
+            </div>
+
+            <div class="input-group">
+              <label for="regSecondaryRole">Secondary Role <small style="font-weight:500;color:var(--text-muted);">(Optional)</small></label>
+              <select id="regSecondaryRole">
+                <option value="">None (Single Role)</option>
+                <option value="Requestor">Requestor</option>
+                <option value="Department Head">Department Head</option>
+                <option value="Warehouse Head">Warehouse Head</option>
+                <option value="Budget Officer">Budget Officer</option>
+                <option value="Internal Auditor">Internal Auditor</option>
+                <option value="General Manager">General Manager</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="input-group">
+            <label for="regEmail">Email</label>
+            <input type="email" id="regEmail" placeholder="juan@leyeco.com" required />
+          </div>
+
+          <div class="input-row">
+            <div class="input-group">
+              <label for="regPassword">Password</label>
+              <div class="password-box">
+                <input type="password" id="regPassword" placeholder="Create password" required />
+                <button type="button" class="toggle-pass" data-target="regPassword" aria-label="Show password">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="input-group">
+              <label for="regConfirmPassword">Confirm Password</label>
+              <div class="password-box">
+                <input type="password" id="regConfirmPassword" placeholder="Confirm password" required />
+                <button type="button" class="toggle-pass" data-target="regConfirmPassword" aria-label="Show password">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="primary-btn auth-lightning-btn"><span class="auth-btn-label">Register</span></button>
+
+          <p class="switch-hint">
+            <a href="index.html">Back to Sign In</a>
+          </p>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script src="../../js/firebase-config.js"></script>
+  <script src="../../js/data-service.js"></script>
+  <script src="../../js/firebase-driver.js"></script>
+  <script src="../../js/shared/auth_crypto.js"></script>
+  <script src="../../js/auth/create_acc.js"></script>
+</body>
+</html>

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#d97706" />
+  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <link rel="manifest" href="../../manifest.webmanifest" />
+  <title>Admin Dashboard — LEYECO III Requisition System</title>
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/admin/dashboard.css" />
+</head>
+<body data-user-name="System Administrator" data-user-role="Admin" data-user-dept="Administration">
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III" /></div>
+      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+        <div class="brand-lockup-text">
+          <span class="brand-leyeco">LEYECO</span>
+          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
+        </div>
+        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
+      </div>
+    </div>
+
+    <div class="topbar-actions"></div>
+  </header>
+
+  <div class="admin-layout layout-single-col">
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- Compact Workspace Toolbar -->
+      <div class="workspace-toolbar req-top-nav-bar no-print" id="adminPageHeader">
+
+
+
+
+
+
+              <button type="button" class="menu-option-card req-top-tab active" data-view="approvals">
+                <div class="menu-option-top">
+                  <strong>Approvals</strong>
+                  <span class="pill-count" id="menuPendingUsersCount">0</span>
+                </div>
+
+              </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="active-users">
+                <div class="menu-option-top">
+                  <strong>Users</strong>
+                  <span class="pill-count success" id="menuActiveUsersCount">0</span>
+                </div>
+
+              </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="requisitions">
+                <div class="menu-option-top">
+                  <strong>Requisition</strong>
+                  <span class="pill-count" id="menuPipelineCount">0</span>
+                </div>
+
+              </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="sig-requests">
+                <div class="menu-option-top">
+                  <strong>Signatures Request</strong>
+                  <span class="pill-count warn" id="menuSigPendingCount">0</span>
+                </div>
+
+              </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="sig-specimens">
+                <div class="menu-option-top">
+                  <strong>Approver Signatures</strong>
+                  <span class="pill-count success" id="menuSigActiveCount">0</span>
+                </div>
+
+              </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="sig-history">
+                <div class="menu-option-top">
+                  <strong>History</strong>
+                  <span class="pill-count" id="menuSigHistoryCount">0</span>
+                </div>
+
+              </button>
+      </div>
+
+      <div id="adminMessage" class="alert-banner hidden"></div>
+
+      <!-- VIEW 1 (DEFAULT): ACCOUNT APPROVALS -->
+      <section id="pendingUsersView" class="panel-card tab-section">
+        <div class="panel-head">
+          <div>
+            <h2>Pending Staff Registrations</h2>
+            <span class="panel-hint hidden"></span>
+          </div>
+          <div class="panel-head-controls">
+            <input
+              type="text"
+              id="pendingUserSearch"
+              class="mini-search"
+              placeholder="Search name, email, or department..."
+            />
+            <select id="pendingDeptFilter" class="filter-select">
+              <option value="">All Departments</option>
+              <option value="FSD (FINANCE SERVICES DEPARTMENT)">FSD (FINANCE SERVICES DEPARTMENT)</option>
+              <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
+              <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
+              <option value="OGM (OFFICE OF THE GENERAL SERVICES)">OGM (OFFICE OF THE GENERAL SERVICES)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Staff Member</th>
+                <th>Department</th>
+                <th>Registered</th>
+                <th>Status</th>
+                <th>Assign Role</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pendingUsersBody">
+              <tr>
+                <td colspan="6" class="empty-cell">Loading pending accounts...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 2: ACTIVE USERS & ROLES -->
+      <section id="activeUsersView" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Users Directory</h2>
+
+          </div>
+          <div class="panel-head-controls">
+            <input
+              type="text"
+              id="managedUserSearch"
+              class="mini-search"
+              placeholder="Search name, email, role, or dept..."
+            />
+            <select id="managedDeptFilter" class="filter-select">
+              <option value="">All Departments</option>
+              <option value="FSD (FINANCE SERVICES DEPARTMENT)">FSD (FINANCE SERVICES DEPARTMENT)</option>
+              <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
+              <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
+              <option value="OGM (OFFICE OF THE GENERAL SERVICES)">OGM (OFFICE OF THE GENERAL SERVICES)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Staff Member</th>
+                <th>Department</th>
+                <th>Current Role</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="managedUsersBody">
+              <tr>
+                <td colspan="5" class="empty-cell">Loading user directory...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 3: REQUISITION PIPELINE -->
+      <section id="requisitionPipelineSection" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>All System Requisitions</h2>
+
+          </div>
+          <input
+            type="text"
+            id="pipelineSearch"
+            class="mini-search"
+            placeholder="Search control no., requestor, stage..."
+          />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>RF Control No.</th>
+                <th>Requestor &amp; Dept</th>
+                <th>Purpose</th>
+                <th>Current Stage</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="adminPipelineBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 4: PENDING CHANGE REQUESTS (Shown Alone) -->
+      <section id="sigRequestsView" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Signatures Request</h2>
+
+          </div>
+        </div>
+        <div id="pendingSigRequestsContainer" class="sig-compare-list"></div>
+      </section>
+
+      <!-- VIEW 5: APPROVER SIGNATURES (Shown Alone) -->
+      <section id="sigSpecimensView" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Approver Signatures</h2>
+
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Approver</th>
+                <th>Role &amp; Department</th>
+                <th>Registered Date</th>
+                <th>Signature</th>
+              </tr>
+            </thead>
+            <tbody id="activeRegistryBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 6: HISTORY (Shown Alone) -->
+      <section id="sigHistoryView" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Approver Signature History</h2>
+
+          </div>
+          <input
+            type="text"
+            id="sigHistorySearch"
+            class="mini-search"
+            placeholder="Filter by approver, role, or reason..."
+          />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>Approver &amp; Role</th>
+                <th>Signature</th>
+                <th>Status</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody id="sigHistoryBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="../../js/firebase-sdk-bridge.js"></script>
+  <script src="../../js/firebase-config.js"></script>
+  <script src="../../js/data-service.js"></script>
+  <script src="../../js/firebase-driver.js"></script>
+  <script src="../../js/shared/requisition_store.js"></script>
+  <script src="../../js/components/user_popover.js"></script>
+  <script src="../../js/admin/dashboard.js"></script>
+</body>
+</html>

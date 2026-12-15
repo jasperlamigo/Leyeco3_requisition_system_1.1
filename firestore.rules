@@ -1,0 +1,593 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jaspernarido75@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasStaffProfile() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getStaffProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isAdmin() || (
+        hasStaffProfile() && getStaffProfile().status == 'active'
+      );
+    }
+
+    function isApproverRole(roleVal) {
+      return roleVal in [
+        'Department Head',
+        'Warehouse Head',
+        'Warehouse Section Head',
+        'Budget Officer',
+        'Auditor',
+        'Internal Auditor',
+        'General Manager',
+        'Admin'
+      ];
+    }
+
+    function isApproverStaff() {
+      return isAdmin() || (
+        hasStaffProfile() &&
+        getStaffProfile().status == 'active' &&
+        (isApproverRole(getStaffProfile().role) || isApproverRole(getStaffProfile().secondaryRole))
+      );
+    }
+
+    function matchesApproverRoleKey(roleKey) {
+      return isAdmin() || (
+        hasStaffProfile() &&
+        getStaffProfile().status == 'active' &&
+        (
+          getStaffProfile().role == roleKey ||
+          getStaffProfile().secondaryRole == roleKey ||
+          (roleKey == 'Warehouse Section Head' && (getStaffProfile().role == 'Warehouse Head' || getStaffProfile().secondaryRole == 'Warehouse Head')) ||
+          (roleKey == 'Warehouse Head' && (getStaffProfile().role == 'Warehouse Section Head' || getStaffProfile().secondaryRole == 'Warehouse Section Head')) ||
+          (roleKey == 'Auditor' && (getStaffProfile().role == 'Internal Auditor' || getStaffProfile().secondaryRole == 'Internal Auditor')) ||
+          (roleKey == 'Internal Auditor' && (getStaffProfile().role == 'Auditor' || getStaffProfile().secondaryRole == 'Auditor'))
+        )
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserAccount(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'numericId', 'fullName', 'email', 'department', 'gender',
+          'role', 'secondaryRole', 'status', 'avatarUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'numericId', 'fullName', 'email', 'department', 'gender',
+          'role', 'secondaryRole', 'status', 'avatarUrl', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.gender is string && data.gender in ['male', 'female'] && data.gender.size() <= 10 &&
+        data.role is string && data.role.size() <= 60 && data.role in [
+          '',
+          'Requestor',
+          'Department Head',
+          'Warehouse Head',
+          'Warehouse Section Head',
+          'Budget Officer',
+          'Auditor',
+          'Internal Auditor',
+          'General Manager',
+          'Admin'
+        ] &&
+        data.secondaryRole is string && data.secondaryRole.size() <= 60 && data.secondaryRole in [
+          '',
+          'Requestor',
+          'Department Head',
+          'Warehouse Head',
+          'Warehouse Section Head',
+          'Budget Officer',
+          'Auditor',
+          'Internal Auditor',
+          'General Manager'
+        ] &&
+        data.status is string && data.status.size() <= 24 && data.status in ['pending', 'active', 'inactive', 'deactivated', 'rejected'] &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 150000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApproverProfile(data, profileId) {
+      return data.keys().hasAll([
+          'profileId', 'roleKey', 'fullName', 'role', 'department',
+          'gender', 'specimenSignature', 'registeredAt', 'simulateFirstLogin', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'profileId', 'roleKey', 'fullName', 'role', 'department',
+          'gender', 'specimenSignature', 'registeredAt', 'simulateFirstLogin', 'updatedAt'
+        ]) &&
+        data.profileId is string && data.profileId == profileId && isValidId(data.profileId) &&
+        data.roleKey is string && data.roleKey.size() <= 60 && data.roleKey in [
+          'Department Head',
+          'Warehouse Section Head',
+          'Budget Officer',
+          'Auditor',
+          'General Manager'
+        ] &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 60 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.gender is string && data.gender.size() <= 10 && data.gender in ['male', 'female'] &&
+        data.specimenSignature is string && data.specimenSignature.size() <= 250000 &&
+        data.registeredAt is string && data.registeredAt.size() <= 64 &&
+        data.simulateFirstLogin is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRequisition(data, reqId) {
+      return data.keys().hasAll([
+          'reqId', 'numericId', 'rfControlNo', 'date', 'department', 'requestor',
+          'ownerUid', 'purpose', 'currentStage', 'status', 'submittedByRole',
+          'items', 'signatories', 'approvalHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'reqId', 'numericId', 'rfControlNo', 'date', 'department', 'requestor',
+          'ownerUid', 'purpose', 'currentStage', 'status', 'submittedByRole',
+          'items', 'signatories', 'approvalHistory', 'createdAt', 'updatedAt'
+        ]) &&
+        data.reqId is string && data.reqId == reqId && isValidId(data.reqId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.rfControlNo is string && data.rfControlNo.size() >= 1 && data.rfControlNo.size() <= 40 &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 40 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.requestor is string && data.requestor.size() >= 1 && data.requestor.size() <= 120 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.purpose is string && data.purpose.size() >= 1 && data.purpose.size() <= 1000 &&
+        data.currentStage is string && data.currentStage.size() <= 60 && data.currentStage in [
+          'Department Head',
+          'Warehouse Section Head',
+          'Budget Officer',
+          'Auditor',
+          'General Manager',
+          'BAC Canvassing',
+          'Returned to Requestor',
+          'Cancelled'
+        ] &&
+        data.status is string && data.status.size() <= 32 && data.status in [
+          'Pending Approval',
+          'Approved',
+          'Returned',
+          'Disapproved',
+          'Cancelled',
+          'Completed'
+        ] &&
+        data.submittedByRole is string && data.submittedByRole.size() <= 60 &&
+        data.items is list && data.items.size() <= 50 && (data.items.size() == 0 || data.items[0] is map) &&
+        data.signatories is map &&
+        data.approvalHistory is list && data.approvalHistory.size() <= 30 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSignatureChangeRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'numericId', 'ownerUid', 'roleKey', 'approverName',
+          'role', 'department', 'currentSignature', 'proposedName',
+          'proposedSignature', 'reason', 'status', 'submittedAt', 'reviewedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'numericId', 'ownerUid', 'roleKey', 'approverName',
+          'role', 'department', 'currentSignature', 'proposedName',
+          'proposedSignature', 'reason', 'status', 'submittedAt', 'reviewedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.requestId is string && data.requestId == requestId && isValidId(data.requestId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.roleKey is string && data.roleKey.size() >= 1 && data.roleKey.size() <= 60 &&
+        data.approverName is string && data.approverName.size() >= 1 && data.approverName.size() <= 120 &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 60 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.currentSignature is string && data.currentSignature.size() <= 250000 &&
+        data.proposedName is string && data.proposedName.size() <= 120 &&
+        data.proposedSignature is string && data.proposedSignature.size() >= 1 && data.proposedSignature.size() <= 250000 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.status is string && data.status.size() <= 20 && data.status in ['pending', 'approved', 'rejected'] &&
+        data.submittedAt is string && data.submittedAt.size() <= 64 &&
+        data.reviewedAt is string && data.reviewedAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSignatureHistoryEntry(data, historyId) {
+      return data.keys().hasAll([
+          'historyId', 'numericId', 'ownerUid', 'roleKey', 'approverName',
+          'role', 'department', 'signatureDataUrl', 'status', 'reason',
+          'timestamp', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'historyId', 'numericId', 'ownerUid', 'roleKey', 'approverName',
+          'role', 'department', 'signatureDataUrl', 'status', 'reason',
+          'timestamp', 'createdAt', 'updatedAt'
+        ]) &&
+        data.historyId is string && data.historyId == historyId && isValidId(data.historyId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.roleKey is string && data.roleKey.size() >= 1 && data.roleKey.size() <= 60 &&
+        data.approverName is string && data.approverName.size() >= 1 && data.approverName.size() <= 120 &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 60 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.signatureDataUrl is string && data.signatureDataUrl.size() >= 1 && data.signatureDataUrl.size() <= 250000 &&
+        data.status is string && data.status.size() <= 20 && data.status in ['Active', 'Archived'] &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500 &&
+        data.timestamp is string && data.timestamp.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotificationItem(data, notifId) {
+      return data.keys().hasAll([
+          'notifId', 'numericId', 'targetRole', 'targetUid', 'createdByUid',
+          'title', 'message', 'type', 'ref', 'timestamp', 'read', 'readAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notifId', 'numericId', 'targetRole', 'targetUid', 'createdByUid',
+          'title', 'message', 'type', 'ref', 'timestamp', 'read', 'readAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.notifId is string && data.notifId == notifId && isValidId(data.notifId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.targetRole is string && data.targetRole.size() >= 1 && data.targetRole.size() <= 60 &&
+        data.targetUid is string && data.targetUid.size() <= 128 &&
+        data.createdByUid is string && isValidId(data.createdByUid) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+        data.type is string && data.type.size() <= 32 && data.type in ['info', 'signature', 'requisition', 'warning', 'delivery', 'aoc'] &&
+        data.ref is string && data.ref.size() <= 120 &&
+        data.timestamp is string && data.timestamp.size() <= 64 &&
+        data.read is bool &&
+        data.readAt is string && data.readAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks (Exhaustive for all Blueprint Collections)
+    // -------------------------------------------------------------------------
+
+    // 1. Trusted Admin Allowlist
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) && isValidAdminRecord(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().grantedBy == request.auth.uid &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // 2. Staff Users (Strict PII Isolation)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) && isValidUserAccount(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().email == request.auth.token.email &&
+            incoming().status == 'pending' &&
+            incoming().role == 'Requestor' &&
+            incoming().secondaryRole == ''
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(uid) && isValidUserAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Admin account management
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'status', 'avatarUrl', 'updatedAt'
+            ])
+          ) ||
+          // Action: Owner profile/avatar update (cannot escalate role or status)
+          (
+            isOwner(uid) &&
+            incoming().email == existing().email &&
+            incoming().role == existing().role &&
+            incoming().secondaryRole == existing().secondaryRole &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'department', 'gender', 'avatarUrl', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // 3. Approver Profiles & Official Signatures (No PII)
+    match /approver_profiles/{profileId} {
+      allow get: if isValidId(profileId) && isActiveStaff();
+      allow list: if isActiveStaff() && resource.data.roleKey is string;
+      allow create: if isVerifiedUser() && isValidId(profileId) &&
+        isValidApproverProfile(incoming(), profileId) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerifiedUser() && isValidId(profileId) &&
+        isValidApproverProfile(incoming(), profileId) &&
+        incoming().profileId == existing().profileId &&
+        incoming().roleKey == existing().roleKey &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'role', 'department', 'gender', 'specimenSignature', 'registeredAt', 'simulateFirstLogin', 'updatedAt'
+            ])
+          ) ||
+          (
+            matchesApproverRoleKey(existing().roleKey) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'specimenSignature', 'registeredAt', 'simulateFirstLogin', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(profileId) && isAdmin();
+    }
+
+    // 4. Requisitions (FM-PUR-05)
+    match /requisitions/{reqId} {
+      allow get: if isValidId(reqId) && (
+        isAdmin() ||
+        isApproverStaff() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() ||
+        (isApproverStaff() && resource.data.status in [
+          'Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed'
+        ]) ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(reqId) &&
+        isValidRequisition(incoming(), reqId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isActiveStaff() &&
+            incoming().ownerUid == request.auth.uid &&
+            incoming().status == 'Pending Approval' &&
+            incoming().currentStage == 'Department Head'
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(reqId) &&
+        isValidRequisition(incoming(), reqId) &&
+        incoming().reqId == existing().reqId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Admin override
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'requestor', 'department', 'purpose', 'items', 'signatories',
+              'approvalHistory', 'currentStage', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Terminal State Lock: Completed & Cancelled cannot be modified by non-admins
+            !(existing().status in ['Completed', 'Cancelled']) &&
+            (
+              // Action: Owner Revise & Resubmit Returned/Disapproved Requisition
+              (
+                existing().ownerUid == request.auth.uid &&
+                existing().status in ['Returned', 'Disapproved'] &&
+                incoming().status == 'Pending Approval' &&
+                incoming().currentStage == 'Department Head' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'requestor', 'department', 'purpose', 'items', 'signatories',
+                  'approvalHistory', 'currentStage', 'status', 'updatedAt'
+                ])
+              ) ||
+              // Action: Owner Cancel Own Requisition
+              (
+                existing().ownerUid == request.auth.uid &&
+                existing().status in ['Pending Approval', 'Returned', 'Disapproved'] &&
+                incoming().status == 'Cancelled' &&
+                incoming().currentStage == 'Cancelled' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'currentStage', 'approvalHistory', 'updatedAt'
+                ])
+              ) ||
+              // Action: Approver Sign / Disapprove / Warehouse Inventory Check
+              (
+                isApproverStaff() &&
+                existing().status == 'Pending Approval' &&
+                incoming().status in ['Pending Approval', 'Approved', 'Returned', 'Disapproved'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'items', 'signatories', 'approvalHistory', 'currentStage', 'status', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(reqId) && isAdmin();
+    }
+
+    // 5. Signature Change Requests
+    match /signature_change_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(requestId) &&
+        isValidSignatureChangeRequest(incoming(), requestId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().reviewedAt == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isActiveStaff();
+      allow update: if isVerifiedUser() && isValidId(requestId) &&
+        isValidSignatureChangeRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(requestId) && isAdmin();
+    }
+
+    // 6. Immutable Signature History
+    match /signature_history/{historyId} {
+      allow get: if isValidId(historyId) && (
+        isAdmin() || (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(historyId) &&
+        isValidSignatureHistoryEntry(incoming(), historyId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (isActiveStaff() && incoming().ownerUid == request.auth.uid && incoming().status == 'Active')
+        );
+      allow update: if isVerifiedUser() && isValidId(historyId) &&
+        isValidSignatureHistoryEntry(incoming(), historyId) &&
+        incoming().historyId == existing().historyId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().signatureDataUrl == existing().signatureDataUrl &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        existing().status == 'Active' &&
+        incoming().status == 'Archived' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 7. Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (
+        isAdmin() ||
+        (isActiveStaff() && (
+          existing().targetUid == request.auth.uid ||
+          existing().targetRole == 'All' ||
+          matchesApproverRoleKey(existing().targetRole) ||
+          (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+        ))
+      );
+      allow list: if isAdmin() ||
+        (isActiveStaff() && (
+          resource.data.targetUid == request.auth.uid ||
+          resource.data.targetRole == 'All' ||
+          matchesApproverRoleKey(resource.data.targetRole) ||
+          (resource.data.targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+        ));
+      allow create: if isVerifiedUser() && isValidId(notifId) &&
+        isValidNotificationItem(incoming(), notifId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isActiveStaff() ||
+          (
+            hasStaffProfile() &&
+            incoming().targetRole == 'Admin' &&
+            incoming().type == 'info'
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(notifId) &&
+        isValidNotificationItem(incoming(), notifId) &&
+        incoming().notifId == existing().notifId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt', 'updatedAt']) &&
+        (
+          isAdmin() ||
+          (isActiveStaff() && (
+            existing().targetUid == request.auth.uid ||
+            existing().targetRole == 'All' ||
+            matchesApproverRoleKey(existing().targetRole) ||
+            (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+          ))
+        );
+      allow delete: if isVerifiedUser() && isValidId(notifId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().read == true && (
+          existing().targetUid == request.auth.uid ||
+          matchesApproverRoleKey(existing().targetRole) ||
+          (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+        ))
+      );
+    }
+  }
+}

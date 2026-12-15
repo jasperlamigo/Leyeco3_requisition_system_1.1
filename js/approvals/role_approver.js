@@ -1,0 +1,1466 @@
+(function () {
+  'use strict';
+
+  const Store = window.LeyecoRequisitionStore;
+  const renderForm = window.renderFmPur05Form;
+
+  if (!Store) {
+    console.error('LeyecoRequisitionStore is not loaded.');
+    return;
+  }
+
+  const ROLE = document.body.dataset.approverRole || 'Department Head';
+  const formatDisplayRole = (val) =>
+    String(val || '').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head');
+  const formatDisplayDept = (val) =>
+    String(val || '').replace(/\s*\/\s*Internal Audit\b/gi, '');
+  const DISPLAY_ROLE = formatDisplayRole(ROLE);
+  const IS_FINAL_STAGE = ROLE === 'General Manager';
+  const IS_WAREHOUSE_CHECK = ROLE === 'Warehouse Section Head';
+
+  // DOM References
+  const themeToggle = document.getElementById('themeToggle');
+  const settingsThemeToggle = document.getElementById('settingsThemeToggle');
+  // Developer-only toggle: visible only when the page is opened with ?dev=1
+  const DEV_MODE = new URLSearchParams(window.location.search).get('dev') === '1';
+  const simulateFirstLoginBtn = DEV_MODE ? document.getElementById('simulateFirstLoginBtn') : null;
+  if (!DEV_MODE) document.getElementById('simulateFirstLoginBtn')?.remove();
+  const approverChipName = document.getElementById('approverChipName');
+  const approverBanner = document.getElementById('approverBanner');
+  const pendingQueueCount = document.getElementById('pendingQueueCount');
+
+  // Persistent Header & Navigation Views
+  const portalHeaderEyebrow = document.getElementById('portalHeaderEyebrow');
+  const portalHeaderTitle = document.getElementById('portalHeaderTitle');
+  const portalHeaderSubtitle = document.getElementById('portalHeaderSubtitle');
+  const defaultHeaderMeta = {
+    eyebrow: portalHeaderEyebrow?.textContent || '',
+    title: portalHeaderTitle?.textContent || `${DISPLAY_ROLE} Approvals`,
+    subtitle: portalHeaderSubtitle?.textContent || '',
+  };
+
+  const approverBurgerBtn = document.getElementById('approverBurgerBtn');
+  const viewSections = {
+    awaiting: document.getElementById('viewAwaiting'),
+    review: document.getElementById('reviewCard'),
+    'approver-history': document.getElementById('viewApproverHistory'),
+    create: document.getElementById('viewCreateRequisition'),
+    'my-pending': document.getElementById('viewMyTracker'),
+    'my-returned': document.getElementById('viewMyTracker'),
+    'my-approved': document.getElementById('viewMyTracker'),
+    'req-history': document.getElementById('viewMyTracker'),
+  };
+
+  // Menu Status Pill Counters
+  const menuAwaitingCount = document.getElementById('menuAwaitingCount');
+  const menuApproverHistoryCount = document.getElementById('menuApproverHistoryCount');
+  const menuMyPendingCount = document.getElementById('menuMyPendingCount');
+  const menuMyReturnedCount = document.getElementById('menuMyReturnedCount');
+  const menuMyApprovedCount = document.getElementById('menuMyApprovedCount');
+  const menuReqHistoryCount = document.getElementById('menuReqHistoryCount');
+
+  // Approver Queue, Approver History & Single-View FM-PUR-05 Inspect Card
+  const queueSearch = document.getElementById('queueSearch');
+  const approvalsTableBody = document.getElementById('approvalsTableBody');
+  const approverHistorySearch = document.getElementById('approverHistorySearch');
+  const approverHistoryFilter = document.getElementById('approverHistoryFilter');
+  const approverHistoryTableBody = document.getElementById('approverHistoryTableBody');
+  const reviewCard = document.getElementById('reviewCard');
+  const reviewStageLabel = document.getElementById('reviewStageLabel');
+  const reviewTitle = document.getElementById('reviewTitle');
+  const fmReviewContainer = document.getElementById('fmReviewContainer');
+  const whInventoryBox = document.getElementById('whInventoryBox');
+  const whInventoryBody = document.getElementById('whInventoryBody');
+  const reviewHistoryGrid = document.getElementById('reviewHistoryGrid');
+  const decisionComment = document.getElementById('decisionComment');
+  const decisionControls = document.getElementById('decisionControls');
+  const approveBtn = document.getElementById('approveBtn');
+  const disapproveBtn = document.getElementById('disapproveBtn');
+  const closeReviewBtn = document.getElementById('closeReviewBtn');
+  const printReviewFmBtn = document.getElementById('printReviewFmBtn');
+
+  // Create Requisition (Approver Submitting Own FM-PUR-05)
+  const approverReqForm = document.getElementById('approverReqForm');
+  const approverReqBanner = document.getElementById('approverReqBanner');
+  const approverReqName = document.getElementById('approverReqName');
+  const approverReqDept = document.getElementById('approverReqDept');
+  const approverReqPurpose = document.getElementById('approverReqPurpose');
+  const approverItemsBody = document.getElementById('approverItemsBody');
+  const approverAddItemBtn = document.getElementById('approverAddItemBtn');
+  const approverReqGrandTotal = document.getElementById('approverReqGrandTotal');
+  const approverReqSigCanvas = document.getElementById('approverReqSigCanvas');
+  const approverClearReqSigBtn = document.getElementById('approverClearReqSigBtn');
+  const approverLiveReqSigPreviewImg = document.getElementById('approverLiveReqSigPreviewImg');
+  const approverLiveReqSigPreviewName = document.getElementById('approverLiveReqSigPreviewName');
+  const approverResetFormBtn = document.getElementById('approverResetFormBtn');
+
+  // Own Submitted Requisition Tracker Views (Requestor Equivalent)
+  const myTrackerTitle = document.getElementById('myTrackerTitle');
+  const myTrackerHint = document.getElementById('myTrackerHint');
+  const reqHistorySearch = document.getElementById('reqHistorySearch');
+  const reqHistoryFilter = document.getElementById('reqHistoryFilter');
+  const reqHistoryTableBody = document.getElementById('reqHistoryTableBody');
+
+  // Live FM-PUR-05 Preview Modal
+  const fmPreviewModal = document.getElementById('fmPreviewModal');
+  const fmPreviewTitle = document.getElementById('fmPreviewTitle');
+  const fmPreviewSubtitle = document.getElementById('fmPreviewSubtitle');
+  const fmPreviewContainer = document.getElementById('fmPreviewContainer');
+  const fmPreviewRemarksBox = document.getElementById('fmPreviewRemarksBox');
+  const printFmPreviewBtn = document.getElementById('printFmPreviewBtn');
+  const closeFmPreviewBtn = document.getElementById('closeFmPreviewBtn');
+
+  // Optional Legacy Stats (removed from main workspace; safe no-ops if absent)
+  const statAwaiting = document.getElementById('statAwaiting');
+  const statApproved = document.getElementById('statApproved');
+  const statDisapproved = document.getElementById('statDisapproved');
+
+  // First-Login Specimen Modal
+  const firstLoginModal = document.getElementById('firstLoginModal');
+  const firstLoginMessage = document.getElementById('firstLoginMessage');
+  const firstLoginCanvas = document.getElementById('firstLoginCanvas');
+  const cancelFirstLoginBtn = document.getElementById('cancelFirstLoginBtn');
+  const clearFirstSigBtn = document.getElementById('clearFirstSigBtn');
+  const registerFirstSigBtn = document.getElementById('registerFirstSigBtn');
+
+  // Live Approval Signature Modal
+  const liveSignModal = document.getElementById('liveSignModal');
+  const liveSignInfo = document.getElementById('liveSignInfo');
+  const liveSignMessage = document.getElementById('liveSignMessage');
+  const liveSignCanvas = document.getElementById('liveSignCanvas');
+  const clearLiveSigBtn = document.getElementById('clearLiveSigBtn');
+  const cancelLiveSigBtn = document.getElementById('cancelLiveSigBtn');
+  const confirmLiveSigBtn = document.getElementById('confirmLiveSigBtn');
+
+  // Optional Legacy Profile / Settings DOM refs (centralized in topbar user popover)
+  const profileFullName = document.getElementById('profileFullName');
+  const profileRole = document.getElementById('profileRole');
+  const profileDept = document.getElementById('profileDept');
+  const profileSigStatus = document.getElementById('profileSigStatus');
+  const profileSigRegisteredAt = document.getElementById('profileSigRegisteredAt');
+  const profileSpecimenPreview = document.getElementById('profileSpecimenPreview');
+  const logoutBtn = document.getElementById('logoutBtn');
+
+  const openInlineSigChangeBtn = document.getElementById('openInlineSigChangeBtn');
+  const myChangeRequestsBody = document.getElementById('myChangeRequestsBody');
+
+
+  let selectedReqId = null;
+  let draftWarehouseItems = null;
+  let firstLoginPad = null;
+  let liveSignPad = null;
+  let approverReqSigPad = null;
+  let currentView = 'awaiting';
+  let lastNonMenuView = 'awaiting';
+
+  /* --------------------------------------------------------------------------
+   * Theme Sync
+   * ----------------------------------------------------------------------- */
+  function getSavedTheme() {
+    return localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+  }
+
+  function applyTheme(theme) {
+    const normalized = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', normalized);
+    document.body.setAttribute('data-theme', normalized);
+    localStorage.setItem('leyeco_theme', normalized);
+    localStorage.setItem('theme', normalized);
+
+    const label = normalized === 'light' ? '🌞 Light Mode' : '🌙 Dark Mode';
+    if (themeToggle) themeToggle.textContent = label;
+    if (settingsThemeToggle) {
+      settingsThemeToggle.textContent =
+        normalized === 'light' ? 'Switch to 🌙 Dark Mode' : 'Switch to 🌞 Light Mode';
+    }
+  }
+
+  function toggleTheme() {
+    const current = document.body.getAttribute('data-theme') || 'light';
+    applyTheme(current === 'light' ? 'dark' : 'light');
+  }
+
+  applyTheme(getSavedTheme());
+  themeToggle?.addEventListener('click', toggleTheme);
+  settingsThemeToggle?.addEventListener('click', toggleTheme);
+
+  /* --------------------------------------------------------------------------
+   * Helpers
+   * ----------------------------------------------------------------------- */
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+  }
+
+  function formatPeso(amount) {
+    return `₱${Number(amount || 0).toLocaleString('en-PH', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function showBanner(el, msg, isError = false) {
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden', 'error');
+    if (isError) el.classList.add('error');
+  }
+
+  function hideBanner(el) {
+    el?.classList.add('hidden');
+  }
+
+  /* --------------------------------------------------------------------------
+   * Profile, First-Login Simulation & Specimen Signature
+   * ----------------------------------------------------------------------- */
+  function refreshProfileUI() {
+    const profile = Store.getProfile(ROLE);
+    const hasSpecimen = Boolean(profile.specimenSignature) && !profile.simulateFirstLogin;
+
+    if (approverChipName) {
+      approverChipName.textContent = `${profile.fullName} (${formatDisplayRole(profile.role)})`;
+    }
+
+    window.LeyecoUserPopover?.refresh();
+
+    if (simulateFirstLoginBtn) {
+      simulateFirstLoginBtn.classList.toggle(
+        'active',
+        Boolean(profile.simulateFirstLogin || !profile.specimenSignature)
+      );
+      simulateFirstLoginBtn.textContent = hasSpecimen
+        ? '🧪 Simulate First Login'
+        : '🧪 First Login Active';
+    }
+
+    if (profileFullName) profileFullName.textContent = profile.fullName;
+    if (profileRole) profileRole.textContent = formatDisplayRole(profile.role);
+    if (profileDept) profileDept.textContent = formatDisplayDept(profile.department);
+    if (profileSigRegisteredAt) {
+      profileSigRegisteredAt.textContent = profile.registeredAt || 'Not registered yet';
+    }
+
+    if (profileSigStatus) {
+      profileSigStatus.textContent = hasSpecimen ? 'Signature Registered' : 'Pending Initial Setup';
+      profileSigStatus.className = `role-pill-badge ${hasSpecimen ? 'success' : 'warn'}`;
+    }
+
+    if (profileSpecimenPreview) {
+      if (hasSpecimen) {
+        profileSpecimenPreview.innerHTML = `<img src="${profile.specimenSignature}" alt="Registered Signature" />`;
+      } else {
+        profileSpecimenPreview.innerHTML = `<span class="sig-thumb-empty">No registered signature yet.</span>`;
+      }
+    }
+  }
+
+  function bindSafeBackdropClose(modalEl, onClose) {
+    if (!modalEl) return;
+    let pointerDownOnBackdrop = false;
+    modalEl.addEventListener('pointerdown', (e) => {
+      pointerDownOnBackdrop = e.target === modalEl;
+    });
+    modalEl.addEventListener('click', (e) => {
+      if (pointerDownOnBackdrop && e.target === modalEl) {
+        onClose();
+      }
+      pointerDownOnBackdrop = false;
+    });
+  }
+
+  function closeFirstLoginModal() {
+    firstLoginModal?.classList.add('hidden');
+    const profile = Store.getProfile(ROLE);
+    if (profile.simulateFirstLogin) {
+      Store.saveProfile(ROLE, { simulateFirstLogin: false });
+      refreshProfileUI();
+    }
+  }
+
+  function openFirstLoginModalIfNeeded() {
+    const profile = Store.getProfile(ROLE);
+    if (!profile.specimenSignature || profile.simulateFirstLogin) {
+      hideBanner(firstLoginMessage);
+      firstLoginModal?.classList.remove('hidden');
+      requestAnimationFrame(() => {
+        if (!firstLoginPad) {
+          firstLoginPad = Store.createSignaturePad(firstLoginCanvas);
+        } else {
+          firstLoginPad.clear();
+          firstLoginPad.resize();
+        }
+      });
+      return true;
+    }
+    return false;
+  }
+
+  cancelFirstLoginBtn?.addEventListener('click', closeFirstLoginModal);
+  bindSafeBackdropClose(firstLoginModal, closeFirstLoginModal);
+
+  simulateFirstLoginBtn?.addEventListener('click', () => {
+    const profile = Store.getProfile(ROLE);
+    const nextSim = !(profile.simulateFirstLogin || !profile.specimenSignature);
+    Store.saveProfile(ROLE, { simulateFirstLogin: nextSim });
+    refreshProfileUI();
+    if (nextSim) {
+      openFirstLoginModalIfNeeded();
+      showBanner(
+        approverBanner,
+        'First-Login Simulation enabled. Please register your official signature first.'
+      );
+    } else {
+      firstLoginModal?.classList.add('hidden');
+      showBanner(approverBanner, 'First-Login Simulation turned off.');
+    }
+  });
+
+  clearFirstSigBtn?.addEventListener('click', () => {
+    hideBanner(firstLoginMessage);
+    firstLoginPad?.clear();
+  });
+
+  registerFirstSigBtn?.addEventListener('click', () => {
+    if (!firstLoginPad || firstLoginPad.isEmpty()) {
+      showBanner(
+        firstLoginMessage,
+        'Please sign on the canvas before registering your signature.',
+        true
+      );
+      return;
+    }
+
+    const dataUrl = firstLoginPad.toDataURL();
+    Store.registerInitialSignature(ROLE, dataUrl);
+    firstLoginModal?.classList.add('hidden');
+    refreshProfileUI();
+    showBanner(
+      approverBanner,
+      'Official signature registered! You can now Approve & Sign on FM-PUR-05.'
+    );
+  });
+
+  /* --------------------------------------------------------------------------
+   * Navigation Tabs (Always-Visible Burger Menu / Create / Pending / History)
+   * ----------------------------------------------------------------------- */
+  function syncCreateFormIdentity(forceUpdate = false) {
+    const profile = Store.getProfile(ROLE);
+    if (approverReqName && (forceUpdate || !approverReqName.value.trim())) {
+      approverReqName.value = profile.fullName || '';
+    }
+    if (approverReqDept && (forceUpdate || !approverReqDept.value)) {
+      const dept = profile.department || '';
+      if (dept) {
+        const exists = Array.from(approverReqDept.options).some((opt) => opt.value === dept);
+        if (!exists) {
+          const opt = document.createElement('option');
+          opt.value = dept;
+          opt.textContent = dept;
+          approverReqDept.appendChild(opt);
+        }
+        approverReqDept.value = dept;
+      }
+    }
+  }
+
+  function ensureCreateSigPad() {
+    if (!approverReqSigCanvas) return;
+    requestAnimationFrame(() => {
+      if (!approverReqSigPad) {
+        approverReqSigPad = Store.createSignaturePad(approverReqSigCanvas);
+      } else {
+        approverReqSigPad.resize();
+      }
+    });
+  }
+
+  const MY_TRACKER_META = {
+    'my-pending': {
+      eyebrow: 'My Requisitions • Pending Approval',
+      title: 'Pending Approval',
+      hint: 'Requisitions you created awaiting signatures along the internal approval chain',
+      bucket: 'pending',
+      empty: 'No pending requisitions submitted by your account.',
+    },
+    'my-returned': {
+      eyebrow: 'My Requisitions • Returned / Disapproved',
+      title: 'Returned',
+      hint: 'Your submitted requisitions returned with approver comments and remarks',
+      bucket: 'returned',
+      empty: 'No disapproved or returned requisitions from your account.',
+    },
+    'my-approved': {
+      eyebrow: 'My Requisitions • Approved / Ready for BAC',
+      title: 'Approved',
+      hint: 'Your submitted requisitions cleared by the General Manager for BAC Canvassing',
+      bucket: 'approved',
+      empty: 'No fully approved requisitions from your account yet.',
+    },
+    'req-history': {
+      eyebrow: 'My Own Submissions • Complete History',
+      title: 'Requisition History',
+      hint: 'Complete history of FM-PUR-05 requisitions submitted using your account',
+      bucket: 'all',
+      empty: 'You have not submitted any requisitions under this account yet.',
+    },
+  };
+
+  function updateHeaderForView(viewKey) {
+    const metaMap = {
+      awaiting: defaultHeaderMeta,
+      review: {
+        eyebrow: `${DISPLAY_ROLE} Review — FM-PUR-05`,
+        title: 'Inspect & Sign Requisition',
+        subtitle: `Inspect the official FM-PUR-05 form and affix your live e-signature above your name.`,
+      },
+      menu: {
+        eyebrow: `${DISPLAY_ROLE} Navigation Menu`,
+        title: `${DISPLAY_ROLE} Menu`,
+        subtitle:
+          'Switch cleanly between Staff Approver Queue/History and your own Requestor Views.',
+      },
+      'approver-history': {
+        eyebrow: `${DISPLAY_ROLE} Decisions • FM-PUR-05`,
+        title: 'Approver History',
+        subtitle: `View staff requests awaiting review, approved & signed, or returned by ${DISPLAY_ROLE}.`,
+      },
+      create: {
+        eyebrow: 'Self-Service Request • FM-PUR-05',
+        title: 'Create Requisition (FM-PUR-05)',
+        subtitle: `Submit an official requisition using your ${DISPLAY_ROLE} account without creating another account.`,
+      },
+      'my-pending': MY_TRACKER_META['my-pending'],
+      'my-returned': MY_TRACKER_META['my-returned'],
+      'my-approved': MY_TRACKER_META['my-approved'],
+      'req-history': MY_TRACKER_META['req-history'],
+    };
+    const meta = metaMap[viewKey] || defaultHeaderMeta;
+    if (portalHeaderEyebrow) portalHeaderEyebrow.textContent = meta.eyebrow;
+    if (portalHeaderTitle) portalHeaderTitle.textContent = meta.title;
+    if (portalHeaderSubtitle) portalHeaderSubtitle.textContent = meta.subtitle;
+  }
+
+  function switchView(viewKey) {
+    const resolvedView = viewSections[viewKey] ? viewKey : lastNonMenuView || 'awaiting';
+    lastNonMenuView = resolvedView;
+    currentView = resolvedView;
+    updateHeaderForView(resolvedView);
+
+    const menuActiveView = resolvedView === 'review' ? 'awaiting' : resolvedView;
+
+    document.querySelectorAll('[data-view]').forEach((btn) => {
+      if (btn.classList.contains('nav-item') || btn.classList.contains('menu-option-card')) {
+        btn.classList.toggle('active', btn.dataset.view === menuActiveView);
+      }
+    });
+
+    const activeSection = viewSections[resolvedView];
+    const seenSections = new Set();
+    Object.values(viewSections).forEach((section) => {
+      if (!section || seenSections.has(section)) return;
+      seenSections.add(section);
+      section.classList.toggle('hidden', section !== activeSection);
+    });
+
+    if (resolvedView === 'create') {
+      syncCreateFormIdentity(false);
+      recalcApproverTotals();
+      ensureCreateSigPad();
+    } else if (MY_TRACKER_META[resolvedView]) {
+      renderMyTrackerTable();
+    } else if (resolvedView === 'approver-history') {
+      renderApproverHistoryTable();
+    } else if (resolvedView === 'awaiting') {
+      renderTables();
+    }
+  }
+
+  document.addEventListener('click', (e) => {
+    const trigger = e.target.closest('[data-view]');
+    if (!trigger) return;
+    const viewKey = trigger.dataset.view;
+    if (viewSections[viewKey]) {
+      switchView(viewKey);
+    }
+  });
+
+  /* --------------------------------------------------------------------------
+   * Queue & Live FM-PUR-05 Review Rendering
+   * ----------------------------------------------------------------------- */
+  function getStageStats(requisitions) {
+    const awaiting = requisitions.filter(
+      (r) => r.current_stage === ROLE && r.status === 'Pending Approval'
+    );
+
+    let approvedByRole = 0;
+    let disapprovedByRole = 0;
+
+    requisitions.forEach((req) => {
+      (req.approval_history || []).forEach((h) => {
+        if (h.role === ROLE) {
+          if (h.action === 'Disapproved & Returned') disapprovedByRole += 1;
+          else approvedByRole += 1;
+        }
+      });
+    });
+
+    return { awaiting, approvedByRole, disapprovedByRole };
+  }
+
+  function getApproverHistoryEntries(requisitions) {
+    return requisitions
+      .map((req) => {
+        const roleEntries = (req.approval_history || []).filter((h) => h.role === ROLE);
+        const awaitingMe =
+          req.current_stage === ROLE && req.status === 'Pending Approval' && !isOwnSubmission(req);
+        if (!roleEntries.length && !awaitingMe) return null;
+
+        const latestRoleEntry = roleEntries.length ? roleEntries[roleEntries.length - 1] : null;
+        return {
+          req,
+          awaitingMe,
+          latestRoleEntry,
+          activityTimestamp:
+            latestRoleEntry?.timestamp || req.signatories?.requested_by?.signed_at || req.date,
+        };
+      })
+      .filter(Boolean);
+  }
+
+  function updateAllMenuBadges(requisitions) {
+    const { awaiting } = getStageStats(requisitions);
+    const approverHistoryEntries = getApproverHistoryEntries(requisitions);
+    const ownList = requisitions.filter(isOwnSubmission);
+
+    if (statAwaiting) statAwaiting.textContent = awaiting.length;
+    if (menuAwaitingCount) menuAwaitingCount.textContent = awaiting.length;
+    if (menuApproverHistoryCount) menuApproverHistoryCount.textContent = approverHistoryEntries.length;
+
+    if (menuMyPendingCount) {
+      menuMyPendingCount.textContent = ownList.filter(
+        (r) => classifyReqStatus(r.status) === 'pending'
+      ).length;
+    }
+    if (menuMyReturnedCount) {
+      menuMyReturnedCount.textContent = ownList.filter(
+        (r) => classifyReqStatus(r.status) === 'returned'
+      ).length;
+    }
+    if (menuMyApprovedCount) {
+      menuMyApprovedCount.textContent = ownList.filter(
+        (r) => classifyReqStatus(r.status) === 'approved'
+      ).length;
+    }
+    if (menuReqHistoryCount) menuReqHistoryCount.textContent = ownList.length;
+  }
+
+  function renderTables() {
+    const requisitions = Store.getRequisitions();
+    const { awaiting } = getStageStats(requisitions);
+    updateAllMenuBadges(requisitions);
+
+    const q = (queueSearch?.value || '').trim().toLowerCase();
+    const filteredAwaiting = awaiting.filter(
+      (r) =>
+        !q ||
+        (r.rf_control_no || '').toLowerCase().includes(q) ||
+        (r.requestor || '').toLowerCase().includes(q) ||
+        (r.department || '').toLowerCase().includes(q) ||
+        (r.purpose || '').toLowerCase().includes(q)
+    );
+
+    if (approvalsTableBody) {
+      if (!filteredAwaiting.length) {
+        approvalsTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No pending requisitions awaiting ${escapeHtml(DISPLAY_ROLE)} action.</td></tr>`;
+      } else {
+        approvalsTableBody.innerHTML = filteredAwaiting
+          .map(
+            (req) => `
+          <tr>
+            <td>
+              <strong>${escapeHtml(req.rf_control_no)}</strong>
+              <div><small style="color: var(--text-muted);">${escapeHtml(req.date)}</small></div>
+            </td>
+            <td>
+              <div>${escapeHtml(req.requestor)}</div>
+              <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(req.department))}</small>
+            </td>
+            <td>
+              <div>${escapeHtml(req.purpose)}</div>
+              <small style="color: var(--text-muted);">${(req.items || []).length} item(s)</small>
+            </td>
+            <td><span class="stage-pill">${escapeHtml(formatDisplayRole(req.current_stage))}</span></td>
+            <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
+            <td>
+              <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            </td>
+          </tr>`
+          )
+          .join('');
+      }
+    }
+  }
+
+  function renderApproverHistoryTable() {
+    const requisitions = Store.getRequisitions();
+    updateAllMenuBadges(requisitions);
+    const entries = getApproverHistoryEntries(requisitions);
+
+    if (!approverHistoryTableBody) return;
+
+    const filterMode = approverHistoryFilter?.value || 'all';
+    const q = (approverHistorySearch?.value || '').trim().toLowerCase();
+
+    const filtered = entries.filter(({ req, awaitingMe, latestRoleEntry }) => {
+      if (filterMode === 'pending' && !awaitingMe) return false;
+      if (
+        filterMode === 'approved' &&
+        (!latestRoleEntry || latestRoleEntry.action === 'Disapproved & Returned')
+      ) {
+        return false;
+      }
+      if (filterMode === 'returned' && latestRoleEntry?.action !== 'Disapproved & Returned') {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (req.rf_control_no || '').toLowerCase().includes(q) ||
+        (req.requestor || '').toLowerCase().includes(q) ||
+        (req.department || '').toLowerCase().includes(q) ||
+        (req.purpose || '').toLowerCase().includes(q) ||
+        (req.status || '').toLowerCase().includes(q) ||
+        (req.current_stage || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      approverHistoryTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No staff submissions or ${escapeHtml(DISPLAY_ROLE)} approval records match this filter.</td></tr>`;
+      return;
+    }
+
+    approverHistoryTableBody.innerHTML = filtered
+      .map(({ req, awaitingMe, latestRoleEntry, activityTimestamp }) => {
+        let decisionHtml = '';
+        if (latestRoleEntry) {
+          const isReturned = latestRoleEntry.action === 'Disapproved & Returned';
+          decisionHtml = `<span class="role-pill-badge ${isReturned ? 'danger' : 'success'}">${escapeHtml(latestRoleEntry.action)}</span>`;
+        } else if (awaitingMe) {
+          decisionHtml = `<span class="role-pill-badge warn">Awaiting ${escapeHtml(DISPLAY_ROLE)}</span>`;
+        }
+
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(req.rf_control_no)}</strong>
+              <div><small style="color: var(--text-muted);">${escapeHtml(activityTimestamp || req.date)}</small></div>
+            </td>
+            <td>
+              <div>${escapeHtml(req.requestor)} <small style="color: var(--text-muted);">(${escapeHtml(formatDisplayDept(req.department))})</small></div>
+              <small style="color: var(--text-muted);">${escapeHtml(req.purpose)}</small>
+            </td>
+            <td>
+              ${decisionHtml}
+              ${
+                latestRoleEntry?.remarks
+                  ? `<small style="display:block;margin-top:0.25rem;color: var(--text-muted);">Remark: ${escapeHtml(latestRoleEntry.remarks)}</small>`
+                  : ''
+              }
+            </td>
+            <td>
+              <span class="stage-pill">${escapeHtml(formatDisplayRole(req.current_stage))}</span>
+              <div><small style="color: var(--text-muted);">${escapeHtml(req.status)}</small></div>
+            </td>
+            <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
+            <td>
+              <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            </td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  function renderApprovalHistoryCards(req) {
+    if (!reviewHistoryGrid) return;
+    const history = req.approval_history || [];
+
+    if (!history.length) {
+      reviewHistoryGrid.innerHTML = `<div class="empty-cell" style="grid-column: 1 / -1;">No signatures recorded on this requisition yet.</div>`;
+      return;
+    }
+
+    reviewHistoryGrid.innerHTML = history
+      .map((entry) => {
+        const isReturned = entry.action === 'Disapproved & Returned';
+        return `
+          <div class="sig-history-card">
+            <div class="sig-history-top">
+              <div>
+                <strong>${escapeHtml(entry.approverName)}</strong>
+                <small>${escapeHtml(formatDisplayRole(entry.role))}</small>
+              </div>
+              <span class="role-pill-badge ${isReturned ? 'danger' : 'success'}">
+                ${escapeHtml(entry.action)}
+              </span>
+            </div>
+            <div class="sig-thumb-frame">
+              ${
+                entry.signatureDataUrl
+                  ? `<img src="${entry.signatureDataUrl}" alt="E-Signature of ${escapeHtml(entry.approverName)}" />`
+                  : `<span class="sig-thumb-empty">Returned without signature</span>`
+              }
+            </div>
+            <div class="sig-history-meta">
+              <div><strong>Signed / Acted:</strong> ${escapeHtml(entry.timestamp)}</div>
+              ${entry.remarks ? `<div><strong>Remarks:</strong> ${escapeHtml(entry.remarks)}</div>` : ''}
+            </div>
+          </div>`;
+      })
+      .join('');
+  }
+
+  function renderWarehouseInventoryEditor(req, canAct) {
+    if (!whInventoryBox || !whInventoryBody) return;
+
+    if (!IS_WAREHOUSE_CHECK || !canAct) {
+      whInventoryBox.classList.add('hidden');
+      draftWarehouseItems = null;
+      return;
+    }
+
+    draftWarehouseItems = (req.items || []).map((item) => ({
+      warehouse_inventory: item.warehouse_inventory ?? '',
+      balance_for_purchase: item.balance_for_purchase ?? `${item.qty} ${item.unit}`,
+      remarks: item.remarks ?? '',
+    }));
+
+    whInventoryBody.innerHTML = (req.items || [])
+      .map(
+        (item, idx) => `
+        <tr data-wh-row="${idx}">
+          <td><strong>${escapeHtml(item.description)}</strong><br><small style="color: var(--text-muted);">Requested: ${escapeHtml(item.qty)} ${escapeHtml(item.unit)}</small></td>
+          <td><input type="text" class="wh-inv-input" data-wh-field="warehouse_inventory" value="${escapeHtml(draftWarehouseItems[idx].warehouse_inventory)}" placeholder="e.g., 0 ${escapeHtml(item.unit)}" /></td>
+          <td><input type="text" class="wh-inv-input" data-wh-field="balance_for_purchase" value="${escapeHtml(draftWarehouseItems[idx].balance_for_purchase)}" placeholder="e.g., ${escapeHtml(item.qty)} ${escapeHtml(item.unit)}" /></td>
+          <td><input type="text" class="wh-inv-input" data-wh-field="remarks" value="${escapeHtml(draftWarehouseItems[idx].remarks)}" placeholder="Stock remarks" /></td>
+        </tr>`
+      )
+      .join('');
+
+    whInventoryBox.classList.remove('hidden');
+  }
+
+  whInventoryBody?.addEventListener('input', (e) => {
+    const input = e.target.closest('.wh-inv-input');
+    if (!input || !selectedReqId || !draftWarehouseItems) return;
+    const row = input.closest('tr[data-wh-row]');
+    const idx = Number(row?.dataset.whRow);
+    const field = input.dataset.whField;
+    if (!Number.isNaN(idx) && draftWarehouseItems[idx] && field) {
+      draftWarehouseItems[idx][field] = input.value;
+      const req = Store.getRequisitionById(selectedReqId);
+      if (req && renderForm && fmReviewContainer) {
+        const previewReq = Object.assign({}, req, {
+          items: req.items.map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
+        });
+        renderForm(fmReviewContainer, previewReq);
+      }
+    }
+  });
+
+  function inspectRequisition(id, shouldScroll = true) {
+    const req = Store.getRequisitionById(id);
+    if (!req) return;
+
+    selectedReqId = req.id;
+    if (decisionComment) decisionComment.value = '';
+
+    const canAct = req.current_stage === ROLE && req.status === 'Pending Approval';
+    if (reviewStageLabel) {
+      reviewStageLabel.textContent = canAct
+        ? `${DISPLAY_ROLE.toUpperCase()} REVIEW — FM-PUR-05`
+        : `${req.status.toUpperCase()} • ${formatDisplayRole(req.current_stage).toUpperCase()}`;
+    }
+    if (reviewTitle) {
+      reviewTitle.textContent = `${req.rf_control_no} — ${req.requestor} (${formatDisplayDept(req.department)})`;
+    }
+
+    if (renderForm && fmReviewContainer) {
+      renderForm(fmReviewContainer, req);
+    }
+
+    renderWarehouseInventoryEditor(req, canAct);
+    renderApprovalHistoryCards(req);
+
+    if (decisionControls) {
+      decisionControls.classList.toggle('hidden', !canAct);
+    }
+
+    switchView('review');
+    if (shouldScroll) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+   * Approver Create Requisition (FM-PUR-05 Submission Under Same Account)
+   * ----------------------------------------------------------------------- */
+  let editingOwnReqId = null;
+
+  function createApproverItemRow(initial = null) {
+    const tr = document.createElement('tr');
+    tr.className = 'item-row';
+    const desc = initial ? escapeHtml(initial.description || initial.desc || '') : '';
+    const unit = initial ? escapeHtml(initial.unit || '') : '';
+    const qty = initial ? Number(initial.qty || 1) : 1;
+    const cost = initial ? Number(initial.est_unit_cost ?? initial.cost ?? 0).toFixed(2) : '0.00';
+    const rem = initial ? escapeHtml(initial.remarks || '') : '';
+    tr.innerHTML = `
+      <td><textarea class="item-desc" rows="1" placeholder="e.g., Bond Paper A4 / Conductor Wire" required>${desc}</textarea></td>
+      <td><input type="text" class="item-unit" placeholder="ream / pc / box" value="${unit}" required /></td>
+      <td><input type="number" class="item-qty" min="1" value="${qty}" required /></td>
+      <td><input type="number" class="item-cost" min="0" step="0.01" value="${cost}" required /></td>
+      <td><textarea class="item-remarks" rows="1" placeholder="Optional note">${rem}</textarea></td>
+      <td class="item-subtotal">&#8369;0.00</td>
+      <td><button type="button" class="btn-remove-row" title="Remove row">&times;</button></td>
+    `;
+    return tr;
+  }
+
+  function recalcApproverTotals() {
+    if (!approverItemsBody) return;
+    let grandTotal = 0;
+    approverItemsBody.querySelectorAll('.item-row').forEach((row) => {
+      const qty = Number(row.querySelector('.item-qty')?.value || 0);
+      const cost = Number(row.querySelector('.item-cost')?.value || 0);
+      const subtotal = Math.max(0, qty) * Math.max(0, cost);
+      grandTotal += subtotal;
+      const cell = row.querySelector('.item-subtotal');
+      if (cell) cell.textContent = formatPeso(subtotal);
+    });
+    if (approverReqGrandTotal) approverReqGrandTotal.textContent = formatPeso(grandTotal);
+  }
+
+  function resetApproverReqForm() {
+    editingOwnReqId = null;
+    const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+    if (approverResetFormBtn) approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+    approverReqForm?.reset();
+    syncCreateFormIdentity(true);
+    if (approverItemsBody) {
+      approverItemsBody.innerHTML = '';
+      approverItemsBody.appendChild(createApproverItemRow());
+    }
+    recalcApproverTotals();
+    approverReqSigPad?.clear();
+    updateApproverLiveSigPreview();
+    updateApproverLiveSigPreview();
+  }
+
+  function updateApproverLiveSigPreview() {
+    if (approverLiveReqSigPreviewName) {
+      const n = (approverReqName?.value || '').trim();
+      approverLiveReqSigPreviewName.textContent = (n || 'STAFF REQUESTOR').toUpperCase();
+    }
+    if (approverLiveReqSigPreviewImg && approverReqSigPad) {
+      if (!approverReqSigPad.isEmpty()) {
+        approverLiveReqSigPreviewImg.src = approverReqSigPad.toDataURL();
+        approverLiveReqSigPreviewImg.classList.remove('hidden');
+      } else {
+        approverLiveReqSigPreviewImg.removeAttribute('src');
+        approverLiveReqSigPreviewImg.classList.add('hidden');
+      }
+    }
+  }
+
+  approverReqName?.addEventListener('input', updateApproverLiveSigPreview);
+  if (approverReqSigCanvas) {
+    let approverSigPreviewRaf = 0;
+    const scheduleApproverLiveSigPreview = () => {
+      if (approverSigPreviewRaf) return;
+      approverSigPreviewRaf = requestAnimationFrame(() => {
+        approverSigPreviewRaf = 0;
+        updateApproverLiveSigPreview();
+      });
+    };
+    ['pointerdown', 'pointermove', 'mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach((evt) => {
+      approverReqSigCanvas.addEventListener(evt, scheduleApproverLiveSigPreview, { passive: true });
+    });
+    ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach((evt) => {
+      approverReqSigCanvas.addEventListener(evt, () => setTimeout(updateApproverLiveSigPreview, 10));
+    });
+  }
+
+  function startApproverEditOwnReq(reqId) {
+    const req = Store.getRequisitionById(reqId);
+    if (!req) return;
+    editingOwnReqId = req.id;
+    switchView('create');
+
+    if (approverReqName) approverReqName.value = req.requestor || '';
+    if (approverReqDept) approverReqDept.value = req.department || '';
+    if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
+
+    if (approverItemsBody) {
+      approverItemsBody.innerHTML = '';
+      const src = Array.isArray(req.items) && req.items.length ? req.items : [null];
+      src.forEach((it) => approverItemsBody.appendChild(createApproverItemRow(it)));
+    }
+    recalcApproverTotals();
+    approverReqSigPad?.clear();
+    updateApproverLiveSigPreview();
+
+    const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.textContent = `Re-Sign & Resubmit ${req.rf_control_no}`;
+    if (approverResetFormBtn) approverResetFormBtn.textContent = 'Cancel Edit';
+
+    showBanner(
+      approverReqBanner,
+      `Editing ${req.rf_control_no} (${req.status}). Revise details, affix a fresh signature, and resubmit.`
+    );
+  }
+
+  approverAddItemBtn?.addEventListener('click', () => {
+    if (!approverItemsBody) return;
+    approverItemsBody.appendChild(createApproverItemRow());
+    recalcApproverTotals();
+  });
+
+  approverItemsBody?.addEventListener('input', recalcApproverTotals);
+
+  approverItemsBody?.addEventListener('click', (e) => {
+    const removeBtn = e.target.closest('.btn-remove-row');
+    if (!removeBtn || !approverItemsBody) return;
+    const rows = approverItemsBody.querySelectorAll('.item-row');
+    const row = removeBtn.closest('.item-row');
+    if (!row) return;
+    if (rows.length > 1) {
+      row.remove();
+    } else {
+      row.querySelectorAll('input').forEach((inp) => {
+        if (inp.classList.contains('item-qty')) inp.value = '1';
+        else if (inp.classList.contains('item-cost')) inp.value = '0.00';
+        else inp.value = '';
+      });
+    }
+    recalcApproverTotals();
+  });
+
+  approverClearReqSigBtn?.addEventListener('click', () => {
+    hideBanner(approverReqBanner);
+    approverReqSigPad?.clear();
+    updateApproverLiveSigPreview();
+  });
+
+  approverResetFormBtn?.addEventListener('click', () => {
+    hideBanner(approverReqBanner);
+    resetApproverReqForm();
+  });
+
+  approverReqForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    hideBanner(approverReqBanner);
+
+    const profile = Store.getProfile(ROLE);
+    const requestorName = (approverReqName?.value || profile.fullName || '').trim();
+    const department = (approverReqDept?.value || profile.department || '').trim();
+    const purpose = (approverReqPurpose?.value || '').trim();
+
+    if (!requestorName || !department || !purpose) {
+      showBanner(approverReqBanner, 'Please fill in Requested By, Department, and Purpose.', true);
+      return;
+    }
+
+    const rows = Array.from(approverItemsBody?.querySelectorAll('.item-row') || []);
+    const items = rows
+      .map((row) => ({
+        description: (row.querySelector('.item-desc')?.value || '').trim(),
+        unit: (row.querySelector('.item-unit')?.value || '').trim() || 'pc',
+        qty: Number(row.querySelector('.item-qty')?.value || 0),
+        est_unit_cost: Number(row.querySelector('.item-cost')?.value || 0),
+        remarks: (row.querySelector('.item-remarks')?.value || '').trim(),
+      }))
+      .filter((it) => it.description && it.qty > 0);
+
+    if (!items.length) {
+      showBanner(approverReqBanner, 'Please enter at least one valid requisition item.', true);
+      return;
+    }
+
+    if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
+      showBanner(
+        approverReqBanner,
+        'Please affix your Requested By live e-signature before submitting FM-PUR-05.',
+        true
+      );
+      return;
+    }
+
+    if (editingOwnReqId && Store.resubmitRequisition) {
+      const updated = Store.resubmitRequisition({
+        reqId: editingOwnReqId,
+        requestorName,
+        department,
+        purpose,
+        items,
+        signatureDataUrl: approverReqSigPad.toDataURL(),
+      });
+      resetApproverReqForm();
+      renderTables();
+      renderAllHistoryViews();
+      if (updated) {
+        openFmPreviewModal(updated);
+        showBanner(
+          approverReqBanner,
+          `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
+        );
+      }
+      return;
+    }
+
+    const created = Store.createRequisition({
+      requestorName,
+      department,
+      purpose,
+      items,
+      signatureDataUrl: approverReqSigPad.toDataURL(),
+      submittedByRole: ROLE,
+    });
+
+    resetApproverReqForm();
+    renderTables();
+    renderAllHistoryViews();
+    openFmPreviewModal(created);
+    showBanner(
+      approverReqBanner,
+      `${created.rf_control_no} submitted! Your signature is placed under Requested By and recorded in your Requisition History.`
+    );
+  });
+
+  /* --------------------------------------------------------------------------
+   * Separated Histories:
+   *  1) Requisition History -> Own submitted requisitions (Requestor equivalent)
+   *  2) Approver History    -> Requestor submissions & reviewed approvals
+   * ----------------------------------------------------------------------- */
+  function isOwnSubmission(req) {
+    const profile = Store.getProfile(ROLE);
+    const myName = (profile.fullName || '').trim().toLowerCase();
+    if (req.submitted_by_role && req.submitted_by_role === ROLE) return true;
+    if (req.submitted_by_role && req.submitted_by_role !== ROLE) return false;
+    return Boolean(
+      myName &&
+        ((req.requestor || '').trim().toLowerCase() === myName ||
+          (req.signatories?.requested_by?.name || '').trim().toLowerCase() === myName)
+    );
+  }
+
+  function countSignedSlots(req) {
+    const sigs = req.signatories || {};
+    return [
+      'requested_by',
+      'recommending_approval',
+      'inventory_checked',
+      'budget_approved',
+      'checked_by',
+      'approved_by',
+    ].filter((k) => sigs[k]?.signature_data_url).length;
+  }
+
+  function classifyReqStatus(status = '') {
+    const lower = String(status).toLowerCase();
+    if (lower.includes('disapproved') || lower.includes('returned') || lower.includes('cancelled')) return 'returned';
+    if (lower.includes('approved') || lower.includes('bac') || lower.includes('ready') || lower.includes('completed')) return 'approved';
+    return 'pending';
+  }
+
+  function renderMyTrackerTable() {
+    const requisitions = Store.getRequisitions();
+    updateAllMenuBadges(requisitions);
+    const ownList = requisitions.filter(isOwnSubmission);
+
+    if (!reqHistoryTableBody) return;
+
+    const viewMeta = MY_TRACKER_META[currentView] || MY_TRACKER_META['req-history'];
+    if (myTrackerTitle) myTrackerTitle.textContent = viewMeta.title;
+    if (myTrackerHint) myTrackerHint.textContent = viewMeta.hint;
+    if (reqHistoryFilter) {
+      reqHistoryFilter.classList.toggle('hidden', viewMeta.bucket !== 'all');
+    }
+
+    const activeBucket =
+      viewMeta.bucket === 'all' ? reqHistoryFilter?.value || 'all' : viewMeta.bucket;
+    const q = (reqHistorySearch?.value || '').trim().toLowerCase();
+
+    const filtered = ownList.filter((r) => {
+      const bucket = classifyReqStatus(r.status);
+      if (activeBucket !== 'all' && bucket !== activeBucket) return false;
+      if (!q) return true;
+      return (
+        (r.rf_control_no || '').toLowerCase().includes(q) ||
+        (r.department || '').toLowerCase().includes(q) ||
+        (r.purpose || '').toLowerCase().includes(q) ||
+        (r.current_stage || '').toLowerCase().includes(q) ||
+        (r.status || '').toLowerCase().includes(q)
+      );
+    });
+
+    if (!filtered.length) {
+      reqHistoryTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(viewMeta.empty)}</td></tr>`;
+      return;
+    }
+
+    reqHistoryTableBody.innerHTML = filtered
+      .map((r) => {
+        const total = Store.computeRequisitionTotal(r);
+        const signedCount = countSignedSlots(r);
+        const bucket = classifyReqStatus(r.status);
+        const pillClass = bucket === 'approved' ? 'approved' : bucket === 'returned' ? 'returned' : '';
+
+        const canResubmit = r.status === 'Returned' || r.status === 'Disapproved' || r.status === 'Cancelled';
+        const canCancel = r.status === 'Pending Approval' || r.status === 'Returned' || r.status === 'Disapproved';
+
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(r.rf_control_no)}</strong>
+              <div><small style="color: var(--text-muted);">${escapeHtml(r.date)}</small></div>
+            </td>
+            <td>
+              <div>${escapeHtml(r.purpose)}</div>
+              <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(r.department))} &bull; ${escapeHtml(r.requestor)}</small>
+            </td>
+            <td>${escapeHtml(formatDisplayRole(r.current_stage))}</td>
+            <td><strong>${formatPeso(total)}</strong></td>
+            <td>
+              <span class="status-pill ${pillClass}">${escapeHtml(r.status)}</span>
+              <span class="sig-progress-text">${signedCount} / 6 signed on FM-PUR-05</span>
+            </td>
+            <td>
+              <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
+                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${
+                  canResubmit
+                    ? `<button type="button" class="primary-3d-btn" data-approver-edit-req="${r.id}">Edit &amp; Resubmit</button>`
+                    : ''
+                }
+                ${
+                  canCancel
+                    ? `<button type="button" class="danger-3d-btn" data-approver-cancel-req="${r.id}" aria-label="Cancel" title="Cancel"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></button>`
+                    : ''
+                }
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  function renderAllHistoryViews() {
+    renderApproverHistoryTable();
+    renderMyTrackerTable();
+  }
+
+  function openFmPreviewModal(req) {
+    if (!fmPreviewModal || !req) return;
+    if (fmPreviewTitle) fmPreviewTitle.textContent = '';
+    if (fmPreviewSubtitle) {
+      fmPreviewSubtitle.textContent = `Requested by ${req.requestor} (${formatDisplayDept(req.department)}) • Status: ${req.status} (${formatDisplayRole(req.current_stage)})`;
+    }
+    if (renderForm && fmPreviewContainer) {
+      renderForm(fmPreviewContainer, req);
+    }
+    if (fmPreviewRemarksBox) {
+      fmPreviewRemarksBox.classList.add('hidden');
+      fmPreviewRemarksBox.innerHTML = '';
+    }
+    fmPreviewModal.classList.remove('hidden');
+  }
+
+  document.addEventListener('click', (e) => {
+    const editOwnBtn = e.target.closest('[data-approver-edit-req]');
+    if (editOwnBtn) {
+      startApproverEditOwnReq(Number(editOwnBtn.dataset.approverEditReq));
+      return;
+    }
+
+    const cancelOwnBtn = e.target.closest('[data-approver-cancel-req]');
+    if (cancelOwnBtn) {
+      const targetId = Number(cancelOwnBtn.dataset.approverCancelReq);
+      const cancelled = Store.cancelRequisition?.({
+        reqId: targetId,
+        remarks: `Cancelled by ${DISPLAY_ROLE} via Approver Self-Service.`,
+      });
+      if (cancelled) {
+        renderTables();
+        renderAllHistoryViews();
+        showBanner(approverBanner, `Requisition ${cancelled.rf_control_no} has been cancelled.`);
+      }
+      return;
+    }
+
+    const previewBtn = e.target.closest('[data-preview-fm-id]');
+    if (!previewBtn) return;
+    const id = Number(previewBtn.dataset.previewFmId);
+    const req = Store.getRequisitionById(id);
+    if (req) openFmPreviewModal(req);
+  });
+
+  closeFmPreviewBtn?.addEventListener('click', () => {
+    fmPreviewModal?.classList.add('hidden');
+  });
+
+  bindSafeBackdropClose(fmPreviewModal, () => {
+    fmPreviewModal?.classList.add('hidden');
+  });
+
+  printFmPreviewBtn?.addEventListener('click', () => {
+    window.print();
+  });
+
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-inspect-id]');
+    if (!btn) return;
+    const id = Number(btn.dataset.inspectId);
+    if (id) inspectRequisition(id, true);
+  });
+
+  closeReviewBtn?.addEventListener('click', () => {
+    selectedReqId = null;
+    draftWarehouseItems = null;
+    switchView('awaiting');
+  });
+
+  printReviewFmBtn?.addEventListener('click', () => {
+    window.print();
+  });
+
+  /* --------------------------------------------------------------------------
+   * Disapprove & Return Action
+   * ----------------------------------------------------------------------- */
+  disapproveBtn?.addEventListener('click', () => {
+    if (!selectedReqId) return;
+    const comment = (decisionComment?.value || '').trim();
+    if (!comment) {
+      showBanner(
+        approverBanner,
+        'A comment/remark is required before disapproving and returning the requisition to the requestor.',
+        true
+      );
+      decisionComment?.focus();
+      return;
+    }
+
+    const updated = Store.disapproveRequisition({
+      reqId: selectedReqId,
+      roleKey: ROLE,
+      remarks: comment,
+    });
+    if (!updated) return;
+
+    renderTables();
+    renderAllHistoryViews();
+    inspectRequisition(updated.id, false);
+    showBanner(
+      approverBanner,
+      `${updated.rf_control_no} disapproved and returned to ${updated.requestor} with remark: "${comment}".`
+    );
+  });
+
+  /* --------------------------------------------------------------------------
+   * Approve & Sign -> Live Signature Pad Modal
+   * ----------------------------------------------------------------------- */
+  approveBtn?.addEventListener('click', () => {
+    if (!selectedReqId) return;
+
+    if (openFirstLoginModalIfNeeded()) {
+      showBanner(
+        approverBanner,
+        'Please register your official signature before using Approve & Sign.',
+        true
+      );
+      return;
+    }
+
+    const req = Store.getRequisitionById(selectedReqId);
+    if (!req) return;
+
+    const nextStageIdx = Store.STAGE_FLOW.indexOf(ROLE) + 1;
+    const nextStage = Store.STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+
+    if (liveSignInfo) {
+      liveSignInfo.innerHTML = `
+        <strong>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose)}</strong>
+        <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Total: ${formatPeso(Store.computeRequisitionTotal(req))}</small>
+        <small>Action: ${IS_FINAL_STAGE ? 'Final Internal Approval → Forward to BAC Canvassing' : `Sign FM-PUR-05 & Forward to ${escapeHtml(formatDisplayRole(nextStage))}`}</small>
+      `;
+    }
+
+    hideBanner(liveSignMessage);
+    liveSignModal?.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      if (!liveSignPad) {
+        liveSignPad = Store.createSignaturePad(liveSignCanvas);
+      } else {
+        liveSignPad.clear();
+        liveSignPad.resize();
+      }
+    });
+  });
+
+  clearLiveSigBtn?.addEventListener('click', () => {
+    hideBanner(liveSignMessage);
+    liveSignPad?.clear();
+  });
+
+  cancelLiveSigBtn?.addEventListener('click', () => {
+    liveSignModal?.classList.add('hidden');
+  });
+
+  bindSafeBackdropClose(liveSignModal, () => {
+    liveSignModal?.classList.add('hidden');
+  });
+
+  confirmLiveSigBtn?.addEventListener('click', () => {
+    if (!selectedReqId) return;
+    if (!liveSignPad || liveSignPad.isEmpty()) {
+      showBanner(liveSignMessage, 'Please sign on the pad before confirming the approval.', true);
+      return;
+    }
+
+    const updated = Store.approveAndSignRequisition({
+      reqId: selectedReqId,
+      roleKey: ROLE,
+      signatureDataUrl: liveSignPad.toDataURL(),
+      remarks: decisionComment?.value || '',
+      updatedItems: draftWarehouseItems,
+    });
+    if (!updated) return;
+
+    liveSignModal?.classList.add('hidden');
+    renderTables();
+    renderAllHistoryViews();
+    // Immediately re-render FM-PUR-05 so the signature floats above the approver's printed name
+    inspectRequisition(updated.id, false);
+
+    showBanner(
+      approverBanner,
+      `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}! Your signature now appears above your name on the form.`
+    );
+  });
+
+  /* --------------------------------------------------------------------------
+   * Settings: Request Signature / Name Change + Delete Account
+   * ----------------------------------------------------------------------- */
+  function renderMyChangeRequests() {
+    if (!myChangeRequestsBody) return;
+    const mine = Store.getChangeRequests().filter((r) => r.roleKey === ROLE);
+
+    if (!mine.length) {
+      myChangeRequestsBody.innerHTML = `<tr><td colspan="4" class="empty-cell">No signature or name change requests submitted yet.</td></tr>`;
+      return;
+    }
+
+    myChangeRequestsBody.innerHTML = mine
+      .map((req) => {
+        const badgeClass =
+          req.status === 'approved' ? 'success' : req.status === 'rejected' ? 'danger' : 'warn';
+        return `
+          <tr>
+            <td>${escapeHtml(req.submittedAt)}</td>
+            <td>
+              <div>${escapeHtml(req.proposedName || '(Keep current name)')}</div>
+              <small style="color: var(--text-muted);">${escapeHtml(req.reason)}</small>
+            </td>
+            <td>
+              <div class="sig-thumb-frame" style="height: 56px; width: 150px;">
+                <img src="${req.proposedSignature}" alt="New signature" />
+              </div>
+            </td>
+            <td><span class="role-pill-badge ${badgeClass}">${escapeHtml(req.status.toUpperCase())}</span></td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  openInlineSigChangeBtn?.addEventListener('click', () => {
+    window.LeyecoUserPopover?.openSignatureChangeModal();
+  });
+
+  window.addEventListener('leyeco:sig-request-submitted', renderMyChangeRequests);
+
+  /* --------------------------------------------------------------------------
+   * Logout & Global Modal Escape Handling (Delete Account lives in the topbar Settings modal)
+   * ----------------------------------------------------------------------- */
+  logoutBtn?.addEventListener('click', () => {
+    localStorage.removeItem(Store.STORAGE_KEYS.CURRENT_USER);
+    window.location.href = '../auth/index.html';
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (firstLoginModal && !firstLoginModal.classList.contains('hidden')) {
+      closeFirstLoginModal();
+    } else if (liveSignModal && !liveSignModal.classList.contains('hidden')) {
+      liveSignModal.classList.add('hidden');
+    } else if (fmPreviewModal && !fmPreviewModal.classList.contains('hidden')) {
+      fmPreviewModal.classList.add('hidden');
+    }
+  });
+
+  /* --------------------------------------------------------------------------
+   * Cross-Tab Live Sync (`storage` event)
+   * ----------------------------------------------------------------------- */
+  Store.subscribeToStorage(() => {
+    refreshProfileUI();
+    syncCreateFormIdentity(false);
+    renderTables();
+    renderAllHistoryViews();
+    renderMyChangeRequests();
+    if (selectedReqId && reviewCard && !reviewCard.classList.contains('hidden')) {
+      inspectRequisition(selectedReqId, false);
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (currentView === 'create') {
+      approverReqSigPad?.resize();
+    }
+  });
+
+  function applyApproverNotificationRoute(route) {
+    if (!route || !route.view) return;
+    const ref = (route.ref || '').trim().toLowerCase();
+    if (ref) {
+      const hit = Store.getRequisitions().find((r) => (r.rf_control_no || '').toLowerCase() === ref);
+      if (hit) {
+        inspectRequisition(hit.id, true);
+        return;
+      }
+    }
+    if (viewSections[route.view]) {
+      switchView(route.view);
+    }
+  }
+
+  window.addEventListener('leyeco:navigate', (e) => applyApproverNotificationRoute(e.detail));
+
+  /* --------------------------------------------------------------------------
+   * Initial Boot
+   * ----------------------------------------------------------------------- */
+  queueSearch?.addEventListener('input', renderTables);
+  approverHistorySearch?.addEventListener('input', renderApproverHistoryTable);
+  approverHistoryFilter?.addEventListener('change', renderApproverHistoryTable);
+  reqHistorySearch?.addEventListener('input', renderMyTrackerTable);
+  reqHistoryFilter?.addEventListener('change', renderMyTrackerTable);
+  refreshProfileUI();
+  syncCreateFormIdentity(true);
+  renderTables();
+  renderAllHistoryViews();
+  renderMyChangeRequests();
+  switchView('awaiting');
+  const pendingApproverNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
+  if (pendingApproverNav) applyApproverNotificationRoute(pendingApproverNav);
+  openFirstLoginModalIfNeeded();
+})();
