@@ -105,6 +105,38 @@ function registerLocalAccount({ full_name, department, gender = "male", role = "
     // ignore storage errors
   }
 
+  try {
+    const adminEmails = accounts
+      .filter((a) => a && a.email && String(a.status || '').toLowerCase() === 'active' && String(a.role || '').toLowerCase() === 'admin')
+      .map((a) => String(a.email).trim().toLowerCase());
+    if (adminEmails.length) {
+      fetch("/api/notifications/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
+        body: JSON.stringify({
+          to: adminEmails,
+          title: "New Account Registration Pending Approval",
+          message: `${full_name} (${department}) registered with email ${email} requesting the ${role || "Staff"} role. Please review in the Admin Portal.`,
+          ref: email,
+          stage: "Pending Admin Approval",
+        }),
+      }).catch(() => {});
+    }
+    fetch("/api/notifications/email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
+      body: JSON.stringify({
+        to: [email],
+        title: "Registration Received — Pending Admin Approval",
+        message: `Hi ${full_name}, your LEYECO III Requisition System registration (${department}) has been submitted and is pending Administrator approval.`,
+        ref: email,
+        stage: "Pending Admin Approval",
+      }),
+    }).catch(() => {});
+  } catch (e) {
+    // ignore network errors
+  }
+
   return { ok: true };
 }
 

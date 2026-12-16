@@ -23,71 +23,120 @@
     })}`;
   }
 
+  const STAGE_ICONS = {
+    Requestor:
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>',
+    'Department Head':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><polyline points="17 11 19 13 23 9"></polyline></svg>',
+    'Warehouse Section Head':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>',
+    'Budget Officer':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line><line x1="6" y1="15" x2="10" y2="15"></line></svg>',
+    Auditor:
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>',
+    'General Manager':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>',
+    'BAC Canvassing':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>',
+  };
+
   const TRACKER_STAGES = [
-    { key: 'Requestor', slotKey: 'requested_by', shortLabel: 'Requestor', fullLabel: 'Requestor' },
+    { key: 'Requestor', slotKey: 'requested_by', shortLabel: 'Requestor', fullLabel: 'Requestor Submission' },
     { key: 'Department Head', slotKey: 'recommending_approval', shortLabel: 'Dept Head', fullLabel: 'Department Head' },
     { key: 'Warehouse Section Head', slotKey: 'inventory_checked', shortLabel: 'Warehouse', fullLabel: 'Warehouse Head' },
     { key: 'Budget Officer', slotKey: 'budget_approved', shortLabel: 'Budget', fullLabel: 'Budget Officer' },
     { key: 'Auditor', slotKey: 'checked_by', shortLabel: 'Auditor', fullLabel: 'Internal Auditor' },
     { key: 'General Manager', slotKey: 'approved_by', shortLabel: 'GM', fullLabel: 'General Manager' },
-    { key: 'BAC Canvassing', slotKey: null, shortLabel: 'Canvasing', fullLabel: 'Canvasing / PO' },
+    { key: 'BAC Canvassing', slotKey: null, shortLabel: 'Canvasing', fullLabel: 'Canvasing / Purchase Order' },
   ];
 
-  let modalEl = null;
-  let bodyEl = null;
+  let inlineHostEl = null;
   let activeTrackRef = null;
   let focusedStepIdx = null;
+  let activeListGetter = null;
+  let activeOptions = {};
 
-  function buttonHtml(reqId, title = 'Track Request') {
-    return `<button type="button" class="btn-track-icon" data-track-req-id="${escapeHtml(reqId)}" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg></button>`;
+  function buttonHtml() {
+    return '';
   }
 
-  function ensureModalDom() {
-    if (isAdminPath() || modalEl) return modalEl;
+  function bindHostEvents(hostEl) {
+    if (!hostEl || hostEl.dataset.trackerBound) return;
+    hostEl.dataset.trackerBound = '1';
 
-    modalEl = document.createElement('div');
-    modalEl.id = 'reqLiveTrackerModal';
-    modalEl.className = 'tracker-modal-backdrop hidden no-print';
-    modalEl.setAttribute('role', 'dialog');
-    modalEl.setAttribute('aria-modal', 'true');
-    modalEl.setAttribute('aria-label', 'Request Tracker');
-
-    modalEl.innerHTML = `
-      <div class="tracker-modal-card">
-        <div id="reqTrackerContent"></div>
-      </div>
-    `;
-
-    document.body.appendChild(modalEl);
-    bodyEl = modalEl.querySelector('#reqTrackerContent');
-
-    let downOnBackdrop = false;
-    modalEl.addEventListener('pointerdown', (e) => {
-      downOnBackdrop = e.target === modalEl;
-    });
-    modalEl.addEventListener('click', (e) => {
-      if (downOnBackdrop && e.target === modalEl) {
-        closeTrackerModal();
+    hostEl.addEventListener('click', (e) => {
+      const switchBtn = e.target.closest('[data-tracker-select-id]');
+      if (switchBtn) {
+        const nextId = switchBtn.getAttribute('data-tracker-select-id');
+        if (nextId) {
+          activeTrackRef = Number(nextId) || nextId;
+          focusedStepIdx = null;
+          renderInlineState();
+        }
         return;
       }
-      if (e.target.closest('[data-tracker-close="true"]')) {
-        closeTrackerModal();
-        return;
-      }
+
       const stepBtn = e.target.closest('[data-tracker-step-idx]');
-      if (stepBtn && activeTrackRef) {
+      if (stepBtn && activeTrackRef !== null) {
         focusedStepIdx = Number(stepBtn.getAttribute('data-tracker-step-idx'));
-        renderTrackerModal(activeTrackRef);
+        renderInlineState();
+        return;
+      }
+
+      const navBtn = e.target.closest('[data-tracker-step-nav]');
+      if (navBtn && activeTrackRef !== null) {
+        const delta = Number(navBtn.getAttribute('data-tracker-step-nav'));
+        const next = Math.max(0, Math.min(TRACKER_STAGES.length - 1, (focusedStepIdx ?? 0) + delta));
+        focusedStepIdx = next;
+        renderInlineState();
+        return;
+      }
+
+      const inspectBtn = e.target.closest('[data-tracker-inspect-id]');
+      if (inspectBtn) {
+        const id = Number(inspectBtn.getAttribute('data-tracker-inspect-id'));
+        const cb = activeOptions?.onInspect;
+        if (typeof cb === 'function' && id) cb(id);
+        return;
+      }
+
+      const createBtn = e.target.closest('[data-tracker-create-new="true"]');
+      if (createBtn) {
+        const cb = activeOptions?.onCreateNew;
+        if (typeof cb === 'function') cb();
       }
     });
 
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && modalEl && !modalEl.classList.contains('hidden')) {
-        closeTrackerModal();
+    // Subtle spatial 3D tilt on desktop mouse move over the 3D stage deck
+    hostEl.addEventListener('pointermove', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      if (global.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+      const deck = hostEl.querySelector('.tracker-3d-stage-wrap');
+      if (!deck) return;
+      const rect = deck.getBoundingClientRect();
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        deck.style.setProperty('--tilt-x', '0deg');
+        deck.style.setProperty('--tilt-y', '0deg');
+        return;
       }
+      const nx = (e.clientX - rect.left) / rect.width - 0.5;
+      const ny = (e.clientY - rect.top) / rect.height - 0.5;
+      deck.style.setProperty('--tilt-y', `${(nx * 4.5).toFixed(2)}deg`);
+      deck.style.setProperty('--tilt-x', `${(-ny * 4).toFixed(2)}deg`);
     });
 
-    return modalEl;
+    hostEl.addEventListener('pointerleave', () => {
+      const deck = hostEl.querySelector('.tracker-3d-stage-wrap');
+      if (deck) {
+        deck.style.setProperty('--tilt-x', '0deg');
+        deck.style.setProperty('--tilt-y', '0deg');
+      }
+    });
   }
 
   function findReturnRemark(req, stageKey) {
@@ -107,16 +156,39 @@
     return '';
   }
 
-  function resolveRequisition(reqIdOrNo) {
+  function resolveOwnList() {
+    if (typeof activeListGetter === 'function') {
+      const res = activeListGetter();
+      return Array.isArray(res) ? res : [];
+    }
+    if (Array.isArray(activeListGetter)) {
+      return activeListGetter;
+    }
+    return null;
+  }
+
+  function resolveRequisition(reqIdOrNo, scopedList) {
     const Store = global.LeyecoRequisitionStore;
     if (!Store) return null;
     if (reqIdOrNo && typeof reqIdOrNo === 'object') return reqIdOrNo;
-    const list = Store.getRequisitions();
+    const pool = Array.isArray(scopedList) && scopedList.length ? scopedList : Store.getRequisitions();
     return (
-      list.find((r) => Number(r.id) === Number(reqIdOrNo)) ||
-      list.find((r) => String(r.rf_control_no).toUpperCase() === String(reqIdOrNo || '').toUpperCase()) ||
+      pool.find((r) => Number(r.id) === Number(reqIdOrNo)) ||
+      pool.find((r) => String(r.rf_control_no).toUpperCase() === String(reqIdOrNo || '').toUpperCase()) ||
       null
     );
+  }
+
+  function pickDefaultReq(list) {
+    if (!Array.isArray(list) || !list.length) return null;
+    const sorted = [...list].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const livePriority = sorted.find(
+      (r) =>
+        r.status === 'Pending Approval' ||
+        r.status === 'Returned' ||
+        r.status === 'Disapproved'
+    );
+    return livePriority || sorted[0];
   }
 
   function computeStageModels(req, mergedPo) {
@@ -124,25 +196,30 @@
     const statusText = String(req.status || 'Pending Approval');
 
     return TRACKER_STAGES.map((stage, idx) => {
+      const icon = STAGE_ICONS[stage.key] || '';
       if (stage.key === 'BAC Canvassing') {
         const poSigned = Boolean(mergedPo?.poSignatories?.prepared_by?.signature_data_url);
-        const gmDone = Boolean(sigs.approved_by?.signature_data_url || statusText === 'Approved' || statusText === 'Completed');
+        const gmDone = Boolean(
+          sigs.approved_by?.signature_data_url || statusText === 'Approved' || statusText === 'Completed'
+        );
         const state = poSigned ? 'done' : gmDone ? 'current' : 'pending';
         const signer = poSigned ? mergedPo?.poSignatories?.prepared_by?.name || '' : '';
-        const detail = [
-          mergedPo?.poNo || '',
-          mergedPo?.supplier || '',
-          signer,
-        ]
+        const signedAt = poSigned ? mergedPo?.poSignatories?.prepared_by?.signed_at || '' : '';
+        const detail = [mergedPo?.poNo || '', mergedPo?.supplier || '', signer, signedAt]
           .filter(Boolean)
-          .join(' • ');
+          .join(' · ');
         return {
           idx,
+          key: stage.key,
+          icon,
           shortLabel: stage.shortLabel,
           fullLabel: stage.fullLabel,
           state,
-          badge: poSigned ? 'Done' : gmDone ? 'Now' : 'Pending',
-          sub: detail || (gmDone ? 'Ready for PO' : 'Waiting'),
+          badge: poSigned ? 'PO Issued' : gmDone ? 'In Progress' : 'Upcoming',
+          pinText: gmDone && !poSigned ? 'LIVE' : '',
+          signer: signer || (gmDone ? 'BAC Canvasing Team' : 'Waiting for GM Approval'),
+          timestamp: signedAt || (mergedPo?.poNo ? mergedPo.poNo : ''),
+          sub: detail || (gmDone ? 'Approved by GM · Ready for Purchase Order canvassing' : 'Queued after General Manager approval'),
           remark: '',
         };
       }
@@ -153,14 +230,14 @@
       const isCurrent = !signed && !returned && statusText === 'Pending Approval' && req.current_stage === stage.key;
       const state = signed ? 'done' : returned ? 'returned' : isCurrent ? 'current' : 'pending';
       const badge = signed
-        ? 'Done'
+        ? 'Completed'
         : returned
           ? 'Returned'
           : isCurrent
-            ? 'Now'
+            ? 'In Progress'
             : statusText === 'Cancelled'
               ? 'Cancelled'
-              : 'Pending';
+              : 'Upcoming';
 
       const subParts = [];
       if (slot.name) subParts.push(slot.name);
@@ -168,35 +245,57 @@
 
       return {
         idx,
+        key: stage.key,
+        icon,
         shortLabel: stage.shortLabel,
         fullLabel: stage.fullLabel,
         state,
         badge,
-        sub: subParts.join(' • ') || (isCurrent ? 'Reviewing' : 'Waiting'),
+        pinText: isCurrent ? 'LIVE' : returned ? 'ACTION' : '',
+        signer: slot.name || (isCurrent ? `Awaiting ${stage.fullLabel}` : 'Pending previous stage'),
+        timestamp: signed || returned ? slot.signed_at || '' : '',
+        sub: subParts.join(' · ') || (isCurrent ? 'Currently under review for live signature' : 'Waiting in approval queue'),
         remark: returned ? findReturnRemark(req, stage.key) : '',
       };
     });
   }
 
-  function renderTrackerModal(reqIdOrNo) {
-    if (isAdminPath()) return;
-    ensureModalDom();
-    if (!bodyEl) return;
-
-    const Store = global.LeyecoRequisitionStore;
-    const req = resolveRequisition(reqIdOrNo);
-    if (!req || !Store) {
-      bodyEl.innerHTML = `
-        <div class="tracker-shell">
-          <div class="tracker-head">
-            <span class="tracker-rf-chip">Tracker</span>
-            <button type="button" class="tracker-close-btn" data-tracker-close="true" aria-label="Close" title="Close">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            </button>
+  function renderEmptyInto(hostEl) {
+    const canCreate = typeof activeOptions?.onCreateNew === 'function';
+    hostEl.innerHTML = `
+      <div class="tracker-shell tracker-empty-shell">
+        <div class="tracker-top-bar">
+          <div class="tracker-brand">
+            <span class="tracker-brand-cube" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M2 12h3"></path><path d="M19 12h3"></path></svg>
+            </span>
+            <div class="tracker-brand-copy">
+              <h3>Live Request Tracker</h3>
+              <span>Real-time 3D approval milestone monitor</span>
+            </div>
           </div>
-          <div class="empty-cell">No record found.</div>
         </div>
-      `;
+
+        <div class="tracker-3d-empty-card">
+          <div class="tracker-3d-empty-orb" aria-hidden="true">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+          </div>
+          <h4>No requisitions to track yet</h4>
+          <p>Create your first requisition form and watch every signature update live in 3D from Department Head to Purchase Order.</p>
+          ${
+            canCreate
+              ? `<button type="button" class="tracker-3d-cta-btn" data-tracker-create-new="true">Create Requisition</button>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTrackerInto(hostEl, req, scopedList) {
+    const Store = global.LeyecoRequisitionStore;
+    if (!req || !Store || !hostEl) {
+      if (hostEl) renderEmptyInto(hostEl);
       return;
     }
 
@@ -206,11 +305,11 @@
     const statusText = String(req.status || 'Pending Approval');
     const shortStatus =
       statusText === 'Pending Approval'
-        ? 'Pending'
+        ? 'In Transit'
         : statusText === 'Disapproved'
           ? 'Returned'
           : statusText;
-    const pillClass =
+    const statusTone =
       statusText === 'Approved' || statusText === 'Completed'
         ? 'approved'
         : statusText === 'Returned' || statusText === 'Disapproved' || statusText === 'Cancelled'
@@ -218,6 +317,8 @@
           : 'pending';
 
     const stages = computeStageModels(req, mergedPo);
+    const doneCount = stages.filter((s) => s.state === 'done').length;
+    const progressPct = Math.round((doneCount / stages.length) * 100);
     const activeIdx = stages.findIndex((s) => s.state === 'current' || s.state === 'returned');
     const lastDoneIdx = stages.reduce((acc, s, i) => (s.state === 'done' ? i : acc), 0);
     const defaultIdx = activeIdx >= 0 ? activeIdx : lastDoneIdx;
@@ -225,112 +326,252 @@
       Number.isInteger(focusedStepIdx) && focusedStepIdx >= 0 && focusedStepIdx < stages.length
         ? focusedStepIdx
         : defaultIdx;
+    focusedStepIdx = spotIdx;
     const spot = stages[spotIdx];
 
     const railIdx = activeIdx >= 0 ? activeIdx : lastDoneIdx;
     const railPercent = Math.round((railIdx / (stages.length - 1)) * 100);
     const isReturnedRail = stages.some((s) => s.state === 'returned');
+    const isLiveTransit = statusTone === 'pending' && activeIdx >= 0;
+
+    let switcherHtml = '';
+    if (Array.isArray(scopedList) && scopedList.length > 1) {
+      const sorted = [...scopedList].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+      switcherHtml = `
+        <div class="tracker-switcher-strip" role="tablist" aria-label="Your Requisitions">
+          ${sorted
+            .map((item) => {
+              const isSelected = Number(item.id) === Number(req.id);
+              const itemTone =
+                item.status === 'Approved' || item.status === 'Completed'
+                  ? 'approved'
+                  : item.status === 'Returned' || item.status === 'Disapproved' || item.status === 'Cancelled'
+                    ? 'returned'
+                    : 'pending';
+              const stageShort =
+                item.status === 'Approved' || item.status === 'Completed'
+                  ? 'Approved'
+                  : item.status === 'Returned' || item.status === 'Disapproved'
+                    ? 'Returned'
+                    : item.current_stage || 'Pending';
+              return `
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${isSelected ? 'true' : 'false'}"
+                  class="tracker-switch-card${isSelected ? ' active' : ''} ${itemTone}"
+                  data-tracker-select-id="${escapeHtml(item.id)}"
+                >
+                  <span class="tracker-switch-dot ${itemTone}" aria-hidden="true"></span>
+                  <span class="tracker-switch-text">
+                    <strong>${escapeHtml(item.rf_control_no)}</strong>
+                    <small>${escapeHtml(stageShort)}</small>
+                  </span>
+                </button>`;
+            })
+            .join('')}
+        </div>
+      `;
+    }
 
     const nodesHtml = stages
       .map((s) => {
-        const orbContent =
+        const isSelected = s.idx === spotIdx;
+        const orbIcon =
           s.state === 'done'
-            ? '✓'
+            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
             : s.state === 'returned'
-              ? '✕'
-              : s.state === 'current'
-                ? '●'
-                : String(s.idx + 1);
-        const pinHtml =
+              ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+              : s.icon;
+        const pinHtml = s.pinText
+          ? `<span class="tracker-3d-pin">${escapeHtml(s.pinText)}</span>`
+          : '';
+        const pulseRing =
           s.state === 'current'
-            ? `<span class="tracker-3d-pin">Now</span>`
-            : s.state === 'returned'
-              ? `<span class="tracker-3d-pin">Back</span>`
-              : '';
-        const selectedCls = s.idx === spotIdx ? ' selected' : '';
+            ? '<span class="tracker-3d-sonar" aria-hidden="true"></span>'
+            : '';
+
         return `
           <button
             type="button"
-            class="tracker-3d-node ${s.state}${selectedCls}"
+            class="tracker-3d-node ${s.state}${isSelected ? ' selected' : ''}"
             data-tracker-step-idx="${s.idx}"
+            aria-pressed="${isSelected ? 'true' : 'false'}"
             title="${escapeHtml(s.fullLabel)} — ${escapeHtml(s.badge)}"
           >
             ${pinHtml}
-            <span class="tracker-3d-orb">${orbContent}</span>
-            <span class="tracker-3d-label">${escapeHtml(s.shortLabel)}</span>
+            <span class="tracker-3d-orb-wrap">
+              ${pulseRing}
+              <span class="tracker-3d-orb">${orbIcon}</span>
+              <span class="tracker-3d-orb-shadow" aria-hidden="true"></span>
+            </span>
+            <span class="tracker-3d-node-copy">
+              <span class="tracker-3d-label">${escapeHtml(s.shortLabel)}</span>
+              <span class="tracker-3d-mobile-sub">${escapeHtml(s.signer)}</span>
+            </span>
+            <span class="tracker-3d-mobile-state">${escapeHtml(s.badge)}</span>
           </button>`;
       })
       .join('');
 
-    bodyEl.innerHTML = `
+    const canInspect = typeof activeOptions?.onInspect === 'function';
+    const metaParts = [req.department || '', req.date || '', formatPeso(totalAmt)]
+      .filter(Boolean)
+      .map((part) => escapeHtml(part))
+      .join(' &middot; ');
+
+    hostEl.innerHTML = `
       <div class="tracker-shell">
-        <div class="tracker-head">
-          <div class="tracker-head-meta">
-            <span class="tracker-rf-chip">${escapeHtml(req.rf_control_no)}</span>
-            <span class="tracker-status-pill ${pillClass}">${escapeHtml(shortStatus)}</span>
-            ${mergedPo?.poNo ? `<span class="tracker-po-chip">${escapeHtml(mergedPo.poNo)}</span>` : ''}
-            <span class="tracker-amount-chip">${escapeHtml(formatPeso(totalAmt))}</span>
+        <div class="tracker-top-bar">
+          <div class="tracker-brand">
+            <span class="tracker-brand-cube ${statusTone}" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M4.93 4.93l2.12 2.12"></path><path d="M16.95 16.95l2.12 2.12"></path><path d="M2 12h3"></path><path d="M19 12h3"></path></svg>
+            </span>
+            <div class="tracker-brand-copy">
+              <h3>Live Request Tracker</h3>
+              <span>${doneCount} of ${stages.length} milestones completed &middot; ${progressPct}%</span>
+            </div>
           </div>
-          <button type="button" class="tracker-close-btn" data-tracker-close="true" aria-label="Close" title="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
+
+          <div class="tracker-top-actions">
+            ${
+              canInspect
+                ? `<button type="button" class="tracker-inspect-btn" data-tracker-inspect-id="${escapeHtml(req.id)}" title="Inspect Official FM-PUR-05">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    <span>View Form</span>
+                  </button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${switcherHtml}
+
+        <div class="tracker-hero-strip">
+          <div class="tracker-hero-left">
+            <div class="tracker-hero-title-row">
+              <span class="tracker-rf-chip">${escapeHtml(req.rf_control_no)}</span>
+              ${mergedPo?.poNo ? `<span class="tracker-po-tag">${escapeHtml(mergedPo.poNo)}</span>` : ''}
+              <span class="tracker-status-pill ${statusTone}">
+                ${isLiveTransit ? '<span class="tracker-live-dot" aria-hidden="true"></span>' : ''}
+                ${escapeHtml(shortStatus)}
+              </span>
+            </div>
+            ${req.purpose ? `<p class="tracker-purpose-line">${escapeHtml(req.purpose)}</p>` : ''}
+            <div class="tracker-meta-line">${metaParts}</div>
+          </div>
+
+          <div class="tracker-hero-gauge" aria-label="Progress ${progressPct}%">
+            <div class="tracker-gauge-pct">${progressPct}%</div>
+            <div class="tracker-gauge-bar">
+              <div class="tracker-gauge-fill ${statusTone}" style="width:${Math.max(progressPct, 6)}%;"></div>
+            </div>
+          </div>
         </div>
 
         <div class="tracker-3d-stage-wrap">
-          <div class="tracker-3d-steps">
+          <div class="tracker-3d-stage-plane">
             <div class="tracker-3d-rail" aria-hidden="true">
-              <div class="tracker-3d-rail-fill${isReturnedRail ? ' returned' : ''}" style="width:${railPercent}%;"></div>
+              <div class="tracker-3d-rail-fill${isReturnedRail ? ' returned' : ''}${isLiveTransit ? ' live' : ''}" style="width:${railPercent}%;">
+                <span class="tracker-3d-rail-beam"></span>
+              </div>
             </div>
-            ${nodesHtml}
+            <div class="tracker-3d-steps">
+              ${nodesHtml}
+            </div>
           </div>
         </div>
 
         <div class="tracker-3d-spotlight ${spot.state}">
-          <div class="tracker-spot-left">
-            <span class="tracker-spot-title">${escapeHtml(spot.fullLabel)}</span>
-            <span class="tracker-spot-sub">${escapeHtml(spot.sub)}</span>
+          <div class="tracker-spot-main">
+            <div class="tracker-spot-icon ${spot.state}" aria-hidden="true">
+              ${spot.icon}
+            </div>
+            <div class="tracker-spot-copy">
+              <div class="tracker-spot-title-row">
+                <span class="tracker-spot-step-num">Step ${spot.idx + 1} of ${stages.length}</span>
+                <span class="tracker-spot-badge">${escapeHtml(spot.badge)}</span>
+              </div>
+              <div class="tracker-spot-title">${escapeHtml(spot.fullLabel)}</div>
+              <div class="tracker-spot-sub">${escapeHtml(spot.sub)}</div>
+            </div>
           </div>
-          <span class="tracker-spot-badge">${escapeHtml(spot.badge)}</span>
-          ${spot.remark ? `<div class="tracker-spot-remark">${escapeHtml(spot.remark)}</div>` : ''}
+
+          <div class="tracker-spot-nav">
+            <button type="button" class="tracker-step-nav-btn" data-tracker-step-nav="-1" ${spot.idx === 0 ? 'disabled' : ''} aria-label="Previous stage" title="Previous stage">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
+            <button type="button" class="tracker-step-nav-btn" data-tracker-step-nav="1" ${spot.idx === stages.length - 1 ? 'disabled' : ''} aria-label="Next stage" title="Next stage">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </button>
+          </div>
+
+          ${
+            spot.remark
+              ? `<div class="tracker-spot-remark"><strong>Return Remark:</strong> ${escapeHtml(spot.remark)}</div>`
+              : ''
+          }
         </div>
       </div>
     `;
   }
 
-  function openTrackerModal(reqIdOrNo) {
-    if (isAdminPath()) return;
-    activeTrackRef = reqIdOrNo;
-    focusedStepIdx = null;
-    renderTrackerModal(reqIdOrNo);
-    modalEl?.classList.remove('hidden');
-  }
+  function renderInlineState() {
+    if (isAdminPath() || !inlineHostEl) return;
+    const Store = global.LeyecoRequisitionStore;
+    if (!Store) return;
 
-  function closeTrackerModal() {
-    modalEl?.classList.add('hidden');
-    activeTrackRef = null;
-    focusedStepIdx = null;
-  }
-
-  if (!isAdminPath()) {
-    document.addEventListener('click', (e) => {
-      const trackBtn = e.target.closest('[data-track-req-id]');
-      if (!trackBtn) return;
-      const ref = trackBtn.getAttribute('data-track-req-id');
-      if (ref) openTrackerModal(ref);
-    });
-
-    if (global.LeyecoRequisitionStore?.subscribeToStorage) {
-      global.LeyecoRequisitionStore.subscribeToStorage(() => {
-        if (modalEl && !modalEl.classList.contains('hidden') && activeTrackRef) {
-          renderTrackerModal(activeTrackRef);
-        }
-      });
+    const scopedList = resolveOwnList();
+    if (Array.isArray(scopedList)) {
+      if (!scopedList.length) {
+        activeTrackRef = null;
+        renderEmptyInto(inlineHostEl);
+        return;
+      }
+      const existing = activeTrackRef ? resolveRequisition(activeTrackRef, scopedList) : null;
+      const chosen = existing || pickDefaultReq(scopedList);
+      activeTrackRef = chosen ? chosen.id : null;
+      renderTrackerInto(inlineHostEl, chosen, scopedList);
+      return;
     }
+
+    const req = resolveRequisition(activeTrackRef, null);
+    if (!req) {
+      renderEmptyInto(inlineHostEl);
+      return;
+    }
+    renderTrackerInto(inlineHostEl, req, null);
+  }
+
+  function mountInline(hostEl, listOrGetter, options = {}) {
+    if (isAdminPath() || !hostEl) return;
+    inlineHostEl = hostEl;
+    bindHostEvents(hostEl);
+    activeListGetter = listOrGetter;
+    activeOptions = options || {};
+    if (options?.initialId !== undefined) {
+      activeTrackRef = options.initialId;
+      focusedStepIdx = null;
+    }
+    renderInlineState();
+  }
+
+  function refreshInline() {
+    if (isAdminPath() || !inlineHostEl) return;
+    const parentSection = inlineHostEl.closest('#viewLiveTracker');
+    if (parentSection && parentSection.classList.contains('hidden')) return;
+    renderInlineState();
+  }
+
+  if (!isAdminPath() && global.LeyecoRequisitionStore?.subscribeToStorage) {
+    global.LeyecoRequisitionStore.subscribeToStorage(() => {
+      refreshInline();
+    });
   }
 
   global.LeyecoReqTracker = {
-    open: openTrackerModal,
-    close: closeTrackerModal,
+    mountInline,
+    refreshInline,
     buttonHtml,
   };
 })(window);

@@ -763,6 +763,30 @@ button.btn-save {
   color: #fb923c !important;
 }
 
+#clearReqSigBtn,
+#approverClearReqSigBtn,
+#clearFormBtn,
+#approverResetFormBtn {
+  padding: 0.24rem !important;
+  opacity: 0.82;
+}
+
+#clearReqSigBtn:hover:not(:disabled),
+#approverClearReqSigBtn:hover:not(:disabled),
+#clearFormBtn:hover:not(:disabled),
+#approverResetFormBtn:hover:not(:disabled) {
+  opacity: 1;
+}
+
+#clearReqSigBtn svg,
+#approverClearReqSigBtn svg,
+#clearFormBtn svg,
+#approverResetFormBtn svg {
+  width: 14px !important;
+  height: 14px !important;
+  display: block;
+}
+
 #backToTrackerBtn,
 #closeFmModalBtn,
 #closeReviewBtn,
@@ -772,7 +796,7 @@ button.btn-save {
 #cancelGlobalSigChangeBtn,
 #cancelFirstLoginBtn,
 #cancelLiveSigBtn {
-  color: #64748b !important;
+  color: #dc2626 !important;
 }
 
 [data-theme="dark"] #backToTrackerBtn,
@@ -784,7 +808,7 @@ button.btn-save {
 [data-theme="dark"] #cancelGlobalSigChangeBtn,
 [data-theme="dark"] #cancelFirstLoginBtn,
 [data-theme="dark"] #cancelLiveSigBtn {
-  color: #94a3b8 !important;
+  color: #f87171 !important;
 }
 
 #backToTrackerBtn:hover:not(:disabled),
@@ -796,7 +820,7 @@ button.btn-save {
 #cancelGlobalSigChangeBtn:hover:not(:disabled),
 #cancelFirstLoginBtn:hover:not(:disabled),
 #cancelLiveSigBtn:hover:not(:disabled) {
-  color: #dc2626 !important;
+  color: #b91c1c !important;
 }
 
 [data-theme="dark"] #backToTrackerBtn:hover:not(:disabled),
@@ -2268,6 +2292,85 @@ body {
   white-space: nowrap;
 }
 
+.top-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.top-tab-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.menu-option-card.req-top-tab[data-view="create"] .top-tab-icon {
+  color: #d97706;
+}
+.menu-option-card.req-top-tab[data-view="pending"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="my-pending"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="awaiting"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="approvals"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="sig-requests"] .top-tab-icon {
+  color: #ea580c;
+}
+.menu-option-card.req-top-tab[data-view="returned"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon {
+  color: #dc2626;
+}
+.menu-option-card.req-top-tab[data-view="approved"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="my-approved"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="active-users"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="sig-specimens"] .top-tab-icon {
+  color: #16a34a;
+}
+.menu-option-card.req-top-tab[data-view="history"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="req-history"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="approver-history"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="requisitions"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="sig-history"] .top-tab-icon {
+  color: #0d9488;
+}
+.menu-option-card.req-top-tab[data-view="form"] .top-tab-icon {
+  color: #0284c7;
+}
+.menu-option-card.req-top-tab[data-view="list"] .top-tab-icon {
+  color: #4f46e5;
+}
+
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="create"] .top-tab-icon {
+  color: #fbbf24;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="pending"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-pending"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="awaiting"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="approvals"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="sig-requests"] .top-tab-icon {
+  color: #fb923c;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="returned"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon {
+  color: #f87171;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="approved"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-approved"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="active-users"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="sig-specimens"] .top-tab-icon {
+  color: #4ade80;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="history"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="req-history"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="approver-history"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="requisitions"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="sig-history"] .top-tab-icon {
+  color: #2dd4bf;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="form"] .top-tab-icon {
+  color: #38bdf8;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="list"] .top-tab-icon {
+  color: #818cf8;
+}
+
 .panel-head h2 {
   font-size: 0.98rem;
   font-weight: 700;
@@ -2281,6 +2384,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.45rem;
+}
+
+.req-sig-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-shrink: 0;
 }
 
 .req-sig-split {
@@ -3478,6 +3588,13 @@ body[data-theme="dark"] .bg-orb {
     overflow-x: hidden;
   }
 
+  .req-layout > .main-content,
+  .app-layout > .main-content,
+  .admin-layout > .main-content {
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
   .panel-card,
   .stat-card {
     padding: 1rem 0.9rem !important;
@@ -3495,6 +3612,7 @@ body[data-theme="dark"] .bg-orb {
   .panel-head-actions {
     width: 100%;
     min-width: 0;
+    flex: 0 0 auto !important;
   }
 
   .form-grid,
@@ -3516,9 +3634,9 @@ body[data-theme="dark"] .bg-orb {
   .icon-btn,
   .user-avatar-trigger,
   .notif-bell-btn,
-  .form-actions button,
-  .decision-actions button,
-  .sig-modal-footer button,
+  .form-actions button:not(.decision-icon-btn),
+  .decision-actions button:not(.decision-icon-btn),
+  .sig-modal-footer button:not(.decision-icon-btn),
   input[type="text"],
   input[type="email"],
   input[type="password"],
@@ -3538,16 +3656,43 @@ body[data-theme="dark"] .bg-orb {
     padding: 0.25rem !important;
   }
 
-  .form-actions,
   .decision-actions,
-  .sig-modal-footer,
-  .review-head-actions {
+  .sig-modal-footer {
     flex-wrap: wrap;
     gap: 0.5rem;
   }
 
-  .form-actions button,
-  .decision-actions button {
+  /* On mobile: Print icon on the left, Close (X) icon on the right */
+  .fm-modal-toolbar {
+    width: 100%;
+    justify-content: space-between !important;
+  }
+
+  .fm-modal-actions,
+  .review-head-actions,
+  #submittedFormSection .panel-head-actions {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    align-items: center !important;
+    flex-wrap: nowrap !important;
+    gap: 0.5rem;
+  }
+
+  .form-actions {
+    display: flex;
+    justify-content: flex-end !important;
+    align-items: center;
+    flex-wrap: nowrap !important;
+    gap: 0.5rem;
+    width: 100%;
+  }
+
+  .form-actions button {
+    flex: 0 0 auto !important;
+  }
+
+  .decision-actions button:not(.decision-icon-btn) {
     flex: 1 1 140px;
   }
 
@@ -3972,13 +4117,83 @@ body[data-theme="dark"] .bg-orb {
   button.btn-save,
   button.btn-reject,
   button.secondary-btn,
-  .form-actions button,
-  .decision-actions button,
-  .sig-modal-footer button {
+  .form-actions button:not(.decision-icon-btn),
+  .decision-actions button:not(.decision-icon-btn),
+  .sig-modal-footer button:not(.decision-icon-btn) {
     min-height: 36px !important;
     padding: 0.44rem 0.8rem !important;
     font-size: 0.78rem !important;
     border-radius: 10px !important;
+  }
+
+  button.decision-icon-btn {
+    width: 38px !important;
+    height: 38px !important;
+    min-width: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    flex: 0 0 auto !important;
+  }
+
+  button.decision-icon-btn svg {
+    width: 24px !important;
+    height: 24px !important;
+    flex-shrink: 0 !important;
+    display: block !important;
+  }
+
+  .sig-modal-head button.decision-icon-btn svg {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #clearReqSigBtn,
+  #approverClearReqSigBtn,
+  #clearFormBtn,
+  #approverResetFormBtn {
+    min-height: 32px !important;
+    padding: 0.34rem 0.44rem !important;
+  }
+
+  #clearReqSigBtn svg,
+  #approverClearReqSigBtn svg,
+  #clearFormBtn svg,
+  #approverResetFormBtn svg {
+    width: 16px !important;
+    height: 16px !important;
+    flex-shrink: 0 !important;
+    display: block !important;
+  }
+
+  #requisitionForm button[type="submit"] svg,
+  #approverReqForm button[type="submit"] svg {
+    width: 22px !important;
+    height: 22px !important;
+    flex-shrink: 0 !important;
+    display: block !important;
+  }
+
+  button.btn-print-icon svg {
+    width: 22px !important;
+    height: 22px !important;
+  }
+
+  #backToTrackerBtn,
+  #closeFmModalBtn,
+  #closeReviewBtn,
+  #closeFmPreviewBtn,
+  #closeQuickViewBtn,
+  #closeSigChangeModalBtn {
+    min-width: 34px !important;
+    min-height: 34px !important;
+    padding: 0.25rem !important;
+    font-size: 1.25rem !important;
+    line-height: 1 !important;
+    font-weight: 800 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
   }
 
   button.settings-icon-btn {
@@ -4024,6 +4239,12 @@ body[data-theme="dark"] .bg-orb {
     padding: 0.58rem 0.55rem;
     font-size: 0.78rem;
     white-space: nowrap;
+  }
+
+  .data-table td.empty-cell {
+    text-align: left;
+    white-space: normal;
+    padding: 1rem 0.55rem;
   }
 }
 
@@ -4161,4 +4382,525 @@ body[data-theme="dark"] .global-settings-head h3 {
 [data-theme="dark"] #addItemRowBtn:hover:not(:disabled),
 [data-theme="dark"] #approverAddItemBtn:hover:not(:disabled) {
   color: #86efac !important;
+}
+
+/* ==========================================================================
+ * Messenger-Style Floating Top Heads-Up Notification Banner (CP & Laptop)
+ * ========================================================================== */
+.leyeco-headsup-stack {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10050;
+  width: min(430px, calc(100vw - 1.25rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  pointer-events: none;
+}
+
+.leyeco-headsup-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+  padding: 0.78rem 0.9rem;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  border-top: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 18px 40px -10px rgba(15, 23, 42, 0.32),
+    0 6px 16px -6px rgba(15, 23, 42, 0.2);
+  color: #0f172a;
+  cursor: pointer;
+  animation: leyecoHeadsUpIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: transform 0.22s ease, opacity 0.22s ease;
+  touch-action: pan-y;
+}
+
+[data-theme="dark"] .leyeco-headsup-toast {
+  background: rgba(15, 23, 42, 0.94);
+  border-color: rgba(148, 163, 184, 0.24);
+  border-top-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 20px 44px -10px rgba(0, 0, 0, 0.72),
+    0 8px 18px -6px rgba(0, 0, 0, 0.55);
+  color: #f8fafc;
+}
+
+.leyeco-headsup-toast.leaving {
+  opacity: 0;
+  transform: translateY(-24px) scale(0.96);
+}
+
+@keyframes leyecoHeadsUpIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-115%) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.leyeco-headsup-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  flex: 0 0 38px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(37, 99, 235, 0.14);
+  color: #2563eb;
+  overflow: hidden;
+  position: relative;
+}
+
+.leyeco-headsup-toast.type-success .leyeco-headsup-icon,
+.leyeco-headsup-toast.type-signature .leyeco-headsup-icon {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+
+.leyeco-headsup-toast.type-warning .leyeco-headsup-icon {
+  background: rgba(217, 119, 6, 0.15);
+  color: #d97706;
+}
+
+.leyeco-headsup-toast.type-error .leyeco-headsup-icon {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .leyeco-headsup-icon {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+}
+
+[data-theme="dark"] .leyeco-headsup-toast.type-success .leyeco-headsup-icon,
+[data-theme="dark"] .leyeco-headsup-toast.type-signature .leyeco-headsup-icon {
+  background: rgba(74, 222, 128, 0.18);
+  color: #4ade80;
+}
+
+[data-theme="dark"] .leyeco-headsup-toast.type-warning .leyeco-headsup-icon {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .leyeco-headsup-toast.type-error .leyeco-headsup-icon {
+  background: rgba(248, 113, 113, 0.18);
+  color: #f87171;
+}
+
+.leyeco-headsup-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+
+.leyeco-headsup-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+[data-theme="dark"] .leyeco-headsup-meta {
+  color: #94a3b8;
+}
+
+.leyeco-headsup-title {
+  font-size: 0.85rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leyeco-headsup-msg {
+  font-size: 0.78rem;
+  line-height: 1.38;
+  color: #334155;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+[data-theme="dark"] .leyeco-headsup-msg {
+  color: #cbd5e1;
+}
+
+.leyeco-headsup-close {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #dc2626 !important;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+[data-theme="dark"] .leyeco-headsup-close {
+  color: #f87171 !important;
+}
+
+.notif-menu-action-btn.push-active {
+  color: #16a34a !important;
+}
+
+[data-theme="dark"] .notif-menu-action-btn.push-active {
+  color: #4ade80 !important;
+}
+
+@media (max-width: 640px) {
+  .leyeco-headsup-stack {
+    top: max(8px, env(safe-area-inset-top));
+    width: calc(100vw - 0.9rem);
+  }
+
+  .leyeco-headsup-toast {
+    padding: 0.68rem 0.78rem;
+    border-radius: 16px;
+    gap: 0.6rem;
+  }
+
+  .leyeco-headsup-icon {
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    border-radius: 10px;
+  }
+
+  .leyeco-headsup-title {
+    font-size: 0.82rem;
+  }
+
+  .leyeco-headsup-msg {
+    font-size: 0.74rem;
+  }
+}
+
+/* ==========================================================================
+ * Button-Matched 3D Colored View Cards (Matches Top-Nav Tab Colors & Tracker Style)
+ * ========================================================================== */
+
+/* Shared 3D colored card shell */
+#createRequisitionSection,
+#viewCreateRequisition,
+#viewAwaiting,
+#reviewCard,
+#viewApproverHistory,
+#trackerSection,
+#viewMyTracker,
+#submittedFormSection,
+#canvassFormView > .panel-card.canvass-sheet-wrap,
+#canvassListView,
+#pendingUsersView,
+#activeUsersView,
+#requisitionPipelineSection,
+#sigRequestsView,
+#sigSpecimensView,
+#sigHistoryView {
+  --card-accent-rgb: 13, 148, 136;
+  --card-bg-end: #f0fdfa;
+  --card-bg-dark-start: rgba(18, 42, 44, 0.96);
+  --card-heading: #0f766e;
+  --card-heading-dark: #5eead4;
+
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(var(--card-accent-rgb), 0.11) 0%, transparent 48%),
+    linear-gradient(180deg, #ffffff 0%, var(--card-bg-end) 100%) !important;
+  border: 1.5px solid rgba(var(--card-accent-rgb), 0.34) !important;
+  border-top: 2px solid rgba(255, 255, 255, 0.96) !important;
+  border-bottom: 5px solid rgba(var(--card-accent-rgb), 0.44) !important;
+  box-shadow:
+    0 20px 40px -16px rgba(var(--card-accent-rgb), 0.22),
+    0 8px 18px -8px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+
+#createRequisitionSection:hover,
+#viewCreateRequisition:hover,
+#viewAwaiting:hover,
+#reviewCard:hover,
+#viewApproverHistory:hover,
+#trackerSection:hover,
+#viewMyTracker:hover,
+#submittedFormSection:hover,
+#canvassFormView > .panel-card.canvass-sheet-wrap:hover,
+#canvassListView:hover,
+#pendingUsersView:hover,
+#activeUsersView:hover,
+#requisitionPipelineSection:hover,
+#sigRequestsView:hover,
+#sigSpecimensView:hover,
+#sigHistoryView:hover {
+  transform: translate3d(0, -1px, 0);
+  border-color: rgba(var(--card-accent-rgb), 0.54) !important;
+  border-bottom-color: rgba(var(--card-accent-rgb), 0.62) !important;
+  animation: none !important;
+  box-shadow:
+    0 24px 44px -16px rgba(var(--card-accent-rgb), 0.28),
+    0 10px 20px -8px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98) !important;
+}
+
+[data-theme="dark"] #createRequisitionSection,
+[data-theme="dark"] #viewCreateRequisition,
+[data-theme="dark"] #viewAwaiting,
+[data-theme="dark"] #reviewCard,
+[data-theme="dark"] #viewApproverHistory,
+[data-theme="dark"] #trackerSection,
+[data-theme="dark"] #viewMyTracker,
+[data-theme="dark"] #submittedFormSection,
+[data-theme="dark"] #canvassFormView > .panel-card.canvass-sheet-wrap,
+[data-theme="dark"] #canvassListView,
+[data-theme="dark"] #pendingUsersView,
+[data-theme="dark"] #activeUsersView,
+[data-theme="dark"] #requisitionPipelineSection,
+[data-theme="dark"] #sigRequestsView,
+[data-theme="dark"] #sigSpecimensView,
+[data-theme="dark"] #sigHistoryView {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(var(--card-accent-rgb), 0.22) 0%, transparent 52%),
+    linear-gradient(180deg, var(--card-bg-dark-start) 0%, rgba(15, 23, 42, 0.98) 100%) !important;
+  border-color: rgba(var(--card-accent-rgb), 0.34) !important;
+  border-top-color: rgba(255, 255, 255, 0.14) !important;
+  border-bottom: 5px solid rgba(var(--card-accent-rgb), 0.58) !important;
+  box-shadow:
+    0 24px 46px -14px rgba(0, 0, 0, 0.66),
+    0 10px 24px -10px rgba(var(--card-accent-rgb), 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+}
+
+[data-theme="dark"] #createRequisitionSection:hover,
+[data-theme="dark"] #viewCreateRequisition:hover,
+[data-theme="dark"] #viewAwaiting:hover,
+[data-theme="dark"] #reviewCard:hover,
+[data-theme="dark"] #viewApproverHistory:hover,
+[data-theme="dark"] #trackerSection:hover,
+[data-theme="dark"] #viewMyTracker:hover,
+[data-theme="dark"] #submittedFormSection:hover,
+[data-theme="dark"] #canvassFormView > .panel-card.canvass-sheet-wrap:hover,
+[data-theme="dark"] #canvassListView:hover,
+[data-theme="dark"] #pendingUsersView:hover,
+[data-theme="dark"] #activeUsersView:hover,
+[data-theme="dark"] #requisitionPipelineSection:hover,
+[data-theme="dark"] #sigRequestsView:hover,
+[data-theme="dark"] #sigSpecimensView:hover,
+[data-theme="dark"] #sigHistoryView:hover {
+  border-color: rgba(var(--card-accent-rgb), 0.56) !important;
+  border-bottom-color: rgba(var(--card-accent-rgb), 0.72) !important;
+  animation: none !important;
+  box-shadow:
+    0 28px 50px -14px rgba(0, 0, 0, 0.72),
+    0 12px 28px -10px rgba(var(--card-accent-rgb), 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Heading & subtle header divider accent matching each card's button color */
+#createRequisitionSection .panel-head,
+#viewCreateRequisition .panel-head,
+#viewAwaiting .panel-head,
+#reviewCard .panel-head,
+#viewApproverHistory .panel-head,
+#trackerSection .panel-head,
+#viewMyTracker .panel-head,
+#submittedFormSection .panel-head,
+#canvassListView .panel-head,
+#pendingUsersView .panel-head,
+#activeUsersView .panel-head,
+#requisitionPipelineSection .panel-head,
+#sigRequestsView .panel-head,
+#sigSpecimensView .panel-head,
+#sigHistoryView .panel-head {
+  border-bottom-color: rgba(var(--card-accent-rgb), 0.22);
+}
+
+#createRequisitionSection .panel-head h2,
+#viewCreateRequisition .panel-head h2,
+#viewAwaiting .panel-head h2,
+#reviewCard .panel-head h2,
+#viewApproverHistory .panel-head h2,
+#trackerSection .panel-head h2,
+#viewMyTracker .panel-head h2,
+#submittedFormSection .panel-head h2,
+#canvassListView .panel-head h2,
+#pendingUsersView .panel-head h2,
+#activeUsersView .panel-head h2,
+#requisitionPipelineSection .panel-head h2,
+#sigRequestsView .panel-head h2,
+#sigSpecimensView .panel-head h2,
+#sigHistoryView .panel-head h2 {
+  color: var(--card-heading);
+}
+
+[data-theme="dark"] #createRequisitionSection .panel-head h2,
+[data-theme="dark"] #viewCreateRequisition .panel-head h2,
+[data-theme="dark"] #viewAwaiting .panel-head h2,
+[data-theme="dark"] #reviewCard .panel-head h2,
+[data-theme="dark"] #viewApproverHistory .panel-head h2,
+[data-theme="dark"] #trackerSection .panel-head h2,
+[data-theme="dark"] #viewMyTracker .panel-head h2,
+[data-theme="dark"] #submittedFormSection .panel-head h2,
+[data-theme="dark"] #canvassListView .panel-head h2,
+[data-theme="dark"] #pendingUsersView .panel-head h2,
+[data-theme="dark"] #activeUsersView .panel-head h2,
+[data-theme="dark"] #requisitionPipelineSection .panel-head h2,
+[data-theme="dark"] #sigRequestsView .panel-head h2,
+[data-theme="dark"] #sigSpecimensView .panel-head h2,
+[data-theme="dark"] #sigHistoryView .panel-head h2 {
+  color: var(--card-heading-dark);
+}
+
+/* 1. AMBER — Create Requisition button (#d97706 / #f59e0b) */
+#createRequisitionSection,
+#viewCreateRequisition {
+  --card-accent-rgb: 217, 119, 6;
+  --card-bg-end: #fffbeb;
+  --card-bg-dark-start: rgba(48, 35, 18, 0.95);
+  --card-heading: #b45309;
+  --card-heading-dark: #fbbf24;
+}
+
+/* 2. ORANGE — Pending Approval / Awaiting Review / Pending Accounts / Sig Requests (#ea580c) */
+#viewAwaiting,
+#reviewCard,
+#pendingUsersView,
+#sigRequestsView,
+#trackerSection[data-card-tone="pending"],
+#viewMyTracker[data-card-tone="my-pending"] {
+  --card-accent-rgb: 234, 88, 12;
+  --card-bg-end: #fff7ed;
+  --card-bg-dark-start: rgba(50, 28, 18, 0.95);
+  --card-heading: #c2410c;
+  --card-heading-dark: #fb923c;
+}
+
+/* 3. RED — Returned (#dc2626) */
+#trackerSection[data-card-tone="returned"],
+#viewMyTracker[data-card-tone="my-returned"] {
+  --card-accent-rgb: 220, 38, 38;
+  --card-bg-end: #fef2f2;
+  --card-bg-dark-start: rgba(52, 22, 26, 0.95);
+  --card-heading: #b91c1c;
+  --card-heading-dark: #f87171;
+}
+
+/* 4. GREEN — Approved / Active Users / Registered Signatures (#16a34a) */
+#activeUsersView,
+#sigSpecimensView,
+#trackerSection[data-card-tone="approved"],
+#viewMyTracker[data-card-tone="my-approved"] {
+  --card-accent-rgb: 22, 163, 74;
+  --card-bg-end: #f0fdf4;
+  --card-bg-dark-start: rgba(18, 42, 30, 0.95);
+  --card-heading: #15803d;
+  --card-heading-dark: #4ade80;
+}
+
+/* 5. TEAL — History / Requisitions / Approval History / Sig History (#0d9488) */
+#viewApproverHistory,
+#requisitionPipelineSection,
+#sigHistoryView,
+#trackerSection[data-card-tone="history"],
+#viewMyTracker[data-card-tone="req-history"] {
+  --card-accent-rgb: 13, 148, 136;
+  --card-bg-end: #f0fdfa;
+  --card-bg-dark-start: rgba(16, 44, 46, 0.95);
+  --card-heading: #0f766e;
+  --card-heading-dark: #2dd4bf;
+}
+
+/* 6. SKY BLUE — Canvasing Form / Submitted Form (#0284c7) */
+#canvassFormView > .panel-card.canvass-sheet-wrap,
+#submittedFormSection {
+  --card-accent-rgb: 2, 132, 199;
+  --card-bg-end: #f0f9ff;
+  --card-bg-dark-start: rgba(16, 38, 56, 0.95);
+  --card-heading: #0369a1;
+  --card-heading-dark: #38bdf8;
+}
+
+/* 7. INDIGO — BAC Requisitions List (#6366f1) */
+#canvassListView {
+  --card-accent-rgb: 99, 102, 241;
+  --card-bg-end: #eef2ff;
+  --card-bg-dark-start: rgba(28, 30, 58, 0.95);
+  --card-heading: #4338ca;
+  --card-heading-dark: #818cf8;
+}
+
+@media (max-width: 640px) {
+  #createRequisitionSection,
+  #viewCreateRequisition,
+  #viewAwaiting,
+  #reviewCard,
+  #viewApproverHistory,
+  #trackerSection,
+  #viewMyTracker,
+  #submittedFormSection,
+  #canvassFormView > .panel-card.canvass-sheet-wrap,
+  #canvassListView,
+  #pendingUsersView,
+  #activeUsersView,
+  #requisitionPipelineSection,
+  #sigRequestsView,
+  #sigSpecimensView,
+  #sigHistoryView {
+    border-radius: 18px;
+    border-bottom-width: 4px !important;
+  }
+}
+
+@media print {
+  #createRequisitionSection,
+  #viewCreateRequisition,
+  #viewAwaiting,
+  #reviewCard,
+  #viewApproverHistory,
+  #trackerSection,
+  #viewMyTracker,
+  #submittedFormSection,
+  #canvassFormView > .panel-card.canvass-sheet-wrap,
+  #canvassListView,
+  #pendingUsersView,
+  #activeUsersView,
+  #requisitionPipelineSection,
+  #sigRequestsView,
+  #sigSpecimensView,
+  #sigHistoryView {
+    background: #ffffff !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
 }

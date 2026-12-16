@@ -16,6 +16,8 @@
   const createRequisitionSection = document.getElementById('createRequisitionSection');
   const menuHubSection = document.getElementById('menuHubSection');
   const trackerSection = document.getElementById('trackerSection');
+  const liveTrackerSection = document.getElementById('viewLiveTracker');
+  const liveTrackerMount = document.getElementById('liveTrackerMount');
   const trackerTitle = document.getElementById('trackerTitle');
   const trackerHint = document.getElementById('trackerHint');
 
@@ -96,6 +98,13 @@
       hint: 'Search across all submitted requisitions and inspect official FM-PUR-05 signatures',
       empty: 'No requisition history records found.',
     },
+    'live-tracker': {
+      heading: 'Live Request Tracker',
+      subheading: 'Track your FM-PUR-05 requisition routing progress in real time across every approval stage.',
+      title: 'Live Request Tracker',
+      hint: 'Interactive 3D requisition progress timeline',
+      empty: 'No requisitions to track yet.',
+    },
   };
 
   /* --------------------------------------------------------------------------
@@ -116,7 +125,11 @@
     }
   }
 
-  window.addEventListener('leyeco:user-updated', loadCurrentRequestorIdentity);
+  window.addEventListener('leyeco:user-updated', () => {
+    loadCurrentRequestorIdentity();
+    updateLiveReqPreview();
+    renderRequisitionsTable();
+  });
 
   /* --------------------------------------------------------------------------
    * Helpers
@@ -144,11 +157,15 @@
     })}`;
   }
 
-  function showBanner(el, msg, isError = false) {
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden', 'error');
-    if (isError) el.classList.add('error');
+  function showBanner(el, msg, isError = false, opts = {}) {
+    if (el) el.classList.add('hidden');
+    if (window.LeyecoUserPopover?.notifyBanner) {
+      window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
+    } else if (el) {
+      el.textContent = msg;
+      el.classList.remove('hidden', 'error');
+      if (isError) el.classList.add('error');
+    }
   }
 
   function countSignedSlots(req) {
@@ -204,6 +221,7 @@
     activeView = 'form';
     createRequisitionSection?.classList.add('hidden');
     trackerSection?.classList.add('hidden');
+    liveTrackerSection?.classList.add('hidden');
     submittedFormSection.classList.remove('hidden');
 
     if (submittedFormTitle) {
@@ -227,17 +245,24 @@
   function setActiveView(view) {
     activeView = VIEW_META[view] && view !== 'menu' ? view : lastNonMenuView || 'create';
     lastNonMenuView = activeView;
+    window.LeyecoUserPopover?.closeNotificationHistoryView?.(true);
     submittedFormSection?.classList.add('hidden');
+    createRequisitionSection?.classList.remove('notif-suppressed-view');
+    submittedFormSection?.classList.remove('notif-suppressed-view');
+    trackerSection?.classList.remove('notif-suppressed-view');
+    liveTrackerSection?.classList.remove('notif-suppressed-view');
     const meta = VIEW_META[activeView];
 
     if (workspaceHeading) workspaceHeading.textContent = meta.heading;
     if (workspaceSubheading) workspaceSubheading.textContent = meta.subheading;
 
     const isCreate = activeView === 'create';
-    const isTracker = !isCreate;
+    const isLiveTracker = activeView === 'live-tracker';
+    const isTracker = !isCreate && !isLiveTracker;
 
     createRequisitionSection?.classList.toggle('hidden', !isCreate);
     trackerSection?.classList.toggle('hidden', !isTracker);
+    liveTrackerSection?.classList.toggle('hidden', !isLiveTracker);
 
     document.querySelectorAll('.menu-option-card[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === activeView);
@@ -245,7 +270,17 @@
 
     if (isCreate) {
       requestAnimationFrame(() => requestorSigPad?.resize());
+    } else if (isLiveTracker) {
+      window.LeyecoReqTracker?.mountInline?.(
+        liveTrackerMount,
+        () => Store.getRequisitions().filter(isMyRequisition),
+        {
+          onInspect: (reqId) => openFmModal(reqId),
+          onCreateNew: () => setActiveView('create'),
+        }
+      );
     } else if (isTracker) {
+      if (trackerSection) trackerSection.dataset.cardTone = activeView;
       if (trackerTitle) trackerTitle.textContent = meta.title;
       if (trackerHint) trackerHint.textContent = meta.hint;
     }
@@ -412,15 +447,26 @@
       .toLowerCase();
     const email = String(user?.email || '').trim().toLowerCase();
     const id = user?.id ? Number(user.id) : null;
-    return { name, email, id };
+    const uid = String(user?.uid || window.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
+    const role = String(user?.role || '').trim().toLowerCase();
+    return { name, email, id, uid, role };
   }
 
   function isMyRequisition(req) {
     if (!req) return false;
     const me = getCurrentRequestorIdentity();
+    if (me.role === 'admin' || me.role === 'super_admin') return true;
+    if (me.uid && req.ownerUid && String(req.ownerUid).trim() === me.uid) return true;
     if (me.id && req.created_by_id && Number(req.created_by_id) === me.id) return true;
     if (me.email && req.requestor_email && String(req.requestor_email).trim().toLowerCase() === me.email) return true;
     if (me.name && req.requestor && String(req.requestor).trim().toLowerCase() === me.name) return true;
+    if (
+      me.name &&
+      req.signatories?.requested_by?.name &&
+      String(req.signatories.requested_by.name).trim().toLowerCase() === me.name
+    ) {
+      return true;
+    }
     return false;
   }
 
@@ -439,6 +485,14 @@
     if (returnedBadge) returnedBadge.textContent = returnedReqs.length;
     if (approvedBadge) approvedBadge.textContent = approvedReqs.length;
     if (historyBadge) historyBadge.textContent = allReqs.length;
+
+    const topTrackerCount = document.getElementById('topTrackerCount');
+    if (topTrackerCount) topTrackerCount.textContent = allReqs.length;
+
+    if (activeView === 'live-tracker') {
+      window.LeyecoReqTracker?.refreshInline?.();
+      return;
+    }
 
     if (activeView === 'create' || activeView === 'menu' || !requisitionsBody) return;
 
@@ -496,7 +550,6 @@
             <td>
               <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                 <button type="button" class="ghost-3d-btn btn-view-icon" data-open-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(r.id) : ''}
                 ${
                   canResubmit
                     ? `<button type="button" class="primary-3d-btn" data-edit-req-id="${r.id}">Edit &amp; Resubmit</button>`

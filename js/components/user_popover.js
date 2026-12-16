@@ -1769,6 +1769,361 @@
     savedHeaderSnapshot = null;
   }
 
+  /* --------------------------------------------------------------------------
+   * Messenger-Style Floating Top Heads-Up Banner + OS Device Alerts + Email
+   * ----------------------------------------------------------------------- */
+  const recentHeadsUpKeys = new Map();
+  let swRegistrationPromise = null;
+
+  function ensureServiceWorkerRegistered() {
+    if (swRegistrationPromise) return swRegistrationPromise;
+    if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+    swRegistrationPromise = navigator.serviceWorker
+      .register('/sw.js')
+      .catch(() => null);
+    return swRegistrationPromise;
+  }
+
+  ensureServiceWorkerRegistered();
+
+  function normalizeRoleForEmailMatch(role) {
+    const r = String(role || '').trim().toLowerCase();
+    if (!r) return '';
+    if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse_head';
+    if (r === 'auditor' || r === 'internal auditor') return 'auditor';
+    if (r.includes('bac') || r.includes('canvass') || r.includes('canvas')) return 'bac';
+    return r;
+  }
+
+  function resolveEmailsForRoles(targetRoles, extraEmails = []) {
+    const emailSet = new Set();
+    const emailRe = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+    const addIfValid = (val) => {
+      const cleaned = String(val || '').trim().toLowerCase();
+      if (cleaned && emailRe.test(cleaned)) emailSet.add(cleaned);
+    };
+
+    (Array.isArray(extraEmails) ? extraEmails : extraEmails ? [extraEmails] : []).forEach(addIfValid);
+
+    const roleList = (Array.isArray(targetRoles) ? targetRoles : targetRoles ? [targetRoles] : [])
+      .map(normalizeRoleForEmailMatch)
+      .filter(Boolean);
+
+    if (roleList.length) {
+      const scanUserList = (list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((u) => {
+          if (!u || !u.email) return;
+          if (u.status && String(u.status).toLowerCase() !== 'active') return;
+          const uRole = normalizeRoleForEmailMatch(u.role);
+          const uSec = normalizeRoleForEmailMatch(u.secondary_role || u.secondaryRole);
+          if (roleList.includes('all') || roleList.includes(uRole) || (uSec && roleList.includes(uSec))) {
+            addIfValid(u.email);
+          }
+        });
+      };
+
+      ['leyeco_firebase_mirror_v1', 'leyeco_firebase_db_v1'].forEach((key) => {
+        try {
+          const dbRaw = JSON.parse(localStorage.getItem(key) || 'null');
+          scanUserList(dbRaw?.users);
+        } catch (e) {
+          // ignore
+        }
+      });
+
+      try {
+        const localAccounts = JSON.parse(localStorage.getItem('leyeco_accounts_v1') || '[]');
+        scanUserList(localAccounts);
+      } catch (e) {
+        // ignore
+      }
+
+      ['leyeco_current_user', 'leyeco_current_user_v1'].forEach((key) => {
+        try {
+          const cur = JSON.parse(localStorage.getItem(key) || 'null');
+          if (cur?.email) {
+            const cRole = normalizeRoleForEmailMatch(cur.role);
+            const cSec = normalizeRoleForEmailMatch(cur.secondary_role || cur.secondaryRole);
+            if (roleList.includes('all') || roleList.includes(cRole) || (cSec && roleList.includes(cSec))) {
+              addIfValid(cur.email);
+            }
+          }
+        } catch (e) {
+          // ignore
+        }
+      });
+    }
+
+    return Array.from(emailSet);
+  }
+
+  async function sendEmailNotification({ to, targetRoles, title, message, ref = '', stage = '' }) {
+    const recipients = resolveEmailsForRoles(targetRoles, to);
+    if (!recipients.length || !message) return false;
+    try {
+      const res = await fetch('/api/notifications/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'LeyecoApp',
+        },
+        body: JSON.stringify({
+          to: recipients,
+          title: formatDisplayNotifText(title || 'LEYECO III Notification'),
+          message: formatDisplayNotifText(message),
+          ref: String(ref || ''),
+          stage: formatDisplayNotifText(stage || ''),
+        }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => null);
+      return Boolean(data && data.success);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function dispatchDeviceNotification({ title, message, tag = '' }) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    const cleanTitle = formatDisplayNotifText(title || 'LEYECO III');
+    const cleanBody = formatDisplayNotifText(message || '');
+    const notifOptions = {
+      body: cleanBody,
+      icon: '/assets/leyeco-logo.webp',
+      badge: '/assets/leyeco-logo.webp',
+      tag: tag || `leyeco-${Date.now()}`,
+      renotify: true,
+      data: { url: window.location.href },
+    };
+    try {
+      const reg = await ensureServiceWorkerRegistered();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(cleanTitle, notifOptions);
+        return true;
+      }
+    } catch (e) {
+      // fall through to window.Notification
+    }
+    try {
+      const n = new Notification(cleanTitle, notifOptions);
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function syncDevicePushButtonUI() {
+    const btn = document.getElementById('notifDevicePushBtn');
+    if (!btn) return;
+    if (!('Notification' in window)) {
+      btn.classList.add('hidden');
+      return;
+    }
+    const granted = Notification.permission === 'granted';
+    btn.classList.toggle('push-active', granted);
+    btn.title = granted ? 'Phone/Laptop Alerts Active' : 'Enable Phone/Laptop Top Alerts';
+    btn.setAttribute('aria-label', btn.title);
+  }
+
+  async function requestDeviceNotificationPermission(showFeedback = false) {
+    if (!('Notification' in window)) return 'unsupported';
+    if (Notification.permission === 'granted') {
+      syncDevicePushButtonUI();
+      if (showFeedback) {
+        showHeadsUpNotification({
+          title: 'Device Alerts Active',
+          message: 'Notifications will appear at the top of your phone or laptop.',
+          type: 'success',
+          notifyDevice: false,
+        });
+      }
+      return 'granted';
+    }
+    if (Notification.permission === 'denied') {
+      syncDevicePushButtonUI();
+      if (showFeedback) {
+        showHeadsUpNotification({
+          title: 'Browser Notifications Blocked',
+          message: 'Allow notifications for this site in your browser settings to receive OS alerts.',
+          type: 'warning',
+          notifyDevice: false,
+        });
+      }
+      return 'denied';
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      syncDevicePushButtonUI();
+      if (perm === 'granted' && showFeedback) {
+        showHeadsUpNotification({
+          title: 'Phone & Laptop Alerts Enabled',
+          message: 'You will now receive top-of-screen alerts just like Messenger.',
+          type: 'success',
+          notifyDevice: true,
+        });
+      }
+      return perm;
+    } catch (e) {
+      return 'default';
+    }
+  }
+
+  function ensureHeadsUpStack() {
+    let stack = document.getElementById('leyecoHeadsUpStack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'leyecoHeadsUpStack';
+      stack.className = 'leyeco-headsup-stack no-print';
+      stack.setAttribute('aria-live', 'polite');
+      stack.setAttribute('aria-atomic', 'false');
+      document.body.appendChild(stack);
+    }
+    return stack;
+  }
+
+  function getHeadsUpIconSvg(type) {
+    if (type === 'error') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`;
+    }
+    if (type === 'warning') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
+    }
+    if (type === 'success' || type === 'signature') {
+      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`;
+    }
+    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
+  }
+
+  function showHeadsUpNotification({
+    title = 'LEYECO III Notification',
+    message = '',
+    type = 'info',
+    ref = '',
+    notif = null,
+    dedupeKey = '',
+    durationMs = 6500,
+    playSound = false,
+    notifyDevice = true,
+  } = {}) {
+    const cleanMsg = formatDisplayNotifText(message);
+    if (!cleanMsg) return;
+    const cleanTitle = formatDisplayNotifText(title || 'LEYECO III');
+
+    const now = Date.now();
+    const contentKey = `${cleanTitle}|${cleanMsg}`;
+    const key = String(dedupeKey || contentKey);
+    const lastShownByKey = recentHeadsUpKeys.get(key) || 0;
+    const lastShownByContent = recentHeadsUpKeys.get(contentKey) || 0;
+    if (now - Math.max(lastShownByKey, lastShownByContent) < 3000) return;
+    recentHeadsUpKeys.set(key, now);
+    recentHeadsUpKeys.set(contentKey, now);
+    if (recentHeadsUpKeys.size > 40) {
+      for (const [k, ts] of recentHeadsUpKeys.entries()) {
+        if (now - ts > 10000) recentHeadsUpKeys.delete(k);
+      }
+    }
+
+    const stack = ensureHeadsUpStack();
+    while (stack.children.length >= 3) {
+      stack.lastElementChild?.remove();
+    }
+
+    const normalizedType = ['success', 'signature', 'warning', 'error', 'info', 'requisition', 'aoc', 'delivery'].includes(
+      String(type || '')
+    )
+      ? String(type)
+      : 'info';
+
+    const card = document.createElement('div');
+    card.className = `leyeco-headsup-toast type-${normalizedType}`;
+    card.setAttribute('role', normalizedType === 'error' ? 'alert' : 'status');
+    card.innerHTML = `
+      <div class="leyeco-headsup-icon">${getHeadsUpIconSvg(normalizedType)}</div>
+      <div class="leyeco-headsup-body">
+        <div class="leyeco-headsup-meta">
+          <span>LEYECO III${ref ? ` · ${escapeHtml(ref)}` : ''}</span>
+          <span>Just now</span>
+        </div>
+        <div class="leyeco-headsup-title">${escapeHtml(cleanTitle)}</div>
+        <div class="leyeco-headsup-msg">${escapeHtml(cleanMsg)}</div>
+      </div>
+      <button type="button" class="leyeco-headsup-close" aria-label="Dismiss notification" title="Close">&#10005;</button>
+    `;
+
+    let dismissTimer = null;
+    const dismiss = () => {
+      if (dismissTimer) {
+        clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+      if (card.classList.contains('leaving')) return;
+      card.classList.add('leaving');
+      setTimeout(() => card.remove(), 220);
+    };
+
+    const closeBtn = card.querySelector('.leyeco-headsup-close');
+    closeBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+
+    card.addEventListener('click', () => {
+      dismiss();
+      if (notif) {
+        navigateFromNotification(notif);
+      }
+    });
+
+    // Mobile swipe-up to dismiss like Messenger/Android heads-up
+    let touchStartY = 0;
+    card.addEventListener(
+      'touchstart',
+      (e) => {
+        touchStartY = e.touches?.[0]?.clientY || 0;
+      },
+      { passive: true }
+    );
+    card.addEventListener(
+      'touchend',
+      (e) => {
+        const endY = e.changedTouches?.[0]?.clientY || 0;
+        if (touchStartY && touchStartY - endY > 28) {
+          dismiss();
+        }
+      },
+      { passive: true }
+    );
+
+    card.addEventListener('mouseenter', () => {
+      if (dismissTimer) {
+        clearTimeout(dismissTimer);
+        dismissTimer = null;
+      }
+    });
+    card.addEventListener('mouseleave', () => {
+      dismissTimer = setTimeout(dismiss, 3200);
+    });
+
+    stack.prepend(card);
+    dismissTimer = setTimeout(dismiss, durationMs);
+
+    if (playSound) {
+      triggerNotifBellEffect(normalizedType === 'error' || normalizedType === 'warning' ? 'alert' : 'click');
+    }
+    if (notifyDevice && normalizedType !== 'error') {
+      dispatchDeviceNotification({
+        title: cleanTitle,
+        message: cleanMsg,
+        tag: key.slice(0, 80),
+      });
+    }
+  }
+
   let hasInitializedNotifTracking = false;
   let knownUnreadNotifIds = new Set();
 
@@ -1784,11 +2139,12 @@
     const currentUnreadIds = new Set(
       unreadItems.map((n) => String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`))
     );
-    let hasBrandNewUnread = false;
+    const brandNewUnreadItems = [];
     if (hasInitializedNotifTracking) {
-      currentUnreadIds.forEach((id) => {
-        if (!knownUnreadNotifIds.has(id)) {
-          hasBrandNewUnread = true;
+      unreadItems.forEach((n) => {
+        const idKey = String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`);
+        if (!knownUnreadNotifIds.has(idKey)) {
+          brandNewUnreadItems.push(n);
         }
       });
     } else {
@@ -1799,8 +2155,19 @@
     badgeEl.textContent = String(unreadItems.length);
     badgeEl.classList.toggle('hidden', unreadItems.length === 0);
 
-    if (hasBrandNewUnread) {
+    if (brandNewUnreadItems.length > 0) {
       triggerNotifBellEffect('alert');
+      brandNewUnreadItems.slice(0, 2).forEach((n) => {
+        showHeadsUpNotification({
+          title: n.title || 'New Notification',
+          message: n.message || '',
+          type: n.type || 'info',
+          ref: n.ref || '',
+          notif: n,
+          dedupeKey: `notif_${n.id || ''}`,
+          notifyDevice: true,
+        });
+      });
     }
 
     if (!unreadItems.length) {
@@ -2069,6 +2436,12 @@
               >&#9881;&#xFE0E;</button>
 
               <div class="notif-settings-dropdown hidden" id="notifSettingsDropdown" role="menu">
+                <button type="button" id="notifDevicePushBtn" class="notif-menu-action-btn" role="menuitem" title="Enable Phone/Laptop Top Alerts" aria-label="Enable Phone/Laptop Top Alerts">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                  </svg>
+                </button>
                 <button type="button" id="notifMarkAllBtn" class="notif-menu-action-btn" role="menuitem" title="Mark all read" aria-label="Mark all read">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M18 6L7 17l-5-5"></path>
@@ -2297,10 +2670,20 @@
       renderTopbarNotifications();
     });
 
+    document.getElementById('notifDevicePushBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      settingsDropdown?.classList.add('hidden');
+      settingsWrap?.classList.remove('open');
+      settingsBtn?.setAttribute('aria-expanded', 'false');
+      requestDeviceNotificationPermission(true);
+    });
+
     document.getElementById('notifHistoryBtn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openNotificationHistoryView();
     });
+
+    syncDevicePushButtonUI();
 
     wrap?.addEventListener('mouseenter', () => {
       if (!supportsHover()) return;
@@ -2535,6 +2918,20 @@
     refresh: refreshTopbarIdentity,
     refreshNotifications: renderTopbarNotifications,
     ringNotificationBell: triggerNotifBellEffect,
+    showHeadsUpNotification,
+    notifyBanner: (msg, isError = false, opts = {}) =>
+      showHeadsUpNotification({
+        title: opts.title || (isError ? 'Action Required' : 'LEYECO III Update'),
+        message: msg,
+        type: opts.type || (isError ? 'error' : 'success'),
+        ref: opts.ref || '',
+        notif: opts.notif || null,
+        dedupeKey: opts.dedupeKey || '',
+        playSound: !isError && opts.playSound !== false,
+        notifyDevice: !isError && opts.notifyDevice !== false,
+      }),
+    sendEmailNotification,
+    requestDeviceNotificationPermission,
     openNotificationHistoryView,
     closeNotificationHistoryView,
     consumePendingNavigation,

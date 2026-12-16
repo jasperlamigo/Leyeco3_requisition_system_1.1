@@ -1275,10 +1275,14 @@
 
     let currentUser = null;
     try {
-      currentUser = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
+      currentUser =
+        JSON.parse(localStorage.getItem('leyeco_current_user_v1') || 'null') ||
+        JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
     } catch (e) {
       currentUser = null;
     }
+
+    const fbAuthUser = global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
 
     const newReq = {
       id: Date.now(),
@@ -1286,8 +1290,9 @@
       date: formatDateOnly(),
       department,
       requestor: requestorName,
-      requestor_email: currentUser?.email || '',
+      requestor_email: currentUser?.email || fbAuthUser?.email || '',
       created_by_id: currentUser?.id || null,
+      ownerUid: currentUser?.uid || fbAuthUser?.uid || '',
       submitted_by_role: submittedByRole || null,
       purpose,
       current_stage: 'Department Head',
@@ -1344,7 +1349,22 @@
         type: 'requisition',
         ref: rfControlNo,
       },
-      { skipRemote: true }
+      { skipRemote: true, stage: 'Department Head' }
+    );
+    const submitActorNotif = addNotification(
+      {
+        targetRole: submittedByRole || 'Requestor',
+        targetUid: newReq.ownerUid || '',
+        title: `${rfControlNo} Submitted`,
+        message: `${rfControlNo} submitted on FM-PUR-05 and forwarded to Department Head for approval.`,
+        type: 'signature',
+        ref: rfControlNo,
+      },
+      {
+        skipRemote: true,
+        extraEmails: newReq.requestor_email ? [newReq.requestor_email] : [],
+        stage: 'Department Head',
+      }
     );
     apiPost('requisitions.php', {
       action: 'create',
@@ -1359,6 +1379,7 @@
       Promise.all([
         sdk.saveRequisition(newReq, 'create'),
         sdk.createNotification(createdNotif),
+        sdk.createNotification(submitActorNotif),
       ])
     );
     return newReq;
@@ -1415,29 +1436,48 @@
     }
 
     saveRequisitions(list);
+    const displayNextStage = nextStage === 'Warehouse Section Head' ? 'Warehouse Head' : nextStage;
+    const displayActorRole = roleKey === 'Warehouse Section Head' ? 'Warehouse Head' : roleKey;
+    const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
     const notifStage = addNotification(
       {
         targetRole: nextStage,
-        title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${roleKey})`,
+        title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${displayActorRole})`,
         message: isFinal
           ? `${profile.fullName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
-          : `${profile.fullName} (${roleKey}) signed ${req.rf_control_no}. Forwarded to ${nextStage}.`,
+          : `${profile.fullName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
       },
-      { skipRemote: true }
+      { skipRemote: true, stage: displayNextStage }
     );
     const notifReq = addNotification(
       {
         targetRole: 'Requestor',
-        title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${roleKey}`,
+        targetUid: req.ownerUid || '',
+        title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${displayActorRole}`,
         message: isFinal
           ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
-          : `Your requisition ${req.rf_control_no} was approved by ${profile.fullName} (${roleKey}).`,
+          : `Your requisition ${req.rf_control_no} was approved by ${profile.fullName} (${displayActorRole}) and forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
       },
-      { skipRemote: true }
+      {
+        skipRemote: true,
+        extraEmails: req.requestor_email ? [req.requestor_email] : [],
+        stage: displayNextStage,
+      }
+    );
+    const notifActor = addNotification(
+      {
+        targetRole: roleKey,
+        targetUid: actorUid,
+        title: isFinal ? `${req.rf_control_no} Final Approved` : `${req.rf_control_no} Signed & Forwarded`,
+        message: `${req.rf_control_no} signed on FM-PUR-05 and forwarded to ${displayNextStage}! Your signature now appears above your name on the form.`,
+        type: 'signature',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, stage: displayNextStage }
     );
     apiPost('requisitions.php', {
       action: 'approve',
@@ -1453,6 +1493,7 @@
         sdk.saveRequisition(req, 'approve'),
         sdk.createNotification(notifStage),
         sdk.createNotification(notifReq),
+        sdk.createNotification(notifActor),
       ])
     );
     return req;
@@ -1492,15 +1533,33 @@
     req.current_stage = 'Returned to Requestor';
 
     saveRequisitions(list);
+    const displayActorRole = roleKey === 'Warehouse Section Head' ? 'Warehouse Head' : roleKey;
+    const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
     const retNotif = addNotification(
       {
         targetRole: 'Requestor',
+        targetUid: req.ownerUid || '',
         title: `${req.rf_control_no} Disapproved / Returned`,
-        message: `${profile.fullName} (${roleKey}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
+        message: `${profile.fullName} (${displayActorRole}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
         type: 'warning',
         ref: req.rf_control_no,
       },
-      { skipRemote: true }
+      {
+        skipRemote: true,
+        extraEmails: req.requestor_email ? [req.requestor_email] : [],
+        stage: 'Returned to Requestor',
+      }
+    );
+    const retActorNotif = addNotification(
+      {
+        targetRole: roleKey,
+        targetUid: actorUid,
+        title: `${req.rf_control_no} Returned to Requestor`,
+        message: `${req.rf_control_no} disapproved and returned to Requestor${remarks ? `: ${remarks}` : '.'}`,
+        type: 'warning',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, stage: 'Returned to Requestor' }
     );
     apiPost('requisitions.php', {
       action: 'disapprove',
@@ -1513,6 +1572,7 @@
       Promise.all([
         sdk.saveRequisition(req, 'disapprove'),
         sdk.createNotification(retNotif),
+        sdk.createNotification(retActorNotif),
       ])
     );
     return req;
@@ -1895,11 +1955,15 @@
     ];
   }
 
-  function addNotification({ targetRole = 'All', title, message, type = 'info', ref = '' }, options = {}) {
+  function addNotification(
+    { targetRole = 'All', targetUid = '', title, message, type = 'info', ref = '' },
+    options = {}
+  ) {
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
     const entry = {
       id: Date.now() + Math.floor(Math.random() * 1000),
       targetRole,
+      targetUid: String(targetUid || ''),
       title,
       message,
       type,
@@ -1910,6 +1974,16 @@
     list.unshift(entry);
     writeJson(STORAGE_KEYS.NOTIFICATIONS, list.slice(0, 50));
     global.LeyecoUserPopover?.refreshNotifications?.();
+    if (!options.skipEmail && global.LeyecoUserPopover?.sendEmailNotification) {
+      global.LeyecoUserPopover.sendEmailNotification({
+        targetRoles: [targetRole],
+        to: options.extraEmails || [],
+        title,
+        message,
+        ref,
+        stage: options.stage || targetRole,
+      });
+    }
     if (!options.skipRemote) {
       apiPost('notifications.php', { action: 'add', targetRole, title, message, type, ref });
       pushCloud((sdk) => sdk.createNotification(entry));
@@ -1924,8 +1998,18 @@
     if (t === 'all') return true;
     if (t === norm) return true;
     if (norm.includes('bac') && t.includes('bac')) return true;
-    if (norm === 'warehouse section head' && t === 'warehouse section head') return true;
-    if (norm === 'warehouse head' && t === 'warehouse head') return true;
+    if (
+      (norm === 'warehouse section head' || norm === 'warehouse head') &&
+      (t === 'warehouse section head' || t === 'warehouse head')
+    ) {
+      return true;
+    }
+    if (
+      (norm === 'auditor' || norm === 'internal auditor') &&
+      (t === 'auditor' || t === 'internal auditor')
+    ) {
+      return true;
+    }
     return false;
   }
 

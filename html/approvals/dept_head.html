@@ -41,38 +41,66 @@
         </button>
 
         <button type="button" class="menu-option-card req-top-tab active" data-view="awaiting">
-          <strong>Approver</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+            <strong>Approver</strong>
+          </span>
           <span class="pill-count" id="menuAwaitingCount">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="approver-history">
-          <strong>Approver History</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
+            <strong>Approver History</strong>
+          </span>
           <span class="pill-count" id="menuApproverHistoryCount">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="create">
-          <strong>Create Requisition</strong>
-          <span class="menu-badge" style="display:inline-flex;align-items:center;padding:0.2rem 0.4rem;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg></span>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+            <strong>Create</strong>
+          </span>
         </button>
 
-        <button type="button" class="menu-option-card req-top-tab" data-view="my-pending">
-          <strong>Pending Approval</strong>
+        <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-pending">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <strong>Pending</strong>
+          </span>
           <span class="pill-count" id="menuMyPendingCount">0</span>
         </button>
 
-        <button type="button" class="menu-option-card req-top-tab" data-view="my-returned">
-          <strong>Returned</strong>
+        <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-returned">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+            <strong>Returned</strong>
+          </span>
           <span class="pill-count warn" id="menuMyReturnedCount">0</span>
         </button>
 
-        <button type="button" class="menu-option-card req-top-tab" data-view="my-approved">
-          <strong>Approved</strong>
+        <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-approved">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <strong>Approved</strong>
+          </span>
           <span class="pill-count success" id="menuMyApprovedCount">0</span>
         </button>
 
-        <button type="button" class="menu-option-card req-top-tab" data-view="req-history">
-          <strong>Requisition History</strong>
+        <button type="button" class="menu-option-card req-top-tab hidden" data-view="req-history">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+            <strong>History</strong>
+          </span>
           <span class="pill-count" id="menuReqHistoryCount">0</span>
+        </button>
+
+        <button type="button" id="openTopTrackerBtn" class="menu-option-card req-top-tab tracker-top-tab hidden" data-view="live-tracker" title="Track My Requisitions">
+          <span class="tracker-top-tab-label">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M4.93 4.93l2.12 2.12"></path><path d="M16.95 16.95l2.12 2.12"></path><path d="M2 12h3"></path><path d="M19 12h3"></path><path d="M4.93 19.07l2.12-2.12"></path><path d="M16.95 7.05l2.12-2.12"></path></svg>
+            <strong>Tracker</strong>
+          </span>
+          <span class="pill-count tracker-pill" id="topTrackerCount">0</span>
         </button>
       </div>
 
@@ -280,7 +308,6 @@
               <div>
                 <strong>Signature</strong>
               </div>
-              <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path><path d="M6 11l7 7"></path></svg></button>
             </div>
             <div class="req-sig-split">
               <div class="req-sig-pad-card">
@@ -301,6 +328,7 @@
           </div>
 
           <div class="form-actions">
+            <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path><path d="M6 11l7 7"></path></svg></button>
             <button type="button" id="approverResetFormBtn" class="ghost-3d-btn" aria-label="Clear Form" title="Clear Form"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg></button>
             <button type="submit" class="primary-3d-btn" aria-label="Submit" title="Submit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg></button>
           </div>
@@ -344,34 +372,84 @@
           </table>
         </div>
       </section>
+
+      <!-- VIEW 5: INLINE 3D LIVE REQUEST TRACKER -->
+      <section id="viewLiveTracker" class="panel-card view-section tracker-inline-panel hidden no-print">
+        <div id="liveTrackerMount"></div>
+      </section>
     </main>
   </div>
 
   <!-- MODAL 1: FIRST-LOGIN SPECIMEN SIGNATURE SETUP -->
   <div id="firstLoginModal" class="sig-modal-backdrop hidden">
     <div class="sig-modal-card">
-      <div class="sig-modal-head">
+      <div class="sig-modal-head" style="align-items:center;">
         <div>
-          <span class="eyebrow">First-Login Security Setup</span>
           <h3>Register Official Signature</h3>
-          <p>Before approving requisitions as <strong>Department Head</strong>, draw and register your official signature.</p>
         </div>
+        <button
+          type="button"
+          id="cancelFirstLoginBtn"
+          class="decision-icon-btn decision-icon-muted"
+          aria-label="Close"
+          title="Close"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
       </div>
 
       <div id="firstLoginMessage" class="alert-banner hidden"></div>
 
-      <div class="sig-pad-wrap">
-        <div class="sig-pad-header">
-          <span>Signature Pad</span>
-          <small>Mouse, touch, or stylus supported</small>
+      <div class="req-sig-block">
+        <div class="req-sig-head">
+          <strong>Signature</strong>
         </div>
-        <canvas id="firstLoginCanvas" class="sig-canvas"></canvas>
+        <div class="req-sig-split">
+          <div class="req-sig-pad-card">
+            <canvas id="firstLoginCanvas" class="req-sig-canvas"></canvas>
+          </div>
+
+          <div id="firstLoginPreviewBox" class="req-sig-preview-card">
+            <div class="req-sig-preview-label">Live View</div>
+            <div class="fm-sig-stage">
+              <div class="fm-sig-ink-slot">
+                <img id="firstLoginPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
+              </div>
+              <div class="fm-sig-name" id="firstLoginPreviewName">APPROVER</div>
+              <div class="fm-sig-role">Signature Over Printed Name</div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="sig-modal-footer">
-        <button type="button" id="cancelFirstLoginBtn" class="ghost-3d-btn" aria-label="Close" title="Close">&#10005;</button>
-        <button type="button" id="clearFirstSigBtn" class="ghost-3d-btn">Clear</button>
-        <button type="button" id="registerFirstSigBtn" class="primary-3d-btn">Register Official Signature</button>
+        <button
+          type="button"
+          id="clearFirstSigBtn"
+          class="decision-icon-btn decision-icon-warn"
+          aria-label="Clear Signature"
+          title="Clear"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
+            <path d="M6 11l7 7"></path>
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="registerFirstSigBtn"
+          class="decision-icon-btn decision-icon-primary"
+          aria-label="Register Official Signature"
+          title="Register Official Signature"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </button>
       </div>
     </div>
   </div>

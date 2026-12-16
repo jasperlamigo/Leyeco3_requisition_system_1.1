@@ -15,6 +15,8 @@
   const canvassListView = document.getElementById('canvassListView');
   const viewCreateRequisition = document.getElementById('viewCreateRequisition');
   const viewMyTracker = document.getElementById('viewMyTracker');
+  const viewLiveTracker = document.getElementById('viewLiveTracker');
+  const liveTrackerMount = document.getElementById('liveTrackerMount');
   const canvassReqCountBadge = document.getElementById('canvassReqCountBadge');
   const myPendingBadge = document.getElementById('myPendingBadge');
   const myReturnedBadge = document.getElementById('myReturnedBadge');
@@ -26,7 +28,6 @@
   const poRemoveLineToolbarBtn = document.getElementById('poRemoveLineToolbarBtn');
   const openPreparedSignBtn = document.getElementById('openPreparedSignBtn');
   const viewFmPur05Btn = document.getElementById('viewFmPur05Btn');
-  const openPoTrackerBtn = document.getElementById('openPoTrackerBtn');
   const printPoBtn = document.getElementById('printPoBtn');
   const poFormPreviewContainer = document.getElementById('poFormPreviewContainer');
 
@@ -97,11 +98,24 @@
     })}`;
   }
 
-  function showBanner(el, msg, isError = false) {
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden', 'error');
-    if (isError) el.classList.add('error');
+  function showBanner(el, msg, isError = false, opts = {}) {
+    const isModalBanner = Boolean(el && el.closest && el.closest('.sig-modal-card, .modal-card'));
+    if (el) {
+      if (isModalBanner && isError) {
+        el.textContent = msg;
+        el.classList.remove('hidden', 'error');
+        el.classList.add('error');
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+    if (window.LeyecoUserPopover?.notifyBanner) {
+      window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
+    } else if (el) {
+      el.textContent = msg;
+      el.classList.remove('hidden', 'error');
+      if (isError) el.classList.add('error');
+    }
   }
 
   function hideBanner(el) {
@@ -248,7 +262,6 @@
                     <circle cx="12" cy="12" r="3"></circle>
                   </svg>
                 </button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(r.id) : ''}
               </div>
             </td>
           </tr>`;
@@ -280,9 +293,6 @@
     if (poRemoveLineToolbarBtn) {
       const hasExtras = Boolean(mergedPo?.items?.some((it) => it && it.isExtra));
       poRemoveLineToolbarBtn.classList.toggle('hidden', !hasExtras);
-    }
-    if (openPoTrackerBtn) {
-      openPoTrackerBtn.setAttribute('data-track-req-id', req ? String(req.id) : '');
     }
     renderRequisitionsTable(reqs);
     renderOwnRequisitionTracker(reqs);
@@ -479,6 +489,27 @@
     if (myApprovedBadge) myApprovedBadge.textContent = approvedList.length;
     if (reqHistoryBadge) reqHistoryBadge.textContent = allOwn.length;
 
+    const hasOwnReqs = allOwn.length > 0;
+    const ownViews = ['my-pending', 'my-returned', 'my-approved', 'req-history'];
+    ownViews.forEach((v) => {
+      document.querySelectorAll(`.req-top-tab[data-view="${v}"]`).forEach((tab) => {
+        tab.classList.toggle('hidden', !hasOwnReqs);
+      });
+    });
+
+    const topTrackerBtn = document.getElementById('openTopTrackerBtn');
+    const topTrackerCount = document.getElementById('topTrackerCount');
+    if (topTrackerCount) topTrackerCount.textContent = allOwn.length;
+    if (topTrackerBtn) {
+      topTrackerBtn.classList.toggle('hidden', !hasOwnReqs);
+    }
+
+    if (!hasOwnReqs && [...ownViews, 'live-tracker'].includes(activeView)) {
+      switchView('form');
+    } else if (activeView === 'live-tracker') {
+      window.LeyecoReqTracker?.refreshInline?.();
+    }
+
     if (!reqHistoryTableBody) return;
 
     const filterVal = reqHistoryFilter?.value || 'all';
@@ -542,7 +573,6 @@
                     <circle cx="12" cy="12" r="3"></circle>
                   </svg>
                 </button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(req.id) : ''}
                 ${
                   canResubmit
                     ? `<button type="button" class="decision-icon-btn canvass-icon-emerald" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
@@ -575,6 +605,8 @@
       approved: 'my-approved',
       'req-history': 'req-history',
       history: 'req-history',
+      'live-tracker': 'live-tracker',
+      tracker: 'live-tracker',
     };
     const normalized = aliasMap[nextView] || 'form';
     activeView = normalized;
@@ -584,6 +616,7 @@
     canvassListView?.classList.toggle('hidden', normalized !== 'list');
     viewCreateRequisition?.classList.toggle('hidden', normalized !== 'create');
     viewMyTracker?.classList.toggle('hidden', !isTracker);
+    viewLiveTracker?.classList.toggle('hidden', normalized !== 'live-tracker');
 
     document.querySelectorAll('.req-top-tab[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === normalized);
@@ -593,7 +626,24 @@
       loadCreateIdentityFields();
       recalcApproverTotals();
       ensureCreateSigPad();
+    } else if (normalized === 'live-tracker') {
+      window.LeyecoReqTracker?.mountInline?.(
+        liveTrackerMount,
+        () => Store.getRequisitions().filter(isOwnSubmission),
+        {
+          onInspect: (reqId) => {
+            const target = Store.getRequisitionById(reqId);
+            if (target && renderFmForm && fmPreviewContainer) {
+              activeFmReqId = target.id;
+              renderFmForm(fmPreviewContainer, target);
+              fmPreviewModal?.classList.remove('hidden');
+            }
+          },
+          onCreateNew: () => switchView('create'),
+        }
+      );
     } else if (isTracker) {
+      if (viewMyTracker) viewMyTracker.dataset.cardTone = normalized;
       const titleMap = {
         'my-pending': 'Pending Approval',
         'my-returned': 'Returned',

@@ -147,6 +147,44 @@ function transitionToStep2(email, displayMessage) {
   fpCodeInput?.focus();
 }
 
+async function sendResetCodeEmail(email, code) {
+  try {
+    const res = await fetch('/api/notifications/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'LeyecoApp',
+      },
+      body: JSON.stringify({
+        to: [email],
+        title: 'Password Reset Verification Code',
+        message: `Your 6-digit LEYECO III password reset code is: ${code}. This code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
+        ref: email,
+        stage: 'Password Recovery',
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    return Boolean(res.ok && data && data.success);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function handleOfflineCodeDelivery(email) {
+  const localRes = issueOfflineResetCode(email);
+  if (!localRes.ok) {
+    showMessage(localRes.error, true);
+    return;
+  }
+  const sent = await sendResetCodeEmail(email, localRes.code);
+  transitionToStep2(
+    email,
+    sent
+      ? `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
+      : `Preview recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
+  );
+}
+
 // Step 1: Request reset code
 if (requestCodeForm) {
   requestCodeForm.addEventListener('submit', async (e) => {
@@ -175,46 +213,30 @@ if (requestCodeForm) {
 
         if (!res.ok || !data.success) {
           if (res.status >= 500) {
-            const localRes = issueOfflineResetCode(email);
-            if (!localRes.ok) {
-              showMessage(localRes.error, true);
-              return;
-            }
-            transitionToStep2(
-              email,
-              `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
-            );
+            await handleOfflineCodeDelivery(email);
             return;
           }
           showMessage(data.error || 'Unable to generate password reset code.', true);
           return;
         }
 
+        if (data.mail_sent) {
+          transitionToStep2(
+            email,
+            data.message || `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
+          );
+          return;
+        }
+
         const localDevCode = data.dev_reset_code || data.demo_code || '';
-        const codeNotice = localDevCode ? ` (Local XAMPP Reset Code: ${localDevCode})` : '';
+        const codeNotice = localDevCode ? ` (Preview Reset Code: ${localDevCode})` : '';
         transitionToStep2(email, (data.message || 'Reset code generated.') + codeNotice);
         return;
       }
 
-      const localRes = issueOfflineResetCode(email);
-      if (!localRes.ok) {
-        showMessage(localRes.error, true);
-        return;
-      }
-      transitionToStep2(
-        email,
-        `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
-      );
+      await handleOfflineCodeDelivery(email);
     } catch (err) {
-      const localRes = issueOfflineResetCode(email);
-      if (!localRes.ok) {
-        showMessage(localRes.error, true);
-        return;
-      }
-      transitionToStep2(
-        email,
-        `Offline recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
-      );
+      await handleOfflineCodeDelivery(email);
     } finally {
       setButtonLoading(sendCodeBtn, false, 'Sending...', 'Send Reset Code');
     }

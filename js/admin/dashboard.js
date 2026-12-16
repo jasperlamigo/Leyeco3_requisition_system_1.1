@@ -99,11 +99,15 @@ const themeToggle = document.getElementById('themeToggle');
 
 let allUsers = [];
 
-function showBanner(msg, isError = false) {
-  if (!adminMessage) return;
-  adminMessage.textContent = msg;
-  adminMessage.classList.remove('hidden', 'error');
-  if (isError) adminMessage.classList.add('error');
+function showBanner(msg, isError = false, opts = {}) {
+  if (adminMessage) adminMessage.classList.add('hidden');
+  if (window.LeyecoUserPopover?.notifyBanner) {
+    window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
+  } else if (adminMessage) {
+    adminMessage.textContent = msg;
+    adminMessage.classList.remove('hidden', 'error');
+    if (isError) adminMessage.classList.add('error');
+  }
 }
 
 function getSavedTheme() {
@@ -608,11 +612,28 @@ pendingSigRequestsContainer?.addEventListener('click', (e) => {
   const updated = window.LeyecoSignatureStore.reviewChangeRequest(reqId, decision);
 
   if (updated) {
-    showRegistryBanner(
-      decision === 'approve'
-        ? `Approved signature change for ${updated.approverName}. Old signature archived to history.`
-        : `Rejected signature change request from ${updated.approverName}. Current signature remains unchanged.`
+    const isApproved = decision === 'approve';
+    const decisionMsg = isApproved
+      ? `Approved signature change for ${updated.approverName}. Old signature archived to history.`
+      : `Rejected signature change request from ${updated.approverName}. Current signature remains unchanged.`;
+    showRegistryBanner(decisionMsg);
+
+    const matchedUser = (Array.isArray(allUsers) ? allUsers : []).find(
+      (u) =>
+        (updated.approverEmail && String(u.email || '').toLowerCase() === String(updated.approverEmail).toLowerCase()) ||
+        (updated.approverName && String(u.full_name || '').toLowerCase() === String(updated.approverName).toLowerCase())
     );
+    window.LeyecoUserPopover?.sendEmailNotification?.({
+      to: matchedUser?.email ? [matchedUser.email] : updated.approverEmail ? [updated.approverEmail] : [],
+      targetRoles: updated.role ? [updated.role] : [],
+      title: isApproved ? 'Signature Change Request Approved' : 'Signature Change Request Rejected',
+      message: isApproved
+        ? `Hi ${updated.approverName || 'Approver'}, your official signature change request has been approved by the Administrator. Your new signature is now active for FM-PUR-05 approvals.`
+        : `Hi ${updated.approverName || 'Approver'}, your signature change request was not approved by the Administrator. Your current official signature remains active.`,
+      ref: `SIG-REQ-${reqId}`,
+      stage: isApproved ? 'Signature Updated' : 'Request Rejected',
+    });
+
     renderSignatureRegistry();
   }
 });

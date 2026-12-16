@@ -40,49 +40,79 @@
     <div class="workspace-toolbar req-top-nav-bar" id="canvassTopNavBar">
       <button type="button" class="menu-option-card req-top-tab active" data-view="form">
         <div class="menu-option-top">
-          <strong>Canvasing</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+            <strong>Canvasing</strong>
+          </span>
         </div>
       </button>
 
       <button type="button" class="menu-option-card req-top-tab" data-view="list">
         <div class="menu-option-top">
-          <strong>Requisitions</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"></path><rect x="9" y="3" width="6" height="4" rx="1"></rect><line x1="9" y1="12" x2="15" y2="12"></line><line x1="9" y1="16" x2="13" y2="16"></line></svg>
+            <strong>Requisitions</strong>
+          </span>
           <span class="pill-count" id="canvassReqCountBadge">0</span>
         </div>
       </button>
 
       <button type="button" class="menu-option-card req-top-tab" data-view="create">
         <div class="menu-option-top">
-          <strong>Create Requisition</strong>
-          <span class="menu-badge" style="display:inline-flex;align-items:center;padding:0.2rem 0.4rem;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg></span>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
+            <strong>Create</strong>
+          </span>
         </div>
       </button>
 
-      <button type="button" class="menu-option-card req-top-tab" data-view="my-pending">
+      <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-pending">
         <div class="menu-option-top">
-          <strong>Pending Approval</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <strong>Pending</strong>
+          </span>
           <span class="pill-count warn" id="myPendingBadge">0</span>
         </div>
       </button>
 
-      <button type="button" class="menu-option-card req-top-tab" data-view="my-returned">
+      <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-returned">
         <div class="menu-option-top">
-          <strong>Returned</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+            <strong>Returned</strong>
+          </span>
           <span class="pill-count danger" id="myReturnedBadge">0</span>
         </div>
       </button>
 
-      <button type="button" class="menu-option-card req-top-tab" data-view="my-approved">
+      <button type="button" class="menu-option-card req-top-tab hidden" data-view="my-approved">
         <div class="menu-option-top">
-          <strong>Approved</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <strong>Approved</strong>
+          </span>
           <span class="pill-count success" id="myApprovedBadge">0</span>
         </div>
       </button>
 
-      <button type="button" class="menu-option-card req-top-tab" data-view="req-history">
+      <button type="button" class="menu-option-card req-top-tab hidden" data-view="req-history">
         <div class="menu-option-top">
-          <strong>Requisition History</strong>
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+            <strong>History</strong>
+          </span>
           <span class="pill-count" id="reqHistoryBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" id="openTopTrackerBtn" class="menu-option-card req-top-tab tracker-top-tab hidden" data-view="live-tracker" title="Track My Requisitions">
+        <div class="menu-option-top">
+          <span class="tracker-top-tab-label">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M4.93 4.93l2.12 2.12"></path><path d="M16.95 16.95l2.12 2.12"></path><path d="M2 12h3"></path><path d="M19 12h3"></path><path d="M4.93 19.07l2.12-2.12"></path><path d="M16.95 7.05l2.12-2.12"></path></svg>
+            <strong>Tracker</strong>
+          </span>
+          <span class="pill-count tracker-pill" id="topTrackerCount">0</span>
         </div>
       </button>
     </div>
@@ -151,19 +181,6 @@
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                   <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              </button>
-
-              <button
-                type="button"
-                id="openPoTrackerBtn"
-                class="btn-track-icon"
-                data-track-req-id=""
-                aria-label="Track Request Progress"
-                title="Track Request Progress"
-              >
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
                 </svg>
               </button>
 
@@ -303,12 +320,6 @@
               <div>
                 <strong>Signature</strong>
               </div>
-              <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
-                  <path d="M6 11l7 7"></path>
-                </svg>
-              </button>
             </div>
             <div class="req-sig-split">
               <div class="req-sig-pad-card">
@@ -329,6 +340,12 @@
           </div>
 
           <div class="form-actions">
+            <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
+                <path d="M6 11l7 7"></path>
+              </svg>
+            </button>
             <button type="button" id="approverResetFormBtn" class="ghost-3d-btn" aria-label="Clear Form" title="Clear Form">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="1 4 1 10 7 10"></polyline>
@@ -381,6 +398,11 @@
             <tbody id="reqHistoryTableBody"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- VIEW 5: INLINE 3D LIVE REQUEST TRACKER -->
+      <section id="viewLiveTracker" class="panel-card view-section tracker-inline-panel hidden no-print">
+        <div id="liveTrackerMount"></div>
       </section>
     </main>
   </div>

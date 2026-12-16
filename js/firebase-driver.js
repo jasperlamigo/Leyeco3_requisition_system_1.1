@@ -58,6 +58,75 @@
     }
   }
 
+  function generateSecureSixDigitCode() {
+    const arr = new Uint32Array(1);
+    if (global.crypto?.getRandomValues) {
+      global.crypto.getRandomValues(arr);
+    } else {
+      arr[0] = Math.floor(Math.random() * 900000);
+    }
+    return String(100000 + (arr[0] % 900000));
+  }
+
+  function getAdminEmails(db) {
+    const emailRe = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+    const set = new Set();
+    const scan = (list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach((u) => {
+        if (!u || !u.email) return;
+        const st = String(u.status || 'active').toLowerCase();
+        const role = String(u.role || '').toLowerCase();
+        const sec = String(u.secondary_role || '').toLowerCase();
+        if (st === 'active' && (role === 'admin' || role === 'super_admin' || sec === 'admin')) {
+          const cleaned = String(u.email).trim().toLowerCase();
+          if (emailRe.test(cleaned)) set.add(cleaned);
+        }
+      });
+    };
+    scan(db?.users);
+    try {
+      scan(JSON.parse(localStorage.getItem('leyeco_accounts_v1') || '[]'));
+    } catch (e) {
+      // ignore
+    }
+    return Array.from(set);
+  }
+
+  async function dispatchNotificationEmail({ to, title, message, ref = '', stage = '' }) {
+    const recipients = Array.from(
+      new Set(
+        (Array.isArray(to) ? to : to ? [to] : [])
+          .map((e) => String(e || '').trim().toLowerCase())
+          .filter(Boolean)
+      )
+    );
+    if (!recipients.length || !message) return { sent: false, configured: false };
+    try {
+      const res = await global.fetch('/api/notifications/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'LeyecoApp',
+        },
+        body: JSON.stringify({
+          to: recipients,
+          title: String(title || 'LEYECO III Notification'),
+          message: String(message),
+          ref: String(ref || ''),
+          stage: String(stage || ''),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      return {
+        sent: Boolean(res.ok && data && data.success),
+        configured: Boolean(data && data.configured),
+      };
+    } catch (e) {
+      return { sent: false, configured: false };
+    }
+  }
+
   /* --------------------------------------------------------------------------
    * Firebase Modular SDK Bridge Helper
    * ----------------------------------------------------------------------- */
@@ -442,6 +511,24 @@
       saveDb(db);
       syncDocToFirestore('users', newUser.id, newUser);
 
+      const adminEmails = getAdminEmails(db);
+      if (adminEmails.length) {
+        dispatchNotificationEmail({
+          to: adminEmails,
+          title: 'New Account Registration Pending Approval',
+          message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Please review and activate the account in the Admin Portal.`,
+          ref: email,
+          stage: 'Pending Admin Approval',
+        }).catch(() => {});
+      }
+      dispatchNotificationEmail({
+        to: [email],
+        title: 'Registration Received — Pending Admin Approval',
+        message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval. You will receive another email once your account is activated.`,
+        ref: email,
+        stage: 'Pending Admin Approval',
+      }).catch(() => {});
+
       return jsonRes(201, {
         success: true,
         user_id: newUser.id,
@@ -567,6 +654,25 @@
       addNotificationRecord(db, 'Admin', `New ${provider} Registration`, `${fullName} (${department}) registered via ${provider}.`, 'info', email);
       saveDb(db);
       syncDocToFirestore('users', newUser.id, newUser);
+
+      const adminEmails = getAdminEmails(db);
+      if (adminEmails.length) {
+        dispatchNotificationEmail({
+          to: adminEmails,
+          title: `New ${provider} Account Registration`,
+          message: `${fullName} (${department}) registered via ${provider} (${email}) and is awaiting Admin approval.`,
+          ref: email,
+          stage: 'Pending Admin Approval',
+        }).catch(() => {});
+      }
+      dispatchNotificationEmail({
+        to: [email],
+        title: 'Registration Received — Pending Admin Approval',
+        message: `Hi ${fullName}, your LEYECO III account registration via ${provider} is pending Administrator approval. You will be notified once activated.`,
+        ref: email,
+        stage: 'Pending Admin Approval',
+      }).catch(() => {});
+
       return jsonRes(201, {
         success: true,
         mode: 'registered_pending',
@@ -616,7 +722,7 @@
       if (u.status !== 'active' || !String(u.role || '').trim()) {
         return jsonRes(403, { success: false, error: 'This account is not active. Password reset is only available for active accounts.' });
       }
-      const code = String(100000 + Math.floor(Math.random() * 900000));
+      const code = generateSecureSixDigitCode();
       db.password_resets.push({
         email: u.email,
         code,
@@ -624,11 +730,28 @@
         used: false,
       });
       saveDb(db);
+
+      const mailRes = await dispatchNotificationEmail({
+        to: [u.email],
+        title: 'Password Reset Verification Code',
+        message: `Hi ${u.full_name || 'User'}, your 6-digit password reset code is: ${code}. This code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
+        ref: u.email,
+        stage: 'Password Recovery',
+      });
+
+      if (mailRes.sent) {
+        return jsonRes(200, {
+          success: true,
+          mail_sent: true,
+          message: `A 6-digit password reset code has been sent to ${u.email} (expires in 15 minutes).`,
+        });
+      }
+
       return jsonRes(200, {
         success: true,
         mail_sent: false,
         dev_reset_code: code,
-        message: 'Password reset code generated (Firebase preview mode).',
+        message: 'Password reset code generated (preview mode — configure SMTP to deliver via Gmail).',
       });
     }
 
@@ -646,6 +769,15 @@
       u.password_hash = global.LeyecoAuthCrypto ? global.LeyecoAuthCrypto.hashPassword(u.email, password) : u.password_hash;
       saveDb(db);
       syncDocToFirestore('users', u.id, u);
+
+      dispatchNotificationEmail({
+        to: [u.email],
+        title: 'Password Updated Successfully',
+        message: `Hi ${u.full_name || 'User'}, your LEYECO III Requisition System password was just updated. If you did not make this change, contact your Administrator immediately.`,
+        ref: u.email,
+        stage: 'Account Security',
+      }).catch(() => {});
+
       return jsonRes(200, { success: true, message: 'Password updated successfully! Redirecting to Sign In...' });
     }
 
@@ -763,6 +895,37 @@
           })
           .catch(() => {});
       }
+
+      if (u.email) {
+        const roleLabel = `${u.role || 'Staff'}${u.secondary_role ? ' + ' + u.secondary_role : ''}`;
+        const note = String(body.note || '').trim();
+        if (nextStatus === 'active') {
+          dispatchNotificationEmail({
+            to: [u.email],
+            title: 'Account Approved & Activated',
+            message: `Hi ${u.full_name || 'User'}, your LEYECO III Requisition System account has been approved and activated by the Administrator with the assigned role: ${roleLabel}. You may now sign in to your portal.`,
+            ref: u.email,
+            stage: 'Account Active',
+          }).catch(() => {});
+        } else if (nextStatus === 'rejected') {
+          dispatchNotificationEmail({
+            to: [u.email],
+            title: 'Account Registration Update',
+            message: `Hi ${u.full_name || 'User'}, your LEYECO III account registration was not approved.${note ? ` Reason: ${note}` : ''} Please contact your Administrator if you need assistance.`,
+            ref: u.email,
+            stage: 'Registration Rejected',
+          }).catch(() => {});
+        } else if (nextStatus === 'deactivated') {
+          dispatchNotificationEmail({
+            to: [u.email],
+            title: 'Account Status Changed to Deactivated',
+            message: `Hi ${u.full_name || 'User'}, your LEYECO III Requisition System account has been deactivated by the Administrator. Please contact your Administrator if this was unexpected.`,
+            ref: u.email,
+            stage: 'Account Deactivated',
+          }).catch(() => {});
+        }
+      }
+
       return jsonRes(200, { success: true, message: `Updated ${u.full_name} to '${nextStatus}'${nextRole ? ` (${nextRole})` : ''}.` });
     }
 
@@ -778,6 +941,17 @@
         u.secondary_role = s === u.role ? '' : s;
       }
       saveDb(db);
+
+      if (u.email) {
+        const roleLabel = `${u.role}${u.secondary_role ? ' + ' + u.secondary_role : ''}`;
+        dispatchNotificationEmail({
+          to: [u.email],
+          title: 'System Role Updated',
+          message: `Hi ${u.full_name || 'User'}, the Administrator updated your LEYECO III system role assignment to: ${roleLabel}.`,
+          ref: u.email,
+          stage: 'Role Assignment',
+        }).catch(() => {});
+      }
       const sdk = await getCloudSdk();
       if (sdk && sdk.isSignedIn() && u.uid) {
         await sdk

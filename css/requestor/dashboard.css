@@ -401,8 +401,9 @@ body::before {
 }
 
 .mini-search {
-  width: auto;
-  flex: 0 1 280px;
+  width: 280px;
+  max-width: 100%;
+  flex: 0 0 auto;
 }
 
 .items-table input {
@@ -419,8 +420,12 @@ body::before {
 }
 
 .table-wrap {
+  display: block;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
   padding: 4px 2px;
+  box-sizing: border-box;
 }
 
 .data-table {
@@ -461,8 +466,10 @@ body::before {
 .form-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 0.75rem;
   margin-top: 0.35rem;
+  width: 100%;
 }
 
 .req-sig-split {

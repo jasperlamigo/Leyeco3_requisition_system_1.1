@@ -1398,6 +1398,54 @@ function startLiveSync(activeUser, onUpdate) {
       }
     );
     activeUnsubscribers.push(unsubNotif);
+  } else {
+    const colRef = collection(db, 'notifications');
+    const targetRoles = new Set(['All']);
+    [role, secondaryRole].forEach((r) => {
+      if (!r) return;
+      targetRoles.add(r);
+      if (r === 'Warehouse Head') targetRoles.add('Warehouse Section Head');
+      if (r === 'Warehouse Section Head') targetRoles.add('Warehouse Head');
+      if (r === 'Internal Auditor') targetRoles.add('Auditor');
+      if (r === 'Auditor') targetRoles.add('Internal Auditor');
+    });
+
+    const queryBuckets = new Map();
+    const emitMergedNotifications = () => {
+      const merged = new Map();
+      queryBuckets.forEach((items) => {
+        items.forEach((item) => merged.set(item.id, item));
+      });
+      const sorted = Array.from(merged.values())
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .slice(0, 50);
+      onUpdate({ notifications: sorted });
+    };
+
+    const liveQueries = [
+      { key: `uid:${uid}`, q: query(colRef, where('targetUid', '==', uid), limit(30)) },
+      ...Array.from(targetRoles).map((tr) => ({
+        key: `role:${tr}`,
+        q: query(colRef, where('targetRole', '==', tr), limit(30)),
+      })),
+    ];
+
+    liveQueries.forEach(({ key, q }) => {
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          queryBuckets.set(
+            key,
+            snap.docs.map((d) => mapNotificationDocToApp(d.data()))
+          );
+          emitMergedNotifications();
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, 'notifications');
+        }
+      );
+      activeUnsubscribers.push(unsub);
+    });
   }
 
   return stopLiveSync;

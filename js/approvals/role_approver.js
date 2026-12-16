@@ -49,6 +49,7 @@
     'my-returned': document.getElementById('viewMyTracker'),
     'my-approved': document.getElementById('viewMyTracker'),
     'req-history': document.getElementById('viewMyTracker'),
+    'live-tracker': document.getElementById('viewLiveTracker'),
   };
 
   // Menu Status Pill Counters
@@ -119,6 +120,8 @@
   const firstLoginModal = document.getElementById('firstLoginModal');
   const firstLoginMessage = document.getElementById('firstLoginMessage');
   const firstLoginCanvas = document.getElementById('firstLoginCanvas');
+  const firstLoginPreviewImg = document.getElementById('firstLoginPreviewImg');
+  const firstLoginPreviewName = document.getElementById('firstLoginPreviewName');
   const cancelFirstLoginBtn = document.getElementById('cancelFirstLoginBtn');
   const clearFirstSigBtn = document.getElementById('clearFirstSigBtn');
   const registerFirstSigBtn = document.getElementById('registerFirstSigBtn');
@@ -204,11 +207,24 @@
     })}`;
   }
 
-  function showBanner(el, msg, isError = false) {
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden', 'error');
-    if (isError) el.classList.add('error');
+  function showBanner(el, msg, isError = false, opts = {}) {
+    const isModalBanner = Boolean(el && el.closest && el.closest('.sig-modal-card, .modal-card'));
+    if (el) {
+      if (isModalBanner && isError) {
+        el.textContent = msg;
+        el.classList.remove('hidden', 'error');
+        el.classList.add('error');
+      } else {
+        el.classList.add('hidden');
+      }
+    }
+    if (window.LeyecoUserPopover?.notifyBanner) {
+      window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
+    } else if (el) {
+      el.textContent = msg;
+      el.classList.remove('hidden', 'error');
+      if (isError) el.classList.add('error');
+    }
   }
 
   function hideBanner(el) {
@@ -287,6 +303,7 @@
     if (!profile.specimenSignature || profile.simulateFirstLogin) {
       hideBanner(firstLoginMessage);
       firstLoginModal?.classList.remove('hidden');
+      updateFirstLoginModalPreview();
       requestAnimationFrame(() => {
         if (!firstLoginPad) {
           firstLoginPad = Store.createSignaturePad(firstLoginCanvas);
@@ -294,6 +311,7 @@
           firstLoginPad.clear();
           firstLoginPad.resize();
         }
+        updateFirstLoginModalPreview();
       });
       return true;
     }
@@ -323,6 +341,7 @@
   clearFirstSigBtn?.addEventListener('click', () => {
     hideBanner(firstLoginMessage);
     firstLoginPad?.clear();
+    updateFirstLoginModalPreview();
   });
 
   registerFirstSigBtn?.addEventListener('click', () => {
@@ -438,6 +457,11 @@
       'my-returned': MY_TRACKER_META['my-returned'],
       'my-approved': MY_TRACKER_META['my-approved'],
       'req-history': MY_TRACKER_META['req-history'],
+      'live-tracker': {
+        eyebrow: 'My Requisitions • 3D Live Tracker',
+        title: 'Live Request Tracker',
+        subtitle: 'Follow every approval milestone of your submitted requisitions in real time.',
+      },
     };
     const meta = metaMap[viewKey] || defaultHeaderMeta;
     if (portalHeaderEyebrow) portalHeaderEyebrow.textContent = meta.eyebrow;
@@ -471,7 +495,20 @@
       syncCreateFormIdentity(false);
       recalcApproverTotals();
       ensureCreateSigPad();
+    } else if (resolvedView === 'live-tracker') {
+      window.LeyecoReqTracker?.mountInline?.(
+        document.getElementById('liveTrackerMount'),
+        () => Store.getRequisitions().filter(isOwnSubmission),
+        {
+          onInspect: (reqId) => {
+            const target = Store.getRequisitionById(reqId);
+            if (target) openFmPreviewModal(target);
+          },
+          onCreateNew: () => switchView('create'),
+        }
+      );
     } else if (MY_TRACKER_META[resolvedView]) {
+      if (activeSection) activeSection.dataset.cardTone = resolvedView;
       renderMyTrackerTable();
     } else if (resolvedView === 'approver-history') {
       renderApproverHistoryTable();
@@ -557,6 +594,27 @@
       ).length;
     }
     if (menuReqHistoryCount) menuReqHistoryCount.textContent = ownList.length;
+
+    const hasOwnReqs = ownList.length > 0;
+    const ownViews = ['my-pending', 'my-returned', 'my-approved', 'req-history'];
+    ownViews.forEach((v) => {
+      document.querySelectorAll(`.req-top-tab[data-view="${v}"]`).forEach((tab) => {
+        tab.classList.toggle('hidden', !hasOwnReqs);
+      });
+    });
+
+    const topTrackerBtn = document.getElementById('openTopTrackerBtn');
+    const topTrackerCount = document.getElementById('topTrackerCount');
+    if (topTrackerCount) topTrackerCount.textContent = ownList.length;
+    if (topTrackerBtn) {
+      topTrackerBtn.classList.toggle('hidden', !hasOwnReqs);
+    }
+
+    if (!hasOwnReqs && [...ownViews, 'live-tracker'].includes(currentView)) {
+      switchView('awaiting');
+    } else if (currentView === 'live-tracker') {
+      window.LeyecoReqTracker?.refreshInline?.();
+    }
   }
 
   function renderTables() {
@@ -599,7 +657,6 @@
             <td>
               <div style="display:flex;gap:0.4rem;align-items:center;">
                 <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(req.id) : ''}
               </div>
             </td>
           </tr>`
@@ -682,7 +739,6 @@
             <td>
               <div style="display:flex;gap:0.4rem;align-items:center;">
                 <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(req.id) : ''}
               </div>
             </td>
           </tr>`;
@@ -903,6 +959,17 @@
     );
   }
 
+  function updateFirstLoginModalPreview() {
+    const profile = Store.getProfile(ROLE);
+    renderLiveSigPreview(
+      firstLoginPad,
+      firstLoginPreviewImg,
+      firstLoginPreviewName,
+      profile?.fullName || DISPLAY_ROLE,
+      'APPROVER'
+    );
+  }
+
   function updateLiveSignModalPreview() {
     const profile = Store.getProfile(ROLE);
     renderLiveSigPreview(
@@ -916,6 +983,7 @@
 
   approverReqName?.addEventListener('input', updateApproverLiveSigPreview);
   bindLiveSigCanvas(approverReqSigCanvas, updateApproverLiveSigPreview);
+  bindLiveSigCanvas(firstLoginCanvas, updateFirstLoginModalPreview);
   bindLiveSigCanvas(liveSignCanvas, updateLiveSignModalPreview);
 
   function startApproverEditOwnReq(reqId) {
@@ -1174,7 +1242,6 @@
             <td>
               <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                 <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(r.id) : ''}
                 ${
                   canResubmit
                     ? `<button type="button" class="primary-3d-btn" data-approver-edit-req="${r.id}">Edit &amp; Resubmit</button>`
@@ -1380,9 +1447,16 @@
     // Immediately re-render FM-PUR-05 so the signature floats above the approver's printed name
     inspectRequisition(updated.id, false);
 
-    showBanner(
-      approverBanner,
-      `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}! Your signature now appears above your name on the form.`
+    hideBanner(approverBanner);
+    // Notification Bell + Top Heads-Up Banner + Email are emitted by Store.approveAndSignRequisition
+    window.LeyecoUserPopover?.notifyBanner?.(
+      `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}! Your signature now appears above your name on the form.`,
+      false,
+      {
+        title: `${updated.rf_control_no} Signed & Forwarded`,
+        type: 'signature',
+        ref: updated.rf_control_no,
+      }
     );
   });
 
