@@ -129,6 +129,24 @@
     },
   };
 
+  async function probeFirebaseAppletConfig() {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 2000) : null;
+    try {
+      const url = new URL('firebase-applet-config.json', rootUrl).href;
+      const res = await global.fetch(url, {
+        method: 'HEAD',
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      return res.ok;
+    } catch (err) {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function probePhp() {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
@@ -185,6 +203,11 @@
 
   const ready = (async () => {
     if (activeName === 'php' && initial.probe) {
+      const hasAppletConfig = await probeFirebaseAppletConfig();
+      if (hasAppletConfig) {
+        activeName = 'firebase';
+        return activeName;
+      }
       const phpAlive = await probePhp();
       if (!phpAlive) activeName = 'firebase';
     }

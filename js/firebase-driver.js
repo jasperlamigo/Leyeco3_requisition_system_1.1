@@ -815,22 +815,20 @@
       return jsonRes(200, buildFullState(db, currentUser));
     }
 
-    // For all api/* mutations, mirror the latest state updated by LeyecoRequisitionStore
+    // For all api/* mutations, mirror the latest state updated by LeyecoRequisitionStore synchronously
+    // before building the response so apiPost's applyServerPayload never overwrites localStorage with stale state.
     if (route.startsWith('api/')) {
       const Store = global.LeyecoRequisitionStore;
       if (Store) {
-        setTimeout(() => {
-          const latest = readDb();
-          latest.specimen_signatures = Store.getProfiles ? Store.getProfiles() : {};
-          latest.requisitions = Store.getRequisitions ? Store.getRequisitions() : [];
-          latest.signature_change_requests = Store.getChangeRequests ? Store.getChangeRequests() : [];
-          latest.audit_logs = Store.getSigHistory ? Store.getSigHistory() : [];
-          latest.aocs = Store.getAocs ? Store.getAocs() : [];
-          latest.purchase_orders = Store.getPurchaseOrders ? Store.getPurchaseOrders() : [];
-          latest.warehouse_deliveries = Store.getArchiveRecords ? Store.getArchiveRecords() : [];
-          latest.notifications = Store.getNotifications ? Store.getNotifications() : [];
-          saveDb(latest);
-        }, 0);
+        db.specimen_signatures = Store.getProfiles ? Store.getProfiles() : {};
+        db.requisitions = Store.getRequisitions ? Store.getRequisitions() : [];
+        db.signature_change_requests = Store.getChangeRequests ? Store.getChangeRequests() : [];
+        db.audit_logs = Store.getSigHistory ? Store.getSigHistory() : [];
+        db.aocs = Store.getAocs ? Store.getAocs() : [];
+        db.purchase_orders = Store.getPurchaseOrders ? Store.getPurchaseOrders() : [];
+        db.warehouse_deliveries = Store.getArchiveRecords ? Store.getArchiveRecords() : [];
+        db.notifications = Store.getNotifications ? Store.getNotifications() : [];
+        saveDb(db);
       }
       return jsonRes(200, Object.assign({ success: true, driver: 'firebase' }, buildFullState(db, currentUser)));
     }
