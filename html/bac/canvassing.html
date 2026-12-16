@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#d97706" />
+  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <link rel="manifest" href="../../manifest.webmanifest" />
+  <title>Canvasing &amp; Purchase Order — LEYECO III Requisition System</title>
+  <link rel="stylesheet" href="../../css/theme.css" />
+  <link rel="stylesheet" href="../../css/approvals/queue.css" />
+  <link rel="stylesheet" href="../../css/approvals/approver_portal.css" />
+  <link rel="stylesheet" href="../../css/components/fm_pur_05.css" />
+  <link rel="stylesheet" href="../../css/components/po_canvass_form.css" />
+  <link rel="stylesheet" href="../../css/components/req_tracker_modal.css" />
+  <link rel="stylesheet" href="../../css/bac/canvassing.css" />
+</head>
+<body data-user-name="Clarissa Lim" data-user-role="Canvasing" data-user-dept="BAC">
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
+  <!-- Top Bar -->
+  <header class="topbar no-print">
+    <div class="brand">
+      <div class="brand-badge"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III" /></div>
+      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+        <div class="brand-lockup-text">
+          <span class="brand-leyeco">LEYECO</span>
+          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
+        </div>
+        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
+      </div>
+    </div>
+
+    <div class="topbar-actions"></div>
+  </header>
+
+  <div class="tab-bar-shell no-print">
+    <div class="workspace-toolbar req-top-nav-bar" id="canvassTopNavBar">
+      <button type="button" class="menu-option-card req-top-tab active" data-view="form">
+        <div class="menu-option-top">
+          <strong>Canvasing</strong>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="list">
+        <div class="menu-option-top">
+          <strong>Requisitions</strong>
+          <span class="pill-count" id="canvassReqCountBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="create">
+        <div class="menu-option-top">
+          <strong>Create Requisition</strong>
+          <span class="menu-badge" style="display:inline-flex;align-items:center;padding:0.2rem 0.4rem;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg></span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="my-pending">
+        <div class="menu-option-top">
+          <strong>Pending Approval</strong>
+          <span class="pill-count warn" id="myPendingBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="my-returned">
+        <div class="menu-option-top">
+          <strong>Returned</strong>
+          <span class="pill-count danger" id="myReturnedBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="my-approved">
+        <div class="menu-option-top">
+          <strong>Approved</strong>
+          <span class="pill-count success" id="myApprovedBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="req-history">
+        <div class="menu-option-top">
+          <strong>Requisition History</strong>
+          <span class="pill-count" id="reqHistoryBadge">0</span>
+        </div>
+      </button>
+    </div>
+  </div>
+
+  <div class="app-layout layout-single-col">
+    <main class="main-content canvass-main">
+      <div id="canvassMessage" class="alert-banner hidden no-print"></div>
+
+      <!-- VIEW 1: LIVE CANVASSING / PURCHASE ORDER WORKSPACE -->
+      <section id="canvassFormView" class="view-section">
+        <div class="panel-card canvass-sheet-wrap">
+          <div class="po-form-top-bar no-print">
+            <select
+              id="canvassReqSelect"
+              class="po-req-select-inline"
+              aria-label="Select Requisition for Canvasing"
+            ></select>
+
+            <div class="canvass-toolbar-actions">
+              <button
+                type="button"
+                id="poRemoveLineToolbarBtn"
+                class="decision-icon-btn decision-icon-danger hidden"
+                aria-label="Remove Last Added Row"
+                title="Remove Last Added Row"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="poAddLineToolbarBtn"
+                class="decision-icon-btn canvass-icon-emerald"
+                aria-label="Add Item Row"
+                title="Add Item Row"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="openPreparedSignBtn"
+                class="decision-icon-btn canvass-icon-emerald"
+                aria-label="Sign Prepared By (BAC Secretary)"
+                title="Sign Prepared By (BAC Secretary)"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="viewFmPur05Btn"
+                class="decision-icon-btn btn-view-icon canvass-icon-sky"
+                aria-label="Inspect FM-PUR-05 Form"
+                title="Inspect FM-PUR-05 Form"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="openPoTrackerBtn"
+                class="btn-track-icon"
+                data-track-req-id=""
+                aria-label="Track Request Progress"
+                title="Track Request Progress"
+              >
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                id="printPoBtn"
+                class="decision-icon-btn btn-print-icon"
+                aria-label="Print Purchase Order"
+                title="Print"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                  <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                  <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Official White Purchase Order Sheet (Inline Editable & Live Synced) -->
+          <div id="poFormPreviewContainer"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: ALL REQUISITIONS LIST FOR CANVASSING -->
+      <section id="canvassListView" class="panel-card hidden no-print">
+        <div class="panel-head">
+          <div>
+            <h2>Requisitions &amp; Live Canvasing</h2>
+            <p class="section-hint">Select any requisition to open and edit its live Purchase Order sheet</p>
+          </div>
+          <input
+            type="text"
+            id="canvassListSearch"
+            class="mini-search"
+            placeholder="Search RF no., requestor, supplier, PO no...."
+          />
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>RF Control No.</th>
+                <th>Requestor &amp; Dept</th>
+                <th>Current Stage</th>
+                <th>PO No. &amp; Supplier</th>
+                <th>Total</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="canvassReqTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 3: CREATE REQUISITION (CANVASSING SELF-SERVICE REQUESTOR) -->
+      <section id="viewCreateRequisition" class="panel-card view-section hidden no-print">
+        <div class="panel-head">
+          <div>
+            <h2 id="createReqFormTitle">Create Requisition Form</h2>
+          </div>
+        </div>
+
+        <div id="approverReqBanner" class="alert-banner hidden"></div>
+
+        <form id="approverReqForm" class="req-form">
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="approverReqName">Name</label>
+              <input type="text" id="approverReqName" placeholder="Full Name" required />
+            </div>
+
+            <div class="field-group">
+              <label for="approverReqDept">Department</label>
+              <select id="approverReqDept" required>
+                <option value="">Select Department</option>
+                <option value="FSD (FINANCE SERVICES DEPARTMENT)">FSD (FINANCE SERVICES DEPARTMENT)</option>
+                <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
+                <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
+                <option value="OGM (OFFICE OF THE GENERAL SERVICES)">OGM (OFFICE OF THE GENERAL SERVICES)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="approverReqPurpose">Purpose</label>
+            <textarea
+              id="approverReqPurpose"
+              rows="2"
+              placeholder="State why these items or services are needed..."
+              required
+            ></textarea>
+          </div>
+
+          <div class="items-block">
+            <div class="items-head">
+              <strong>Requisition Items</strong>
+              <button type="button" id="approverAddItemBtn" class="ghost-3d-btn" aria-label="Add Item" title="Add Item">+</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table items-table">
+                <thead>
+                  <tr>
+                    <th>Description</th>
+                    <th>Unit</th>
+                    <th>Qty</th>
+                    <th>Est. Unit Cost</th>
+                    <th>Remarks</th>
+                    <th>Subtotal</th>
+                    <th>Remove</th>
+                  </tr>
+                </thead>
+                <tbody id="approverItemsBody">
+                  <tr class="item-row">
+                    <td><textarea class="item-desc" rows="1" placeholder="e.g., Bond Paper A4 / Conductor Wire" required></textarea></td>
+                    <td><input type="text" class="item-unit" placeholder="ream / pc / box" required /></td>
+                    <td><input type="number" class="item-qty" min="1" value="1" required /></td>
+                    <td><input type="number" class="item-cost" min="0" step="0.01" value="0.00" required /></td>
+                    <td><textarea class="item-remarks" rows="1" placeholder="Optional note"></textarea></td>
+                    <td class="item-subtotal">&#8369;0.00</td>
+                    <td><button type="button" class="btn-remove-row" title="Remove row">&times;</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="total-bar">
+              <span>Total:</span>
+              <strong id="approverReqGrandTotal">&#8369;0.00</strong>
+            </div>
+          </div>
+
+          <div class="req-sig-block">
+            <div class="req-sig-head">
+              <div>
+                <strong>Signature</strong>
+              </div>
+              <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
+                  <path d="M6 11l7 7"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="req-sig-split">
+              <div class="req-sig-pad-card">
+                <canvas id="approverReqSigCanvas" class="req-sig-canvas"></canvas>
+              </div>
+
+              <div id="approverLiveReqSigPreviewBox" class="req-sig-preview-card">
+                <div class="req-sig-preview-label">Live View</div>
+                <div class="fm-sig-stage">
+                  <div class="fm-sig-ink-slot">
+                    <img id="approverLiveReqSigPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
+                  </div>
+                  <div class="fm-sig-name" id="approverLiveReqSigPreviewName">STAFF REQUESTOR</div>
+                  <div class="fm-sig-role">Signature Over Printed Name</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="button" id="approverResetFormBtn" class="ghost-3d-btn" aria-label="Clear Form" title="Clear Form">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </button>
+            <button type="submit" class="primary-3d-btn" aria-label="Submit" title="Submit">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="22" y1="2" x2="11" y2="13"></line>
+                <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+              </svg>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- VIEW 4: OWN REQUISITIONS TRACKER (Pending / Returned / Approved / Requisition History) -->
+      <section id="viewMyTracker" class="panel-card view-section hidden no-print">
+        <div class="panel-head">
+          <div>
+            <h2 id="myTrackerTitle">Requisition History</h2>
+          </div>
+          <div class="panel-head-controls">
+            <input
+              type="text"
+              id="reqHistorySearch"
+              class="mini-search"
+              placeholder="Search your RF control no., dept, stage..."
+            />
+            <select id="reqHistoryFilter" class="mini-search" style="min-width:190px;">
+              <option value="all">All My Submissions</option>
+              <option value="pending">Pending Approval</option>
+              <option value="returned">Returned / Disapproved</option>
+              <option value="approved">Approved / Ready for BAC</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>RF Control No.</th>
+                <th>Purpose &amp; Dept</th>
+                <th>Current Stage</th>
+                <th>Total Est.</th>
+                <th>Status &amp; Signatures</th>
+                <th>Official Form</th>
+              </tr>
+            </thead>
+            <tbody id="reqHistoryTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL 1: LIVE SIGNATURE PAD FOR PREPARED BY (BAC SECRETARY) -->
+  <div id="liveSignModal" class="sig-modal-backdrop hidden no-print">
+    <div class="sig-modal-card">
+      <div class="sig-modal-head" style="align-items:center;">
+        <div>
+          <h3>Prepared By</h3>
+        </div>
+        <button
+          type="button"
+          id="cancelLiveSigBtn"
+          class="decision-icon-btn decision-icon-muted"
+          aria-label="Close"
+          title="Close"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div id="liveSignMessage" class="alert-banner hidden"></div>
+
+      <div class="req-sig-block">
+        <div class="req-sig-head">
+          <strong>Signature</strong>
+        </div>
+        <div class="req-sig-split">
+          <div class="req-sig-pad-card">
+            <canvas id="liveSignCanvas" class="req-sig-canvas"></canvas>
+          </div>
+
+          <div id="liveSignPreviewBox" class="req-sig-preview-card">
+            <div class="req-sig-preview-label">Live View</div>
+            <div class="fm-sig-stage">
+              <div class="fm-sig-ink-slot">
+                <img id="liveSignPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
+              </div>
+              <div class="fm-sig-name" id="liveSignPreviewName">BAC SECRETARY</div>
+              <div class="fm-sig-role">Signature Over Printed Name</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sig-modal-footer">
+        <button
+          type="button"
+          id="clearLiveSigBtn"
+          class="decision-icon-btn decision-icon-warn"
+          aria-label="Clear Signature"
+          title="Clear"
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
+            <path d="M6 11l7 7"></path>
+          </svg>
+        </button>
+        <button
+          type="button"
+          id="confirmLiveSigBtn"
+          class="decision-icon-btn decision-icon-primary"
+          aria-label="Confirm &amp; Sign"
+          title="Confirm &amp; Sign"
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: LIVE FM-PUR-05 PREVIEW MODAL -->
+  <div id="fmPreviewModal" class="fm-modal-backdrop hidden">
+    <div class="fm-modal-dialog">
+      <div class="fm-modal-toolbar" style="justify-content: flex-end;">
+        <div class="fm-modal-actions">
+          <button type="button" id="printFmPreviewBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
+          <button type="button" id="closeFmPreviewBtn" class="primary-3d-btn" aria-label="Close" title="Close">&#10005;</button>
+        </div>
+      </div>
+
+      <div id="fmPreviewContainer"></div>
+    </div>
+  </div>
+
+  <script type="module" src="../../js/firebase-sdk-bridge.js"></script>
+  <script src="../../js/firebase-config.js"></script>
+  <script src="../../js/data-service.js"></script>
+  <script src="../../js/firebase-driver.js"></script>
+  <script src="../../js/shared/requisition_store.js"></script>
+  <script src="../../js/components/fm_pur_05.js"></script>
+  <script src="../../js/components/po_canvass_form.js"></script>
+  <script src="../../js/components/req_tracker_modal.js"></script>
+  <script src="../../js/components/user_popover.js"></script>
+  <script src="../../js/bac/canvassing.js"></script>
+</body>
+</html>

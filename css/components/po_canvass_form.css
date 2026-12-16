@@ -1,0 +1,478 @@
+/* ==========================================================================
+ * Official LEYECO III Purchase Order / Canvasing Form Component Styles
+ * Faithful white single-page document inside Light & Dark portal themes
+ * ========================================================================== */
+
+.po-form-scroll {
+  width: 100%;
+  overflow-x: auto;
+  padding: 0.35rem 0;
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+.po-form-sheet {
+  width: 100%;
+  min-width: 720px;
+  max-width: 850px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  background: #ffffff;
+  color: #0f172a;
+  border: 1.5px solid #0f172a;
+  border-radius: 6px;
+  padding: 1.35rem 1.45rem 1.25rem;
+  font-family: "Times New Roman", Georgia, "Segoe UI", serif;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+}
+
+/* Header with LEYECO III Logo + NQA / UKAS ISO 9001 QR Badge */
+.po-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.7rem;
+  margin-bottom: 0.55rem;
+}
+
+.po-brand-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.po-logo-img {
+  width: 66px;
+  height: 66px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+.po-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  color: #0f172a;
+}
+
+.po-coop-abbr {
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 1.7rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+}
+
+.po-coop-full {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+}
+
+.po-coop-tagline {
+  font-size: 0.75rem;
+  font-style: italic;
+  color: #334155;
+  margin-top: 0.1rem;
+}
+
+.po-iso-right {
+  flex-shrink: 0;
+}
+
+.po-iso-img {
+  width: 192px;
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Document Title Line */
+.po-title-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.15rem 0 0.5rem;
+}
+
+.po-doc-title {
+  margin: 0;
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #0f172a;
+}
+
+.po-doc-number {
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: #0f172a;
+  min-width: 150px;
+  border-bottom: 1.5px solid #0f172a;
+  padding: 0 0.35rem 0.05rem;
+}
+
+/* Top Metadata Box (TO / Date + Spacer Row) */
+.po-meta-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 0.82rem;
+  margin-bottom: 0.55rem;
+}
+
+.po-meta-table td {
+  border: 1.4px solid #0f172a;
+  padding: 0.32rem 0.45rem;
+  vertical-align: middle;
+  color: #0f172a;
+}
+
+.po-meta-label {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.po-meta-val {
+  font-weight: 700;
+}
+
+.po-meta-spacer td {
+  height: 22px;
+  padding: 0;
+}
+
+/* Order Directive Paragraph */
+.po-directive {
+  margin: 0.45rem 0 0.65rem;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.38;
+  text-align: justify;
+  color: #0f172a;
+}
+
+/* 8-Column Purchase Order Items Table */
+.po-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 0.78rem;
+  margin-bottom: 0.85rem;
+}
+
+.po-items-table th,
+.po-items-table td {
+  border: 1.3px solid #0f172a;
+  padding: 0.28rem 0.35rem;
+  vertical-align: middle;
+  color: #0f172a;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.po-items-table thead th {
+  background: #d9d9d9;
+  font-weight: 700;
+  text-align: center;
+  font-size: 0.76rem;
+  line-height: 1.18;
+  padding: 0.38rem 0.25rem;
+}
+
+.po-items-table tbody tr {
+  height: 24px;
+}
+
+.po-col-center {
+  text-align: center;
+}
+
+.po-col-right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.po-grand-total-row td {
+  height: 28px;
+}
+
+.po-grand-total-label {
+  background: #ffff00;
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.po-grand-total-yellow {
+  background: #ffff00;
+}
+
+.po-grand-total-val {
+  background: #ffff00;
+  text-align: right;
+  font-weight: 800;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signatories 2x2 Grid */
+.po-signatories-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem 2.2rem;
+  margin-top: 0.55rem;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.po-sig-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.po-sig-caption {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: 0.8rem;
+  color: #0f172a;
+  margin-bottom: 0.08rem;
+}
+
+.po-sig-stage {
+  position: relative;
+  text-align: left;
+  padding-top: 38px;
+}
+
+.po-sig-ink-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 50px;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+
+.po-sig-overlay {
+  max-width: 78%;
+  max-height: 46px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: left bottom;
+  display: block;
+  mix-blend-mode: multiply;
+}
+
+.po-sig-name {
+  font-size: 0.8rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #0f172a;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  line-height: 1.25;
+}
+
+.po-sig-role {
+  font-size: 0.72rem;
+  color: #1e293b;
+  line-height: 1.25;
+  margin-top: 0.06rem;
+}
+
+/* Conforme Block (Underline always hugs text/date length cleanly, always UPPERCASE) */
+.po-conforme-wrap {
+  margin-top: 0.95rem;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+  font-family: "Segoe UI", Arial, sans-serif;
+}
+
+.po-conforme-label {
+  font-size: 0.8rem;
+  color: #0f172a;
+  margin-bottom: 0.35rem;
+}
+
+.po-conforme-sizer {
+  display: inline-grid;
+  align-items: center;
+  position: relative;
+  min-width: 175px;
+  max-width: 100%;
+  border-bottom: 1.5px solid #0f172a;
+}
+
+.po-conforme-sizer[data-has-value="true"] {
+  min-width: 0;
+}
+
+.po-conforme-sizer::after {
+  content: attr(data-value);
+  grid-area: 1 / 1;
+  visibility: hidden;
+  white-space: pre;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.12rem 0.2rem 0.08rem;
+}
+
+.po-conforme-line {
+  display: inline-block;
+  min-height: 22px;
+  border-bottom: 1.5px solid #0f172a;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #0f172a;
+  padding: 0 0.2rem 0.08rem;
+}
+
+.po-conforme-sub {
+  font-size: 0.72rem;
+  color: #1e293b;
+  text-align: left;
+  margin-top: 0.14rem;
+}
+
+/* Direct Inline Editable Controls Inside White Official Sheet */
+.po-inline-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: 1.25;
+  padding: 0.08rem 0.22rem;
+  margin: 0;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.po-inline-input::placeholder {
+  color: #94a3b8;
+  font-weight: 500;
+  font-size: 0.72rem;
+}
+
+.po-inline-input:hover {
+  background: rgba(14, 165, 233, 0.07);
+  border-color: rgba(14, 165, 233, 0.28);
+}
+
+.po-inline-input:focus {
+  outline: none;
+  background: rgba(14, 165, 233, 0.12);
+  border-color: #0284c7;
+}
+
+.po-inline-center {
+  text-align: center;
+}
+
+.po-inline-right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.po-inline-pono {
+  display: inline-block;
+  width: auto;
+  min-width: 175px;
+  max-width: 260px;
+  font-family: "Segoe UI", Arial, sans-serif;
+  font-size: 1.06rem;
+  font-weight: 800;
+  border: none;
+  border-bottom: 1.5px solid #0f172a;
+  border-radius: 0;
+  padding: 0 0.35rem 0.05rem;
+}
+
+.po-inline-pono:hover,
+.po-inline-pono:focus {
+  border-color: #0284c7;
+}
+
+.po-inline-conforme {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  border: none !important;
+  border-radius: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.12rem 0.2rem 0.08rem;
+}
+
+/* Print Styles */
+@page {
+  margin: 0;
+  size: letter portrait;
+}
+
+@media print {
+  .po-form-scroll {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .po-form-sheet {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    border: 1.5px solid #000000 !important;
+    padding: 0.9rem 1rem !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .po-inline-input,
+  .po-inline-input:hover,
+  .po-inline-input:focus {
+    background: transparent !important;
+    border-color: transparent !important;
+    outline: none !important;
+  }
+
+  .po-inline-pono {
+    border-bottom: 1.5px solid #0f172a !important;
+  }
+
+  .po-conforme-sizer,
+  .po-conforme-line {
+    border-bottom: 1.5px solid #0f172a !important;
+  }
+
+  .po-inline-conforme {
+    border: none !important;
+  }
+
+  .po-inline-input::placeholder {
+    color: transparent !important;
+  }
+}

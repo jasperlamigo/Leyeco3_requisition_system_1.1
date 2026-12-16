@@ -597,7 +597,10 @@
             <td><span class="stage-pill">${escapeHtml(formatDisplayRole(req.current_stage))}</span></td>
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
-              <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+              <div style="display:flex;gap:0.4rem;align-items:center;">
+                <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(req.id) : ''}
+              </div>
             </td>
           </tr>`
           )
@@ -677,7 +680,10 @@
             </td>
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
-              <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+              <div style="display:flex;gap:0.4rem;align-items:center;">
+                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(req.id) : ''}
+              </div>
             </td>
           </tr>`;
       })
@@ -926,6 +932,7 @@
       approverItemsBody.innerHTML = '';
       const src = Array.isArray(req.items) && req.items.length ? req.items : [null];
       src.forEach((it) => approverItemsBody.appendChild(createApproverItemRow(it)));
+      approverAutoItemRows?.syncRowRequiredAttrs();
     }
     recalcApproverTotals();
     approverReqSigPad?.clear();
@@ -941,9 +948,16 @@
     );
   }
 
+  const approverAutoItemRows = Store.attachAutoAddItemRows?.(
+    approverItemsBody,
+    createApproverItemRow,
+    recalcApproverTotals
+  );
+
   approverAddItemBtn?.addEventListener('click', () => {
     if (!approverItemsBody) return;
     approverItemsBody.appendChild(createApproverItemRow());
+    approverAutoItemRows?.syncRowRequiredAttrs();
     recalcApproverTotals();
   });
 
@@ -964,6 +978,7 @@
         else inp.value = '';
       });
     }
+    approverAutoItemRows?.syncRowRequiredAttrs();
     recalcApproverTotals();
   });
 
@@ -1159,6 +1174,7 @@
             <td>
               <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                 <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(r.id) : ''}
                 ${
                   canResubmit
                     ? `<button type="button" class="primary-3d-btn" data-approver-edit-req="${r.id}">Edit &amp; Resubmit</button>`

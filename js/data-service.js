@@ -190,6 +190,15 @@
       case 'general manager':
       case 'gm':
         return '../approvals/general_manager.html';
+      case 'canvasing':
+      case 'canvassing':
+      case 'canvasser':
+      case 'bac secretary':
+      case 'bac member':
+      case 'bac member 2':
+      case 'bac chairperson':
+      case 'purchaser':
+        return '../bac/canvassing.html';
       default:
         return '../requestor/dashboard.html';
     }

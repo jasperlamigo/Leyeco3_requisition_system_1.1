@@ -1,0 +1,580 @@
+/* ==========================================================================
+ * LEYECO III — Compact 3D Live Requisition Tracker Component Styles
+ * ========================================================================== */
+
+button.btn-track-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0.25rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  cursor: pointer;
+  color: #0d9488 !important;
+  transition: transform 0.14s ease, color 0.15s ease !important;
+}
+
+button.btn-track-icon::after {
+  display: none !important;
+}
+
+button.btn-track-icon:hover:not(:disabled) {
+  transform: scale(1.07) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  color: #0f766e !important;
+}
+
+button.btn-track-icon:active:not(:disabled) {
+  transform: scale(0.97) !important;
+}
+
+button.btn-track-icon svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+  color: inherit;
+}
+
+[data-theme="dark"] button.btn-track-icon {
+  color: #2dd4bf !important;
+}
+
+[data-theme="dark"] button.btn-track-icon:hover:not(:disabled) {
+  color: #5eead4 !important;
+}
+
+/* Modal Backdrop & 3D Floating Shell */
+.tracker-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  perspective: 1100px;
+}
+
+.tracker-modal-backdrop.hidden {
+  display: none !important;
+}
+
+.tracker-modal-card {
+  width: 100%;
+  max-width: 720px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  color: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-top: 2px solid rgba(255, 255, 255, 0.95);
+  border-bottom: 5px solid rgba(15, 23, 42, 0.18);
+  border-radius: 22px;
+  padding: 1.1rem 1.25rem 1.2rem;
+  box-shadow:
+    0 28px 54px -14px rgba(15, 23, 42, 0.38),
+    0 10px 20px -8px rgba(15, 23, 42, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  animation: trackerCardPop 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] .tracker-modal-card {
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 5px solid rgba(2, 6, 23, 0.85);
+  box-shadow:
+    0 28px 56px -12px rgba(0, 0, 0, 0.72),
+    0 10px 24px -6px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+@keyframes trackerCardPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tracker-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+/* Compact 1-Line Header */
+.tracker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+}
+
+.tracker-head-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.tracker-rf-chip {
+  font-size: 0.96rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--text, #0f172a);
+}
+
+.tracker-po-chip {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.18rem 0.52rem;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+  border: 1px solid rgba(2, 132, 199, 0.28);
+}
+
+[data-theme="dark"] .tracker-po-chip {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.tracker-amount-chip {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-muted, #475569);
+  font-variant-numeric: tabular-nums;
+}
+
+.tracker-status-pill {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.58rem;
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 5px rgba(15, 23, 42, 0.12);
+}
+
+.tracker-status-pill.pending {
+  background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.tracker-status-pill.approved {
+  background: linear-gradient(180deg, #dcfce7 0%, #bbf7d0 100%);
+  color: #166534;
+  border: 1px solid #22c55e;
+}
+
+.tracker-status-pill.returned {
+  background: linear-gradient(180deg, #fee2e2 0%, #fecaca 100%);
+  color: #991b1b;
+  border: 1px solid #ef4444;
+}
+
+[data-theme="dark"] .tracker-status-pill.pending {
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.3) 0%, rgba(180, 83, 9, 0.35) 100%);
+  color: #fde68a;
+}
+
+[data-theme="dark"] .tracker-status-pill.approved {
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.28) 0%, rgba(21, 128, 61, 0.35) 100%);
+  color: #86efac;
+}
+
+[data-theme="dark"] .tracker-status-pill.returned {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.28) 0%, rgba(185, 28, 28, 0.35) 100%);
+  color: #fca5a5;
+}
+
+.tracker-close-btn {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--text-muted, #64748b);
+  padding: 0.24rem !important;
+  cursor: pointer;
+  border-radius: 8px;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, color 0.14s ease;
+}
+
+.tracker-close-btn:hover {
+  color: var(--text, #0f172a);
+  transform: scale(1.08);
+}
+
+/* 3D Recessed Track & Elevated Stage Nodes */
+.tracker-3d-stage-wrap {
+  position: relative;
+  padding: 1.55rem 0.4rem 0.55rem;
+  border-radius: 16px;
+  background: linear-gradient(180deg, rgba(226, 232, 240, 0.45) 0%, rgba(241, 245, 249, 0.85) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow:
+    inset 0 2px 6px rgba(15, 23, 42, 0.08),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-theme="dark"] .tracker-3d-stage-wrap {
+  background: linear-gradient(180deg, rgba(2, 6, 23, 0.55) 0%, rgba(15, 23, 42, 0.72) 100%);
+  border-color: rgba(148, 163, 184, 0.16);
+  box-shadow:
+    inset 0 3px 8px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.tracker-3d-steps {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.25rem;
+  align-items: start;
+}
+
+/* Continuous 3D Rail Pipe Behind Orbs */
+.tracker-3d-rail {
+  position: absolute;
+  top: 20px;
+  left: 7%;
+  right: 7%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  box-shadow:
+    inset 0 2px 3px rgba(15, 23, 42, 0.22),
+    0 1px 0 rgba(255, 255, 255, 0.6);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+[data-theme="dark"] .tracker-3d-rail {
+  background: rgba(51, 65, 85, 0.65);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.7),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.tracker-3d-rail-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #16a34a 0%, #22c55e 65%, #34d399 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    0 0 10px rgba(34, 197, 94, 0.5);
+  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tracker-3d-rail-fill.returned {
+  background: linear-gradient(90deg, #16a34a 0%, #ef4444 100%);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.45);
+}
+
+/* Individual 3D Step Button */
+.tracker-3d-node {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.38rem;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0.15rem 0.1rem !important;
+  cursor: pointer;
+  color: inherit;
+  transition: transform 0.16s ease;
+}
+
+.tracker-3d-node::after {
+  display: none !important;
+}
+
+.tracker-3d-node:hover {
+  transform: translateY(-2px);
+}
+
+/* Floating 3D "NOW" / "RETURNED" Pin Above Current Stage */
+.tracker-3d-pin {
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.6rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: #ffffff;
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  border-bottom: 2px solid #92400e;
+  box-shadow: 0 6px 12px -3px rgba(217, 119, 6, 0.55);
+  animation: trackerPinFloat 1.8s ease-in-out infinite;
+}
+
+.tracker-3d-node.returned .tracker-3d-pin {
+  background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%);
+  border-bottom-color: #991b1b;
+  box-shadow: 0 6px 12px -3px rgba(220, 38, 38, 0.55);
+}
+
+@keyframes trackerPinFloat {
+  0%, 100% {
+    transform: translate(-50%, 0);
+  }
+  50% {
+    transform: translate(-50%, -3px);
+  }
+}
+
+/* 3D Glossy Orb */
+.tracker-3d-orb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  font-weight: 900;
+  color: #64748b;
+  background: linear-gradient(180deg, #ffffff 0%, #e2e8f0 100%);
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  border-bottom: 4px solid #94a3b8;
+  box-shadow:
+    0 6px 12px -4px rgba(15, 23, 42, 0.22),
+    inset 0 2px 2px rgba(255, 255, 255, 0.9);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+[data-theme="dark"] .tracker-3d-orb {
+  color: #94a3b8;
+  background: linear-gradient(180deg, #334155 0%, #1e293b 100%);
+  border-color: rgba(148, 163, 184, 0.28);
+  border-bottom: 4px solid #020617;
+  box-shadow:
+    0 6px 12px -3px rgba(0, 0, 0, 0.65),
+    inset 0 1px 1px rgba(255, 255, 255, 0.15);
+}
+
+.tracker-3d-node.done .tracker-3d-orb {
+  color: #ffffff;
+  background: linear-gradient(180deg, #4ade80 0%, #16a34a 70%, #15803d 100%);
+  border: 1.5px solid #86efac;
+  border-bottom: 4px solid #14532d;
+  box-shadow:
+    0 8px 16px -4px rgba(22, 163, 74, 0.45),
+    inset 0 2px 3px rgba(255, 255, 255, 0.55);
+}
+
+.tracker-3d-node.current .tracker-3d-orb {
+  color: #ffffff;
+  transform: translateY(-4px) scale(1.12);
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 55%, #d97706 100%);
+  border: 1.5px solid #fef08a;
+  border-bottom: 4px solid #92400e;
+  box-shadow:
+    0 12px 22px -4px rgba(245, 158, 11, 0.6),
+    0 0 0 5px rgba(245, 158, 11, 0.22),
+    inset 0 2px 3px rgba(255, 255, 255, 0.7);
+}
+
+.tracker-3d-node.returned .tracker-3d-orb {
+  color: #ffffff;
+  transform: translateY(-4px) scale(1.1);
+  background: linear-gradient(180deg, #f87171 0%, #dc2626 65%, #b91c1c 100%);
+  border: 1.5px solid #fecaca;
+  border-bottom: 4px solid #7f1d1d;
+  box-shadow:
+    0 12px 22px -4px rgba(220, 38, 38, 0.55),
+    0 0 0 5px rgba(220, 38, 38, 0.2),
+    inset 0 2px 3px rgba(255, 255, 255, 0.5);
+}
+
+.tracker-3d-node.selected .tracker-3d-orb {
+  outline: 2px solid #0284c7;
+  outline-offset: 3px;
+}
+
+.tracker-3d-label {
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--text-muted, #64748b);
+}
+
+.tracker-3d-node.done .tracker-3d-label {
+  color: #15803d;
+}
+
+.tracker-3d-node.current .tracker-3d-label {
+  color: #b45309;
+}
+
+.tracker-3d-node.returned .tracker-3d-label {
+  color: #b91c1c;
+}
+
+[data-theme="dark"] .tracker-3d-node.done .tracker-3d-label {
+  color: #86efac;
+}
+
+[data-theme="dark"] .tracker-3d-node.current .tracker-3d-label {
+  color: #fde68a;
+}
+
+[data-theme="dark"] .tracker-3d-node.returned .tracker-3d-label {
+  color: #fca5a5;
+}
+
+/* Raised 3D Spotlight Card (Short, Direct-to-the-Point Status) */
+.tracker-3d-spotlight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.9rem;
+  padding: 0.72rem 0.95rem;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-top: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-bottom: 4px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    0 10px 20px -8px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+[data-theme="dark"] .tracker-3d-spotlight {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.92) 0%, rgba(15, 23, 42, 0.98) 100%);
+  border-color: rgba(148, 163, 184, 0.22);
+  border-top-color: rgba(255, 255, 255, 0.14);
+  border-bottom: 4px solid rgba(2, 6, 23, 0.85);
+  box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.6);
+}
+
+.tracker-3d-spotlight.current {
+  border-bottom-color: #d97706;
+}
+
+.tracker-3d-spotlight.done {
+  border-bottom-color: #16a34a;
+}
+
+.tracker-3d-spotlight.returned {
+  border-bottom-color: #dc2626;
+}
+
+.tracker-spot-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.tracker-spot-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text, #0f172a);
+}
+
+.tracker-spot-sub {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+}
+
+.tracker-spot-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-muted, #475569);
+}
+
+.tracker-3d-spotlight.done .tracker-spot-badge {
+  background: rgba(22, 163, 74, 0.15);
+  color: #15803d;
+}
+
+.tracker-3d-spotlight.current .tracker-spot-badge {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+.tracker-3d-spotlight.returned .tracker-spot-badge {
+  background: rgba(220, 38, 38, 0.16);
+  color: #b91c1c;
+}
+
+[data-theme="dark"] .tracker-3d-spotlight.done .tracker-spot-badge {
+  color: #86efac;
+}
+
+[data-theme="dark"] .tracker-3d-spotlight.current .tracker-spot-badge {
+  color: #fde68a;
+}
+
+[data-theme="dark"] .tracker-3d-spotlight.returned .tracker-spot-badge {
+  color: #fca5a5;
+}
+
+.tracker-spot-remark {
+  width: 100%;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.32rem 0.55rem;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.1);
+  border-left: 3px solid #dc2626;
+  color: var(--text, #0f172a);
+}
+
+@media (max-width: 640px) {
+  .tracker-modal-card {
+    padding: 0.9rem 0.85rem 1rem;
+  }
+
+  .tracker-3d-stage-wrap {
+    overflow-x: auto;
+    padding: 1.5rem 0.5rem 0.5rem;
+  }
+
+  .tracker-3d-steps {
+    min-width: 520px;
+  }
+}
+
+@media print {
+  .tracker-modal-backdrop,
+  button.btn-track-icon {
+    display: none !important;
+  }
+}

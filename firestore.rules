@@ -68,6 +68,10 @@ service cloud.firestore {
         'Auditor',
         'Internal Auditor',
         'General Manager',
+        'Canvasing',
+        'Canvassing',
+        'Canvasser',
+        'BAC Secretary',
         'Admin'
       ];
     }
@@ -90,7 +94,11 @@ service cloud.firestore {
           (roleKey == 'Warehouse Section Head' && (getStaffProfile().role == 'Warehouse Head' || getStaffProfile().secondaryRole == 'Warehouse Head')) ||
           (roleKey == 'Warehouse Head' && (getStaffProfile().role == 'Warehouse Section Head' || getStaffProfile().secondaryRole == 'Warehouse Section Head')) ||
           (roleKey == 'Auditor' && (getStaffProfile().role == 'Internal Auditor' || getStaffProfile().secondaryRole == 'Internal Auditor')) ||
-          (roleKey == 'Internal Auditor' && (getStaffProfile().role == 'Auditor' || getStaffProfile().secondaryRole == 'Auditor'))
+          (roleKey == 'Internal Auditor' && (getStaffProfile().role == 'Auditor' || getStaffProfile().secondaryRole == 'Auditor')) ||
+          (roleKey == 'BAC Secretary' && (
+            getStaffProfile().role in ['Canvasing', 'Canvassing', 'Canvasser', 'BAC Secretary'] ||
+            getStaffProfile().secondaryRole in ['Canvasing', 'Canvassing', 'Canvasser', 'BAC Secretary']
+          ))
         )
       );
     }
@@ -132,6 +140,10 @@ service cloud.firestore {
           'Auditor',
           'Internal Auditor',
           'General Manager',
+          'Canvasing',
+          'Canvassing',
+          'Canvasser',
+          'BAC Secretary',
           'Admin'
         ] &&
         data.secondaryRole is string && data.secondaryRole.size() <= 60 && data.secondaryRole in [
@@ -143,7 +155,11 @@ service cloud.firestore {
           'Budget Officer',
           'Auditor',
           'Internal Auditor',
-          'General Manager'
+          'General Manager',
+          'Canvasing',
+          'Canvassing',
+          'Canvasser',
+          'BAC Secretary'
         ] &&
         data.status is string && data.status.size() <= 24 && data.status in ['pending', 'active', 'inactive', 'deactivated', 'rejected'] &&
         data.avatarUrl is string && data.avatarUrl.size() <= 150000 &&
@@ -166,7 +182,8 @@ service cloud.firestore {
           'Warehouse Section Head',
           'Budget Officer',
           'Auditor',
-          'General Manager'
+          'General Manager',
+          'BAC Secretary'
         ] &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
         data.role is string && data.role.size() >= 1 && data.role.size() <= 60 &&

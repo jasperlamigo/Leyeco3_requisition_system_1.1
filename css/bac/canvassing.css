@@ -1,0 +1,215 @@
+/* ==========================================================================
+ * LEYECO III — Standalone Canvasing & Live Purchase Order Workspace Styles
+ * ========================================================================== */
+
+.app-layout.layout-single-col {
+  display: block;
+  max-width: 1120px;
+}
+
+.canvass-main {
+  max-width: 1080px;
+  margin: 0 auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  color: var(--text);
+}
+
+#canvassMessage {
+  max-width: 882px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+  color: var(--text);
+}
+
+/* Compressed outer card tightly hugging the 850px official white form */
+#canvassFormView {
+  max-width: 882px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.canvass-sheet-wrap {
+  padding: 0.7rem 0.85rem 0.85rem;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+/* Slim top bar right above the white Purchase Order form */
+.po-form-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.po-req-select-inline {
+  flex: 1 1 280px;
+  min-width: 210px;
+  max-width: 520px;
+  padding: 0.42rem 0.68rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.81rem;
+  font-weight: 600;
+}
+
+.po-req-select-inline:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.canvass-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.canvass-icon-amber {
+  color: #d97706;
+}
+
+[data-theme="dark"] .canvass-icon-amber {
+  color: #fbbf24;
+}
+
+.canvass-icon-emerald {
+  color: #16a34a;
+}
+
+[data-theme="dark"] .canvass-icon-emerald {
+  color: #4ade80;
+}
+
+.canvass-icon-sky {
+  color: #0284c7;
+}
+
+[data-theme="dark"] .canvass-icon-sky {
+  color: #38bdf8;
+}
+
+.canvass-icon-print {
+  color: #2563eb;
+}
+
+[data-theme="dark"] .canvass-icon-print {
+  color: #60a5fa;
+}
+
+.canvass-toolbar-actions .decision-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  transform: none;
+}
+
+#viewCreateRequisition,
+#viewMyTracker,
+#canvassListView {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#approverClearReqSigBtn svg,
+#approverResetFormBtn svg {
+  color: #d97706;
+}
+
+[data-theme="dark"] #approverClearReqSigBtn svg,
+[data-theme="dark"] #approverResetFormBtn svg {
+  color: #fbbf24;
+}
+
+#approverReqForm button[type="submit"] svg {
+  color: #16a34a;
+}
+
+[data-theme="dark"] #approverReqForm button[type="submit"] svg {
+  color: #4ade80;
+}
+
+.canvass-icon-amber-btn {
+  color: #d97706;
+}
+
+[data-theme="dark"] .canvass-icon-amber-btn {
+  color: #fbbf24;
+}
+
+@media (max-width: 640px) {
+  .canvass-sheet-wrap {
+    padding: 0.55rem;
+  }
+
+  .po-req-select-inline {
+    max-width: 100%;
+  }
+}
+
+/* Clean Print Mode */
+@media print {
+  body {
+    background: #ffffff !important;
+    padding: 0.32in !important;
+    margin: 0 !important;
+  }
+
+  .bg-orb,
+  .topbar,
+  .tab-bar-shell,
+  .no-print,
+  #canvassMessage,
+  .sig-modal-backdrop {
+    display: none !important;
+  }
+
+  .app-layout,
+  .canvass-main,
+  #canvassFormView,
+  .canvass-sheet-wrap {
+    display: block !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  body.printing-fm-modal .app-layout,
+  body.printing-fm-modal .canvass-main {
+    display: none !important;
+  }
+
+  body.printing-fm-modal .fm-modal-backdrop {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  body.printing-fm-modal .fm-modal-dialog {
+    max-width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+
+  body.printing-fm-modal .fm-modal-toolbar {
+    display: none !important;
+  }
+}

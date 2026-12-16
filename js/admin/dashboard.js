@@ -5,6 +5,7 @@ const ROLES = [
   'Budget Officer',
   'Internal Auditor',
   'General Manager',
+  'Canvasing',
   'Admin'
 ];
 
@@ -14,7 +15,8 @@ const SECONDARY_ROLES = [
   'Warehouse Head',
   'Budget Officer',
   'Internal Auditor',
-  'General Manager'
+  'General Manager',
+  'Canvasing'
 ];
 
 const ACCOUNTS_STORAGE_KEY = 'leyeco_accounts_v1';
@@ -33,7 +35,8 @@ const DEFAULT_LOCAL_ACCOUNTS = [
   { id: 11, full_name: 'Atty. Sofia Gomez', email: 'bacchair@leyeco.com', department: 'BAC', gender: 'female', role: 'BAC Chairperson', status: 'active', created_at: '2026-12-01 08:48:00' },
   { id: 12, full_name: 'Lorna Mercado', email: 'purchaser@leyeco.com', department: 'Procurement', gender: 'female', role: 'Purchaser', status: 'active', created_at: '2026-12-01 08:50:00' },
   { id: 13, full_name: 'Ramonito Villanueva', email: 'warehouse@leyeco.com', department: 'Warehouse', gender: 'male', role: 'Warehouse Head', status: 'active', created_at: '2026-12-01 08:55:00' },
-  { id: 14, full_name: 'Maria Santos', email: 'maria@leyeco.com', department: 'Finance', gender: 'female', role: '', status: 'pending', created_at: '2026-12-07 09:00:00' }
+  { id: 14, full_name: 'Maria Santos', email: 'maria@leyeco.com', department: 'Finance', gender: 'female', role: '', status: 'pending', created_at: '2026-12-07 09:00:00' },
+  { id: 15, full_name: 'Engr. Thomas John C. Bureres', email: 'canvasing@leyeco.com', department: 'BAC', gender: 'male', role: 'Canvasing', status: 'active', created_at: '2026-12-07 09:05:00' }
 ];
 
 function getLocalAccountDirectory() {
@@ -130,10 +133,13 @@ function roleOptionsHtml(selectedRole = '', allowNone = false) {
   const placeholder = allowNone
     ? `<option value="">None</option>`
     : `<option value="">Select Role</option>`;
-  const list = allowNone ? SECONDARY_ROLES : ROLES;
+  const list = allowNone ? [...SECONDARY_ROLES] : [...ROLES];
+  if (selectedRole && !list.includes(selectedRole)) {
+    list.push(selectedRole);
+  }
   const options = list.map((role) => {
     const sel = role === selectedRole ? 'selected' : '';
-    return `<option value="${role}" ${sel}>${role}</option>`;
+    return `<option value="${escapeHtml(role)}" ${sel}>${escapeHtml(role)}</option>`;
   }).join('');
   return placeholder + options;
 }

@@ -705,13 +705,13 @@ body {
 /* Quick View Accounts Trigger Button & Modal with Hover Login History */
 .quick-view-btn {
   width: 100%;
-  margin-top: 0.75rem;
+  margin-top: 0.65rem;
 }
 
 .auth-form-area button.ghost-3d-btn.google-auth-btn {
   width: 100%;
   min-height: 0 !important;
-  margin: 0.65rem 0 0.75rem;
+  margin: 0.65rem 0 0;
   padding: 0.5rem 0.95rem;
   border-radius: 12px;
   font-family: inherit;

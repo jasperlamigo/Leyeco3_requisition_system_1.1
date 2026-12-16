@@ -162,6 +162,7 @@
     { match: '/approvals/budget_officer.html', allowed: ['budget officer', 'budget'] },
     { match: '/approvals/auditor.html', allowed: ['internal auditor', 'auditor'] },
     { match: '/approvals/general_manager.html', allowed: ['general manager', 'gm'] },
+    { match: '/bac/canvassing.html', allowed: ['canvasing', 'canvassing', 'canvasser', 'bac secretary', 'bac member', 'bac member 2', 'bac chairperson', 'purchaser'] },
   ];
 
   function getPortalRedirectForRole(role) {
@@ -172,6 +173,18 @@
     if (norm === 'budget officer' || norm === 'budget') return '../approvals/budget_officer.html';
     if (norm === 'internal auditor' || norm === 'auditor') return '../approvals/auditor.html';
     if (norm === 'general manager' || norm === 'gm') return '../approvals/general_manager.html';
+    if (
+      norm === 'canvasing' ||
+      norm === 'canvassing' ||
+      norm === 'canvasser' ||
+      norm === 'bac secretary' ||
+      norm === 'bac member' ||
+      norm === 'bac member 2' ||
+      norm === 'bac chairperson' ||
+      norm === 'purchaser'
+    ) {
+      return '../bac/canvassing.html';
+    }
     return '../requestor/dashboard.html';
   }
 
@@ -188,6 +201,7 @@
     { label: 'Budget Officer', href: '../approvals/budget_officer.html', match: '/approvals/budget_officer.html' },
     { label: 'Auditor', href: '../approvals/auditor.html', match: '/approvals/auditor.html' },
     { label: 'General Manager', href: '../approvals/general_manager.html', match: '/approvals/general_manager.html' },
+    { label: 'Canvasing', href: '../bac/canvassing.html', match: '/bac/canvassing.html' },
   ];
 
   function isRoleAllowedOnCurrentPortal(userOrRole) {
@@ -1459,16 +1473,11 @@
     }
 
     if (type === 'aoc' || title.includes('aoc') || title.includes('canvass')) {
-      if (target === 'purchaser' || title.includes('aoc ready for po')) {
-        return { pagePath: 'procurement/po_hub.html', view: 'ready', ref };
-      }
-      if (title.includes('finalized') || title.includes('approved')) {
-        return { pagePath: 'bac/canvassing.html', view: 'approved', ref };
-      }
-      if (title.includes('submitted')) {
-        return { pagePath: 'bac/canvassing.html', view: 'approvals', ref };
-      }
-      return { pagePath: 'bac/canvassing.html', view: 'builder', ref };
+      return { pagePath: 'bac/canvassing.html', view: 'form', ref };
+    }
+
+    if (target === 'canvasing' || target === 'canvassing' || target === 'canvasser' || target === 'bac secretary' || target === 'purchaser') {
+      return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
 
     if (target === 'admin' || title.includes('signature change') || title.includes('registration')) {
@@ -1505,7 +1514,7 @@
     }
 
     if (ref.toUpperCase().startsWith('PO-')) {
-      return { pagePath: 'procurement/po_hub.html', view: 'history', ref };
+      return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
     return null;
   }

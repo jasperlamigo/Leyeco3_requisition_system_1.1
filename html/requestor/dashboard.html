@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="../../css/theme.css" />
   <link rel="stylesheet" href="../../css/requestor/dashboard.css" />
   <link rel="stylesheet" href="../../css/components/fm_pur_05.css" />
+  <link rel="stylesheet" href="../../css/components/req_tracker_modal.css" />
 </head>
 <body data-user-name="Juan Dela Cruz" data-user-role="Requestor" data-user-dept="Engineering">
   <div class="bg-orb orb-1"></div>
@@ -201,7 +202,7 @@
             <h2 id="submittedFormTitle">FM-PUR-05</h2>
           </div>
           <div class="panel-head-actions" style="display:flex;gap:0.55rem;flex-wrap:wrap;">
-            <button type="button" id="printSubmittedFormBtn" class="ghost-3d-btn">Print FM-PUR-05</button>
+            <button type="button" id="printSubmittedFormBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
             <button type="button" id="newReqFromFormBtn" class="primary-3d-btn">+ New Request</button>
             <button type="button" id="backToTrackerBtn" class="ghost-3d-btn" aria-label="Close" title="Close">&#10005;</button>
           </div>
@@ -252,7 +253,7 @@
     <div class="fm-modal-dialog">
       <div class="fm-modal-toolbar" style="justify-content: flex-end;">
         <div class="fm-modal-actions">
-          <button type="button" id="printFmBtn" class="ghost-3d-btn">Print FM-PUR-05</button>
+          <button type="button" id="printFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
           <button type="button" id="closeFmModalBtn" class="primary-3d-btn" aria-label="Close" title="Close">&#10005;</button>
         </div>
       </div>
@@ -267,6 +268,7 @@
   <script src="../../js/firebase-driver.js"></script>
   <script src="../../js/shared/requisition_store.js"></script>
   <script src="../../js/components/fm_pur_05.js"></script>
+  <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/requestor/dashboard.js"></script>
 </body>

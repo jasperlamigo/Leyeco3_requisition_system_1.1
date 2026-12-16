@@ -144,6 +144,7 @@
     [12, 'Lorna Mercado', 'purchaser@leyeco.com', 'Procurement', 'female', 'Purchaser', 'active', '2026-12-01 08:50:00'],
     [13, 'Ramonito Villanueva', 'warehouse@leyeco.com', 'Warehouse', 'male', 'Warehouse Head', 'active', '2026-12-01 08:55:00'],
     [14, 'Maria Santos', 'maria@leyeco.com', 'Finance', 'female', '', 'pending', '2026-12-07 09:00:00'],
+    [15, 'Engr. Thomas John C. Bureres', 'canvasing@leyeco.com', 'BAC', 'male', 'Canvasing', 'active', '2026-12-07 09:05:00'],
   ];
 
   // Precomputed SHA-256 salted hashes for seeded offline demo accounts (default credential: 'password')

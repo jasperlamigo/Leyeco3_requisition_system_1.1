@@ -48,6 +48,10 @@ const ROLE_TO_PROFILE_SLUG = Object.freeze({
   Auditor: 'auditor',
   'Internal Auditor': 'auditor',
   'General Manager': 'general_manager',
+  Canvasing: 'bac_secretary',
+  Canvassing: 'bac_secretary',
+  Canvasser: 'bac_secretary',
+  'BAC Secretary': 'bac_secretary',
 });
 
 const CANONICAL_ROLE_KEY = Object.freeze({
@@ -58,6 +62,10 @@ const CANONICAL_ROLE_KEY = Object.freeze({
   Auditor: 'Auditor',
   'Internal Auditor': 'Auditor',
   'General Manager': 'General Manager',
+  Canvasing: 'BAC Secretary',
+  Canvassing: 'BAC Secretary',
+  Canvasser: 'BAC Secretary',
+  'BAC Secretary': 'BAC Secretary',
 });
 
 const APPROVER_ROLE_KEYS = [
@@ -66,6 +74,7 @@ const APPROVER_ROLE_KEYS = [
   'Budget Officer',
   'Auditor',
   'General Manager',
+  'BAC Secretary',
 ];
 
 const VALID_ROLES = new Set([
@@ -78,6 +87,10 @@ const VALID_ROLES = new Set([
   'Auditor',
   'Internal Auditor',
   'General Manager',
+  'Canvasing',
+  'Canvassing',
+  'Canvasser',
+  'BAC Secretary',
   'Admin',
 ]);
 
@@ -91,6 +104,10 @@ const VALID_SECONDARY_ROLES = new Set([
   'Auditor',
   'Internal Auditor',
   'General Manager',
+  'Canvasing',
+  'Canvassing',
+  'Canvasser',
+  'BAC Secretary',
 ]);
 
 const VALID_REQUISITION_STAGES = new Set([
@@ -151,6 +168,10 @@ function isApproverRoleName(roleVal) {
     'Auditor',
     'Internal Auditor',
     'General Manager',
+    'Canvasing',
+    'Canvassing',
+    'Canvasser',
+    'BAC Secretary',
     'Admin',
   ].includes(r);
 }
@@ -279,6 +300,17 @@ function getRoleRedirect(role) {
   if (norm === 'budget officer' || norm === 'budget') return '../approvals/budget_officer.html';
   if (norm === 'internal auditor' || norm === 'auditor') return '../approvals/auditor.html';
   if (norm === 'general manager' || norm === 'gm') return '../approvals/general_manager.html';
+  if (
+    norm === 'canvasing' ||
+    norm === 'canvassing' ||
+    norm === 'canvasser' ||
+    norm === 'bac secretary' ||
+    norm === 'bac member' ||
+    norm === 'bac chairperson' ||
+    norm === 'purchaser'
+  ) {
+    return '../bac/canvassing.html';
+  }
   return '../requestor/dashboard.html';
 }
 

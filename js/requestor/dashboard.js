@@ -294,8 +294,15 @@
     return tr;
   }
 
+  const autoItemRowsHelper = Store.attachAutoAddItemRows?.(
+    itemsTableBody,
+    createItemRow,
+    recalculateTotals
+  );
+
   addItemRowBtn?.addEventListener('click', () => {
     itemsTableBody.appendChild(createItemRow());
+    autoItemRowsHelper?.syncRowRequiredAttrs();
     recalculateTotals();
   });
 
@@ -310,6 +317,7 @@
       const rows = itemsTableBody.querySelectorAll('.item-row');
       if (rows.length > 1) {
         e.target.closest('tr').remove();
+        autoItemRowsHelper?.syncRowRequiredAttrs();
         recalculateTotals();
       }
     }
@@ -350,6 +358,7 @@
       itemsTableBody.innerHTML = '';
       const srcItems = Array.isArray(req.items) && req.items.length ? req.items : [null];
       srcItems.forEach((it) => itemsTableBody.appendChild(createItemRow(it)));
+      autoItemRowsHelper?.syncRowRequiredAttrs();
     }
     requestorSigPad?.clear();
     recalculateTotals();
@@ -379,6 +388,7 @@
     if (itemsTableBody) {
       itemsTableBody.innerHTML = '';
       itemsTableBody.appendChild(createItemRow());
+      autoItemRowsHelper?.syncRowRequiredAttrs();
     }
     requestorSigPad?.clear();
     recalculateTotals();
@@ -486,6 +496,7 @@
             <td>
               <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                 <button type="button" class="ghost-3d-btn btn-view-icon" data-open-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${window.LeyecoReqTracker ? window.LeyecoReqTracker.buttonHtml(r.id) : ''}
                 ${
                   canResubmit
                     ? `<button type="button" class="primary-3d-btn" data-edit-req-id="${r.id}">Edit &amp; Resubmit</button>`

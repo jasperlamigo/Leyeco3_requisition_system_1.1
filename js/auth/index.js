@@ -102,6 +102,17 @@ function getRedirectForRole(role) {
   if (normalized === "general manager" || normalized === "gm") {
     return "../approvals/general_manager.html";
   }
+  if (
+    normalized === "canvasing" ||
+    normalized === "canvassing" ||
+    normalized === "canvasser" ||
+    normalized === "bac secretary" ||
+    normalized === "bac member" ||
+    normalized === "bac chairperson" ||
+    normalized === "purchaser"
+  ) {
+    return "../bac/canvassing.html";
+  }
   return "../requestor/dashboard.html";
 }
 
@@ -291,6 +302,9 @@ async function renderQuickViewAccounts() {
     "internal auditor",
     "general manager",
     "gm",
+    "canvasing",
+    "canvassing",
+    "canvasser",
   ]);
 
   const filteredAccounts = activeAccounts.filter((acc) =>

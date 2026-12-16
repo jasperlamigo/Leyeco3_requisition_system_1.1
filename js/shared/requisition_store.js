@@ -1331,6 +1331,11 @@
 
     list.unshift(newReq);
     saveRequisitions(list);
+    saveCanvassPoDraft(rfControlNo, {
+      poNo: suggestNextPoNo(),
+      poAutoAssigned: true,
+      date: newReq.date,
+    });
     const createdNotif = addNotification(
       {
         targetRole: 'Department Head',
@@ -2076,8 +2081,8 @@
         updatedAt: 'Dec 04, 2026, 10:00 AM',
       },
       {
-        reqNo: 'RF-2026-007',
-        reqId: 107,
+        reqNo: 'RF-2025-098',
+        reqId: 98,
         department: 'IT',
         requestor: 'Kristine Salgado',
         purpose: 'Field metering tablets & portable thermal printer kit',
@@ -2551,7 +2556,7 @@
     return [
       {
         id: 7001,
-        reqNo: 'RF-2026-007',
+        reqNo: 'RF-2025-098',
         poNo: '',
         supplier: 'Visayas Tech Solutions Inc.',
         supplierContact: 'Palo, Leyte • (053) 323-9001',
@@ -2594,7 +2599,7 @@
     if (!po) return po;
     const purchaserProf = getProfile('Purchaser');
     const gmProf = getProfile('General Manager');
-    if (!po.deliveryPlace) po.deliveryPlace = 'LEYECO III Central Warehouse, Tunga, Leyte';
+    if (!po.deliveryPlace) po.deliveryPlace = 'LEYECO III Office, Real St., Balire, Tunga, Leyte';
     if (!po.supplierContact) {
       const aocs = readJson(STORAGE_KEYS.AOCS, defaultAocs);
       const hitAoc = aocs.find((a) => a.reqNo === po.reqNo);
@@ -2603,13 +2608,388 @@
       );
       po.supplierContact = hitSup?.contact || 'Verified LEYECO Vendor on file';
     }
-    if (po.poNo) {
+    if (po.poNo && !po.isCanvassDraft) {
       if (!po.preparedByName) po.preparedByName = purchaserProf?.fullName || 'Lorna Mercado';
       if (!po.preparedBySignature) po.preparedBySignature = purchaserProf?.specimenSignature || SAMPLE_SIGS.purchaser;
       if (!po.approvedByName) po.approvedByName = gmProf?.fullName || 'Dir. Arturo Villanueva';
       if (!po.approvedBySignature) po.approvedBySignature = gmProf?.specimenSignature || SAMPLE_SIGS.gm;
     }
     return po;
+  }
+
+  function suggestNextPoNo() {
+    const pos = getPurchaseOrders();
+    const year = new Date().getFullYear();
+    const prefix = `PO-${year}-`;
+    let maxSeq = 0;
+    pos.forEach((p) => {
+      const m = String(p?.poNo || '').match(/^PO-\d{4}-(\d+)/i);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+    const next = Math.max(pos.filter((p) => p?.poNo).length, maxSeq) + 1;
+    return `${prefix}${String(next).padStart(3, '0')}`;
+  }
+
+  function saveCanvassPoDraft(reqNo, patch = {}) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const req = getRequisitions().find((r) => String(r.rf_control_no) === String(reqNo));
+    let idx = list.findIndex((p) => String(p.reqNo) === String(reqNo));
+
+    let entry =
+      idx >= 0
+        ? Object.assign({}, list[idx], { isCanvassDraft: true })
+        : {
+            id: Date.now() + Math.floor(Math.random() * 400),
+            reqNo,
+            reqId: req?.id || Date.now(),
+            poNo: '',
+            supplier: '',
+            date: req?.date || formatDateOnly(),
+            sourceOfFund: '',
+            conforme: '',
+            deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+            department: req?.department || '',
+            purpose: req?.purpose || '',
+            status: 'Canvassing Draft',
+            isCanvassDraft: true,
+            itemOverrides: {},
+            items: [],
+            preparedByName: '',
+            preparedBySignature: null,
+            preparedBySignedAt: null,
+            createdAt: formatNow(),
+          };
+
+    const allowedKeys = [
+      'poNo',
+      'poAutoAssigned',
+      'supplier',
+      'supplierContact',
+      'terms',
+      'deliveryPlace',
+      'date',
+      'sourceOfFund',
+      'conforme',
+      'extraItems',
+      'status',
+      'preparedByName',
+      'preparedBySignature',
+      'preparedBySignedAt',
+    ];
+    allowedKeys.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(patch, k)) {
+        entry[k] = k === 'conforme' ? String(patch[k] || '').toUpperCase() : patch[k];
+      }
+    });
+
+    if (patch.itemOverrides && typeof patch.itemOverrides === 'object') {
+      const mergedOverrides = Object.assign({}, entry.itemOverrides || {});
+      Object.keys(patch.itemOverrides).forEach((itemIdx) => {
+        mergedOverrides[itemIdx] = Object.assign(
+          {},
+          mergedOverrides[itemIdx] || {},
+          patch.itemOverrides[itemIdx] || {}
+        );
+      });
+      entry.itemOverrides = mergedOverrides;
+    }
+
+    if (req) {
+      entry.reqId = req.id;
+      entry.department = req.department || entry.department;
+      entry.purpose = req.purpose || entry.purpose;
+      entry.items = (req.items || []).map((it, i) => {
+        const ov = (entry.itemOverrides && entry.itemOverrides[i]) || {};
+        const qty = Number(it.qty || 0);
+        const unitPrice =
+          ov.unitPrice !== undefined && ov.unitPrice !== ''
+            ? Number(ov.unitPrice)
+            : Number(it.est_unit_cost || 0);
+        return {
+          desc: it.description || it.desc || '',
+          unit: it.unit || '',
+          qty,
+          unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+          sourceOfFund: ov.sourceOfFund !== undefined ? ov.sourceOfFund : entry.sourceOfFund || '',
+          brand: ov.brand !== undefined ? ov.brand : '',
+        };
+      });
+    }
+
+    entry.updatedAt = formatNow();
+    if (idx >= 0) {
+      list[idx] = entry;
+    } else {
+      list.unshift(entry);
+    }
+
+    savePurchaseOrders(list);
+    apiPost('bac.php', { action: 'save_canvass_po', reqNo, po: entry });
+    return buildMergedCanvassPo(req || reqNo);
+  }
+
+  function ensureAllCanvassPoNumbers() {
+    const reqs = getRequisitions()
+      .slice()
+      .sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+    if (!reqs.length) return;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const year = new Date().getFullYear();
+    const prefix = `PO-${year}-`;
+    let maxSeq = 0;
+    let changed = false;
+
+    list.forEach((p) => {
+      const m = String(p?.poNo || '').match(/^PO-\d{4}-(\d+)/i);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+
+    let nextSeq = Math.max(list.filter((p) => p?.poNo).length, maxSeq) + 1;
+    reqs.forEach((req) => {
+      const existing = list.find((p) => String(p.reqNo) === String(req.rf_control_no));
+      if (existing && (existing.poNo || existing.poAutoAssigned)) return;
+      const autoNo = `${prefix}${String(nextSeq).padStart(3, '0')}`;
+      nextSeq += 1;
+      changed = true;
+      if (existing) {
+        existing.poNo = autoNo;
+        existing.poAutoAssigned = true;
+        existing.isCanvassDraft = true;
+      } else {
+        list.unshift({
+          id: Date.now() + nextSeq,
+          reqNo: req.rf_control_no,
+          reqId: req.id,
+          poNo: autoNo,
+          poAutoAssigned: true,
+          supplier: '',
+          date: req.date || formatDateOnly(),
+          sourceOfFund: '',
+          conforme: '',
+          deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+          department: req.department || '',
+          purpose: req.purpose || '',
+          status: 'Canvassing Draft',
+          isCanvassDraft: true,
+          itemOverrides: {},
+          items: [],
+          preparedByName: '',
+          preparedBySignature: null,
+          preparedBySignedAt: null,
+          createdAt: formatNow(),
+        });
+      }
+    });
+
+    if (changed) {
+      savePurchaseOrders(list);
+    }
+  }
+
+  function addCanvassPoExtraItem(reqNo) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList : [];
+    const poRec = list.find((p) => String(p.reqNo) === String(reqNo));
+    const currentExtras = Array.isArray(poRec?.extraItems) ? poRec.extraItems.slice() : [];
+    currentExtras.push({
+      qty: '',
+      unit: '',
+      description: '',
+      sourceOfFund: poRec?.sourceOfFund || '',
+      unitPrice: '',
+      brand: '',
+    });
+    return saveCanvassPoDraft(reqNo, { extraItems: currentExtras });
+  }
+
+  function updateCanvassPoExtraItem(reqNo, extraIdx, itemPatch = {}) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList : [];
+    const poRec = list.find((p) => String(p.reqNo) === String(reqNo));
+    const currentExtras = Array.isArray(poRec?.extraItems) ? poRec.extraItems.slice() : [];
+    const idx = Number(extraIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= currentExtras.length) return null;
+    currentExtras[idx] = Object.assign({}, currentExtras[idx], itemPatch);
+    return saveCanvassPoDraft(reqNo, { extraItems: currentExtras });
+  }
+
+  function removeCanvassPoExtraItem(reqNo, extraIdx) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList : [];
+    const poRec = list.find((p) => String(p.reqNo) === String(reqNo));
+    const currentExtras = Array.isArray(poRec?.extraItems) ? poRec.extraItems.slice() : [];
+    const idx = Number(extraIdx);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= currentExtras.length) return null;
+    currentExtras.splice(idx, 1);
+    return saveCanvassPoDraft(reqNo, { extraItems: currentExtras });
+  }
+
+  function buildMergedCanvassPo(reqOrControlNo) {
+    const req =
+      reqOrControlNo && typeof reqOrControlNo === 'object'
+        ? reqOrControlNo
+        : getRequisitions().find(
+            (r) =>
+              String(r.rf_control_no) === String(reqOrControlNo) ||
+              Number(r.id) === Number(reqOrControlNo)
+          );
+    if (!req) return null;
+
+    const poList = getPurchaseOrders();
+    const poRec = poList.find((p) => String(p.reqNo) === String(req.rf_control_no)) || null;
+    const aoc = getAocs().find((a) => String(a.reqNo) === String(req.rf_control_no)) || null;
+    const winnerQuote = (aoc?.quotations || []).find((q) => q && q.isWinner) || null;
+    const overrides = poRec?.itemOverrides || {};
+    const globalFund = poRec?.sourceOfFund || '';
+
+    const baseItems = (Array.isArray(req.items) ? req.items : []).map((it, i) => {
+      const ov = overrides[i] || overrides[String(i)] || {};
+      const itemAocWinner = (aoc?.quotations || []).find(
+        (q) => Number(q.itemIndex) === Number(i) && q.isWinner
+      );
+      const qty = Number(it.qty || 0);
+      const rawPrice =
+        ov.unitPrice !== undefined && ov.unitPrice !== ''
+          ? Number(ov.unitPrice)
+          : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
+            ? Number(it.est_unit_cost)
+            : Number(itemAocWinner?.unitPrice || 0);
+      const unitPrice = Number.isFinite(rawPrice) ? rawPrice : 0;
+      const sourceOfFund =
+        ov.sourceOfFund !== undefined && ov.sourceOfFund !== ''
+          ? String(ov.sourceOfFund)
+          : String(it.source_of_fund || globalFund || '');
+      const brand =
+        ov.brand !== undefined && ov.brand !== ''
+          ? String(ov.brand)
+          : String(it.brand || itemAocWinner?.brand || '');
+      return {
+        itemNo: i + 1,
+        reqItemIdx: i,
+        isExtra: false,
+        qty,
+        unit: it.unit || '',
+        description: it.description || it.desc || '',
+        sourceOfFund,
+        unitPrice,
+        brand,
+        total: qty * unitPrice,
+      };
+    });
+
+    const extraItems = (Array.isArray(poRec?.extraItems) ? poRec.extraItems : []).map((ex, j) => {
+      const qtyRaw = ex.qty !== undefined && ex.qty !== '' ? Number(ex.qty) : '';
+      const qtyNum = Number.isFinite(Number(qtyRaw)) ? Number(qtyRaw) : 0;
+      const priceNum =
+        ex.unitPrice !== undefined && ex.unitPrice !== '' && Number.isFinite(Number(ex.unitPrice))
+          ? Number(ex.unitPrice)
+          : 0;
+      return {
+        itemNo: baseItems.length + j + 1,
+        extraIdx: j,
+        isExtra: true,
+        qty: qtyRaw,
+        unit: ex.unit || '',
+        description: ex.description || '',
+        sourceOfFund: ex.sourceOfFund !== undefined ? String(ex.sourceOfFund) : '',
+        unitPrice: priceNum,
+        brand: ex.brand || '',
+        total: qtyNum * priceNum,
+      };
+    });
+
+    const mergedItems = baseItems.concat(extraItems);
+    const grandTotal = mergedItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
+    const sigs = req.signatories || {};
+
+    const aocBacSec = (aoc?.signatures || []).find((s) => s.roleKey === 'BAC Secretary');
+    const preparedSig = poRec?.preparedBySignature || aocBacSec?.signatureDataUrl || null;
+    const preparedName = preparedSig
+      ? (poRec?.preparedByName || aocBacSec?.signerName || 'ENGR. THOMAS JOHN C. BURERES')
+      : 'ENGR. THOMAS JOHN C. BURERES';
+
+    const budgetSlot = sigs.budget_approved || {};
+    const budgetSigned = Boolean(budgetSlot.signature_data_url);
+    const fundsName = budgetSigned
+      ? (budgetSlot.name || 'ABRAHAM MENDIOLA ABARCA, JR.')
+      : 'ABRAHAM MENDIOLA ABARCA, JR.';
+
+    const auditorSlot = sigs.checked_by || {};
+    const auditorSigned = Boolean(auditorSlot.signature_data_url);
+    const preAuditedName = auditorSigned
+      ? (auditorSlot.name || 'RENEE AGUIRRE ONG, CPA')
+      : 'RENEE AGUIRRE ONG, CPA';
+
+    const gmSlot = sigs.approved_by || {};
+    const gmSigned = Boolean(gmSlot.signature_data_url);
+    const approvedName = gmSigned
+      ? (gmSlot.name || 'DR. ALLAN LAMPARAZ LANIBA, OFS')
+      : 'DR. ALLAN LAMPARAZ LANIBA, OFS';
+
+    return {
+      reqId: req.id,
+      reqNo: req.rf_control_no,
+      department: req.department || '',
+      requestor: req.requestor || '',
+      purpose: req.purpose || '',
+      reqStatus: req.status || 'Pending Approval',
+      reqStage: req.current_stage || 'Department Head',
+      poNo: poRec?.poNo || '',
+      supplier: poRec?.supplier || winnerQuote?.supplier || '',
+      date: poRec?.date || req.date || '',
+      sourceOfFund: globalFund,
+      conforme: String(poRec?.conforme || '').toUpperCase(),
+      deliveryPlace: poRec?.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+      items: mergedItems,
+      grandTotal,
+      reqSignatories: sigs,
+      poSignatories: {
+        prepared_by: {
+          title: 'Prepared by:',
+          name: preparedName,
+          roleLabel: 'BAC Secretary',
+          signature_data_url: preparedSig,
+          signed_at: poRec?.preparedBySignedAt || aocBacSec?.signedAt || null,
+          status: preparedSig ? 'signed' : 'pending',
+        },
+        funds_availability: {
+          title: 'Funds Availability:',
+          name: fundsName,
+          roleLabel: 'Accounting Div. Supervisor/Budget Officer',
+          signature_data_url: budgetSlot.signature_data_url || null,
+          signed_at: budgetSlot.signed_at || null,
+          status: budgetSigned ? 'signed' : (budgetSlot.status || 'pending'),
+        },
+        pre_audited_by: {
+          title: 'Pre-Audited by:',
+          name: preAuditedName,
+          roleLabel: 'Internal Audit Dept. Manager',
+          signature_data_url: auditorSlot.signature_data_url || null,
+          signed_at: auditorSlot.signed_at || null,
+          status: auditorSigned ? 'signed' : (auditorSlot.status || 'pending'),
+        },
+        approved_by: {
+          title: 'Approved by:',
+          name: approvedName,
+          roleLabel: 'General Manager',
+          signature_data_url: gmSlot.signature_data_url || null,
+          signed_at: gmSlot.signed_at || null,
+          status: gmSigned ? 'signed' : (gmSlot.status || 'pending'),
+        },
+      },
+    };
   }
 
   function getPurchaseOrders() {
@@ -2947,6 +3327,10 @@
    * ----------------------------------------------------------------------- */
   function createSignaturePad(canvas, onChange) {
     if (!canvas) return null;
+    if (typeof canvas.setAttribute === 'function') {
+      if (!canvas.hasAttribute('role')) canvas.setAttribute('role', 'img');
+      if (!canvas.hasAttribute('aria-label')) canvas.setAttribute('aria-label', 'Signature drawing pad');
+    }
     const ctx = canvas.getContext('2d');
     let isDrawing = false;
     let hasStrokes = false;
@@ -3040,6 +3424,69 @@
     };
   }
 
+  /**
+   * Shared auto-append & dynamic `required` handler for Requisition Item tables.
+   */
+  function attachAutoAddItemRows(tbodyEl, createRowFn, onRecalc) {
+    if (!tbodyEl || typeof createRowFn !== 'function') return null;
+
+    function syncRowRequiredAttrs() {
+      const rows = Array.from(tbodyEl.querySelectorAll('.item-row'));
+      rows.forEach((row, idx) => {
+        const descEl = row.querySelector('.item-desc');
+        const unitEl = row.querySelector('.item-unit');
+        const qtyEl = row.querySelector('.item-qty');
+        const costEl = row.querySelector('.item-cost');
+        const hasAny = Boolean((descEl?.value || '').trim() || (unitEl?.value || '').trim());
+        const isReq = idx === 0 || hasAny;
+        [descEl, unitEl, qtyEl, costEl].forEach((el) => {
+          if (!el) return;
+          if (isReq) el.setAttribute('required', '');
+          else el.removeAttribute('required');
+        });
+      });
+    }
+
+    function maybeAppendRow(triggerTarget) {
+      const rows = Array.from(tbodyEl.querySelectorAll('.item-row'));
+      if (!rows.length) return;
+      const lastRow = rows[rows.length - 1];
+      if (triggerTarget && !lastRow.contains(triggerTarget)) {
+        syncRowRequiredAttrs();
+        return;
+      }
+      const descVal = (lastRow.querySelector('.item-desc')?.value || '').trim();
+      const unitVal = (lastRow.querySelector('.item-unit')?.value || '').trim();
+      if (descVal && unitVal) {
+        const nextRow = createRowFn();
+        tbodyEl.appendChild(nextRow);
+        syncRowRequiredAttrs();
+        onRecalc?.();
+      } else {
+        syncRowRequiredAttrs();
+      }
+    }
+
+    tbodyEl.addEventListener('input', (e) => {
+      syncRowRequiredAttrs();
+      const lastRow = tbodyEl.querySelector('.item-row:last-child');
+      if (!lastRow || !lastRow.contains(e.target)) return;
+      if (e.target.classList.contains('item-cost') || e.target.classList.contains('item-remarks')) {
+        const costVal = Number(lastRow.querySelector('.item-cost')?.value || 0);
+        if (e.target.classList.contains('item-remarks') || costVal > 0) {
+          maybeAppendRow(e.target);
+        }
+      }
+    });
+
+    tbodyEl.addEventListener('change', (e) => {
+      maybeAppendRow(e.target);
+    });
+
+    syncRowRequiredAttrs();
+    return { syncRowRequiredAttrs, maybeAppendRow };
+  }
+
   const StoreAPI = {
     STORAGE_KEYS,
     SIGNATORY_SLOTS,
@@ -3086,6 +3533,14 @@
     savePurchaseOrders,
     generatePurchaseOrder,
     dispatchPurchaseOrderEmail,
+    suggestNextPoNo,
+    ensureAllCanvassPoNumbers,
+    addCanvassPoExtraItem,
+    updateCanvassPoExtraItem,
+    removeCanvassPoExtraItem,
+    saveCanvassPoDraft,
+    buildMergedCanvassPo,
+    attachAutoAddItemRows,
     getArchiveRecords,
     getArchive: getArchiveRecords,
     saveArchiveRecords,

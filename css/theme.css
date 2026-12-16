@@ -368,27 +368,110 @@ button.ghost-3d-btn {
 
 button.btn-inspect.btn-view-icon,
 button.ghost-3d-btn.btn-view-icon {
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
-  padding: 0 !important;
-  border-radius: 11px !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0.25rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  color: #0284c7 !important;
+}
+
+button.btn-inspect.btn-view-icon::after,
+button.ghost-3d-btn.btn-view-icon::after {
+  display: none !important;
+}
+
+button.btn-inspect.btn-view-icon:hover:not(:disabled),
+button.ghost-3d-btn.btn-view-icon:hover:not(:disabled) {
+  transform: translate3d(0, -2px, 0) scale(1.14) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  color: #1d4ed8 !important;
+}
+
+button.btn-inspect.btn-view-icon:active:not(:disabled),
+button.ghost-3d-btn.btn-view-icon:active:not(:disabled) {
+  transform: translate3d(0, 1px, 0) scale(0.95) !important;
 }
 
 button.btn-inspect.btn-view-icon svg,
 button.ghost-3d-btn.btn-view-icon svg {
   display: block;
-  color: #0284c7;
+  width: 20px;
+  height: 20px;
+  color: inherit;
 }
 
-[data-theme="dark"] button.btn-inspect.btn-view-icon svg,
-[data-theme="dark"] button.ghost-3d-btn.btn-view-icon svg {
-  color: #38bdf8;
+[data-theme="dark"] button.btn-inspect.btn-view-icon,
+[data-theme="dark"] button.ghost-3d-btn.btn-view-icon {
+  color: #38bdf8 !important;
+}
+
+[data-theme="dark"] button.btn-inspect.btn-view-icon:hover:not(:disabled),
+[data-theme="dark"] button.ghost-3d-btn.btn-view-icon:hover:not(:disabled) {
+  color: #7dd3fc !important;
+}
+
+button.btn-print-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0.28rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  cursor: pointer;
+  color: #2563eb !important;
+  transition: transform 0.14s ease, color 0.15s ease !important;
+}
+
+button.btn-print-icon::after {
+  display: none !important;
+}
+
+button.btn-print-icon:hover:not(:disabled) {
+  transform: scale(1.06) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  color: #1d4ed8 !important;
+}
+
+button.btn-print-icon:active:not(:disabled) {
+  transform: scale(0.97) !important;
+}
+
+button.btn-print-icon svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  color: inherit;
+}
+
+[data-theme="dark"] button.btn-print-icon {
+  color: #60a5fa !important;
+}
+
+[data-theme="dark"] button.btn-print-icon:hover:not(:disabled) {
+  color: #93c5fd !important;
 }
 
 [data-theme="dark"] button.ghost-3d-btn {
@@ -2157,6 +2240,28 @@ body {
   box-shadow: 0 8px 18px -6px rgba(13, 148, 136, 0.35);
 }
 
+.menu-option-card.req-top-tab[data-view="form"] {
+  border-color: rgba(2, 132, 199, 0.42);
+  background: rgba(2, 132, 199, 0.12);
+}
+.menu-option-card.req-top-tab[data-view="form"].active,
+.menu-option-card.req-top-tab[data-view="form"]:hover {
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.22);
+  box-shadow: 0 8px 18px -6px rgba(2, 132, 199, 0.38);
+}
+
+.menu-option-card.req-top-tab[data-view="list"] {
+  border-color: rgba(99, 102, 241, 0.42);
+  background: rgba(99, 102, 241, 0.12);
+}
+.menu-option-card.req-top-tab[data-view="list"].active,
+.menu-option-card.req-top-tab[data-view="list"]:hover {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.22);
+  box-shadow: 0 8px 18px -6px rgba(99, 102, 241, 0.38);
+}
+
 .menu-option-card.req-top-tab strong {
   font-size: 0.8rem;
   font-weight: 700;
@@ -3424,11 +3529,13 @@ body[data-theme="dark"] .bg-orb {
   }
 
   button.btn-inspect.btn-view-icon,
-  button.ghost-3d-btn.btn-view-icon {
-    width: 40px;
-    height: 40px;
-    min-width: 40px;
-    min-height: 40px;
+  button.ghost-3d-btn.btn-view-icon,
+  button.btn-print-icon {
+    width: auto !important;
+    height: auto !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    padding: 0.25rem !important;
   }
 
   .form-actions,
@@ -3874,8 +3981,6 @@ body[data-theme="dark"] .bg-orb {
     border-radius: 10px !important;
   }
 
-  button.btn-inspect.btn-view-icon,
-  button.ghost-3d-btn.btn-view-icon,
   button.settings-icon-btn {
     width: 36px !important;
     height: 36px !important;
@@ -4013,4 +4118,47 @@ body[data-theme="dark"] .global-settings-head h3 {
 .popover-portal-switcher select:focus {
   outline: none;
   border-color: var(--primary);
+}
+
+#addItemRowBtn,
+#approverAddItemBtn {
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0.2rem 0.35rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #16a34a !important;
+  transition: transform 0.14s ease, color 0.14s ease !important;
+}
+
+#addItemRowBtn::after,
+#approverAddItemBtn::after {
+  display: none !important;
+}
+
+#addItemRowBtn:hover:not(:disabled),
+#approverAddItemBtn:hover:not(:disabled) {
+  transform: scale(1.08) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #15803d !important;
+}
+
+[data-theme="dark"] #addItemRowBtn,
+[data-theme="dark"] #approverAddItemBtn {
+  color: #4ade80 !important;
+}
+
+[data-theme="dark"] #addItemRowBtn:hover:not(:disabled),
+[data-theme="dark"] #approverAddItemBtn:hover:not(:disabled) {
+  color: #86efac !important;
 }
