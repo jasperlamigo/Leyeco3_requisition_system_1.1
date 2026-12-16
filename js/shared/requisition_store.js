@@ -926,7 +926,7 @@
       touched = true;
     }
     if (Array.isArray(data.requisitions)) {
-      writeJson(STORAGE_KEYS.REQUISITIONS, data.requisitions);
+      writeJson(STORAGE_KEYS.REQUISITIONS, sortRequisitionsNewestFirst(data.requisitions));
       touched = true;
     }
     if (Array.isArray(data.changeRequests)) {
@@ -1192,6 +1192,29 @@
   /* --------------------------------------------------------------------------
    * Requisitions CRUD (`leyeco_requisitions`)
    * ----------------------------------------------------------------------- */
+  function parseRfSortKey(req) {
+    const raw = String(req?.rf_control_no || '').trim();
+    const match = raw.match(/(\d{4})-(\d+)/);
+    return {
+      year: match ? Number(match[1]) || 0 : 0,
+      seq: match ? Number(match[2]) || 0 : 0,
+      id: Number(req?.id) || 0,
+      raw,
+    };
+  }
+
+  function sortRequisitionsNewestFirst(list) {
+    if (!Array.isArray(list)) return [];
+    return [...list].sort((a, b) => {
+      const ka = parseRfSortKey(a);
+      const kb = parseRfSortKey(b);
+      if (kb.year !== ka.year) return kb.year - ka.year;
+      if (kb.seq !== ka.seq) return kb.seq - ka.seq;
+      if (kb.id !== ka.id) return kb.id - ka.id;
+      return kb.raw.localeCompare(ka.raw);
+    });
+  }
+
   function getRequisitions() {
     const list = readJson(STORAGE_KEYS.REQUISITIONS, defaultRequisitions);
     if (!serverHydrated) {
@@ -1200,15 +1223,21 @@
         const seed106 = defaultRequisitions().find((r) => Number(r.id) === 106);
         if (seed106) {
           list.push(seed106);
-          writeJson(STORAGE_KEYS.REQUISITIONS, list);
         }
       }
     }
-    return list;
+    const sorted = sortRequisitionsNewestFirst(list);
+    if (
+      sorted.length !== list.length ||
+      sorted.some((item, idx) => item !== list[idx])
+    ) {
+      writeJson(STORAGE_KEYS.REQUISITIONS, sorted);
+    }
+    return sorted;
   }
 
   function saveRequisitions(list) {
-    writeJson(STORAGE_KEYS.REQUISITIONS, list);
+    writeJson(STORAGE_KEYS.REQUISITIONS, sortRequisitionsNewestFirst(list));
   }
 
   function getRequisitionById(id) {
@@ -1225,7 +1254,11 @@
   }) {
     const list = getRequisitions();
     const year = new Date().getFullYear();
-    const nextSeq = list.length + 1;
+    const maxSeqForYear = list.reduce((maxSeq, r) => {
+      const key = parseRfSortKey(r);
+      return key.year === year ? Math.max(maxSeq, key.seq) : maxSeq;
+    }, 0);
+    const nextSeq = Math.max(list.length, maxSeqForYear) + 1;
     const rfControlNo = `RF-${year}-${String(nextSeq).padStart(3, '0')}`;
     const nowText = formatNow();
 

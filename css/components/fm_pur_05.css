@@ -443,16 +443,27 @@
 
 @page {
   size: auto;
-  margin: 0.4in;
+  margin: 0;
 }
 
 @media print {
-  html,
-  body {
+  html {
     background: #ffffff !important;
     color: #0f172a !important;
     margin: 0 !important;
     padding: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    margin: 0 !important;
+    padding: 0.4in !important;
+    box-sizing: border-box !important;
     width: auto !important;
     height: auto !important;
     min-height: 0 !important;
@@ -481,6 +492,7 @@
   }
 
   body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .req-layout,
+  body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
   body:has(.sig-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
   .req-layout:not(:has(.fm-pur-05-sheet, .aoc-print-sheet, .wh-print-paper)),
   .app-layout:not(:has(.fm-pur-05-sheet, .aoc-print-sheet, .wh-print-paper)),

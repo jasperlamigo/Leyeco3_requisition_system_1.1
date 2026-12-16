@@ -330,6 +330,7 @@
     if (pillBtn) {
       const targetLabel = normalized === 'dark' ? 'Light Mode' : 'Dark Mode';
       pillBtn.innerHTML = getThemeIconSvg(normalized);
+      pillBtn.setAttribute('data-theme-icon', normalized === 'dark' ? 'sun' : 'moon');
       pillBtn.setAttribute('data-label', targetLabel);
       pillBtn.setAttribute('aria-label', targetLabel);
     }
@@ -479,6 +480,17 @@
 
   function getUserAvatarKeys(identity) {
     const keys = [];
+    if (identity.email) {
+      keys.push(`email:${identity.email.toLowerCase()}`);
+      return keys;
+    }
+    if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}::${String(identity.name || '').toLowerCase()}`);
+    if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}`);
+    return keys;
+  }
+
+  function getAllLegacyAvatarKeys(identity) {
+    const keys = [];
     if (identity.email) keys.push(`email:${identity.email.toLowerCase()}`);
     if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}::${String(identity.name || '').toLowerCase()}`);
     if (identity.roleKey) keys.push(`role:${identity.roleKey.toLowerCase()}`);
@@ -486,20 +498,35 @@
   }
 
   function getSavedAvatarForIdentity(identity) {
+    try {
+      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+      if (current && identity.email && String(current.email || '').toLowerCase() === identity.email.toLowerCase()) {
+        if (current.avatarDataUrl) return current.avatarDataUrl;
+        if (current.avatarDataUrl === null) return null;
+      }
+    } catch (e) {
+      // ignore
+    }
     const map = getSavedAvatarMap();
     const keys = getUserAvatarKeys(identity);
     for (let i = 0; i < keys.length; i++) {
       if (map[keys[i]]) return map[keys[i]];
     }
-    try {
-      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-      if (current?.avatarDataUrl && (!identity.email || current.email === identity.email)) {
-        return current.avatarDataUrl;
-      }
-    } catch (e) {
-      // ignore
-    }
     return null;
+  }
+
+  function syncSessionAvatarCache(dataUrl) {
+    [CURRENT_USER_KEY, 'leyeco_firebase_session_v1'].forEach((storageKey) => {
+      try {
+        const current = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        if (current) {
+          current.avatarDataUrl = dataUrl;
+          localStorage.setItem(storageKey, JSON.stringify(current));
+        }
+      } catch (e) {
+        // ignore
+      }
+    });
   }
 
   function saveUserAvatar(identity, dataUrl) {
@@ -508,21 +535,27 @@
       map[k] = dataUrl;
     });
     localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
-
-    try {
-      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-      if (current) {
-        current.avatarDataUrl = dataUrl;
-        localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(current));
-      }
-    } catch (e) {
-      // ignore
-    }
+    syncSessionAvatarCache(dataUrl);
 
     window.LeyecoData.fetch('auth/profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'upload_avatar', avatar_data_url: dataUrl }),
+    }).catch(() => null);
+  }
+
+  function removeUserAvatar(identity) {
+    const map = getSavedAvatarMap();
+    getAllLegacyAvatarKeys(identity).forEach((k) => {
+      delete map[k];
+    });
+    localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+    syncSessionAvatarCache(null);
+
+    window.LeyecoData.fetch('auth/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete_avatar' }),
     }).catch(() => null);
   }
 
@@ -551,6 +584,41 @@
     return renderGenderPersonSvg(identity.gender, iconSize);
   }
 
+  function encodeAvatarUnderLimit(img) {
+    const MAX_DATA_URL_LEN = 140000;
+    const sizes = [256, 192, 128];
+    const mimeCandidates = ['image/webp', 'image/jpeg'];
+    const qualities = [0.85, 0.72, 0.58, 0.45];
+
+    for (let s = 0; s < sizes.length; s++) {
+      const targetSize = sizes[s];
+      const canvas = document.createElement('canvas');
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const ctx = canvas.getContext('2d');
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+
+      for (let m = 0; m < mimeCandidates.length; m++) {
+        const mime = mimeCandidates[m];
+        for (let q = 0; q < qualities.length; q++) {
+          ctx.clearRect(0, 0, targetSize, targetSize);
+          if (mime === 'image/jpeg') {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, targetSize, targetSize);
+          }
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+          const out = canvas.toDataURL(mime, qualities[q]);
+          if (out && out.startsWith(`data:${mime}`) && out.length <= MAX_DATA_URL_LEN) {
+            return out;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function resizeAvatarFile(file, callback) {
     const reader = new FileReader();
     reader.onload = () => {
@@ -558,21 +626,23 @@
       const img = new Image();
       img.onload = () => {
         try {
-          const targetSize = 256;
-          const canvas = document.createElement('canvas');
-          canvas.width = targetSize;
-          canvas.height = targetSize;
-          const ctx = canvas.getContext('2d');
-          const minSide = Math.min(img.width, img.height);
-          const sx = (img.width - minSide) / 2;
-          const sy = (img.height - minSide) / 2;
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
-          callback(canvas.toDataURL('image/png'));
+          const compressed = encodeAvatarUnderLimit(img);
+          if (compressed) {
+            callback(compressed);
+          } else if (typeof rawDataUrl === 'string' && rawDataUrl.length <= 140000) {
+            callback(rawDataUrl);
+          }
         } catch (err) {
+          if (typeof rawDataUrl === 'string' && rawDataUrl.length <= 140000) {
+            callback(rawDataUrl);
+          }
+        }
+      };
+      img.onerror = () => {
+        if (typeof rawDataUrl === 'string' && rawDataUrl.length <= 140000) {
           callback(rawDataUrl);
         }
       };
-      img.onerror = () => callback(rawDataUrl);
       img.src = rawDataUrl;
     };
     reader.readAsDataURL(file);
@@ -841,6 +911,60 @@
           </div>
         </div>
       </div>
+
+      <!-- PROFILE PICTURE VIEWER & DELETE MODAL -->
+      <div id="globalAvatarViewerModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog avatar-viewer-dialog" role="dialog" aria-modal="true" aria-labelledby="globalAvatarViewerName">
+          <div class="global-settings-head" style="align-items:center;">
+            <h3 id="globalAvatarViewerName">Profile Picture</h3>
+            <button
+              type="button"
+              id="closeAvatarViewerBtn"
+              class="avatar-viewer-icon-btn avatar-viewer-close-btn"
+              aria-label="Close"
+              title="Close"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div class="avatar-viewer-frame">
+            <img id="globalAvatarViewerImg" alt="Profile picture preview" />
+          </div>
+
+          <div class="avatar-viewer-actions">
+            <button
+              type="button"
+              id="viewerChangeAvatarBtn"
+              class="avatar-viewer-icon-btn primary"
+              aria-label="Change Profile Picture"
+              title="Change Profile Picture"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                <circle cx="12" cy="13" r="4"></circle>
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="deleteAvatarBtn"
+              class="avatar-viewer-icon-btn danger"
+              aria-label="Delete Profile Picture"
+              title="Delete Profile Picture"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                <line x1="10" y1="11" x2="10" y2="17"></line>
+                <line x1="14" y1="11" x2="14" y2="17"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
     `;
 
     document.body.appendChild(wrapper);
@@ -848,6 +972,7 @@
     const settingsModal = document.getElementById('globalSettingsModal');
     const sigChangeModal = document.getElementById('globalSigChangeModal');
     const deleteModal = document.getElementById('globalDeleteAccModal');
+    const avatarViewerModal = document.getElementById('globalAvatarViewerModal');
     const sigCanvas = document.getElementById('globalSigChangeCanvas');
     const sigBanner = document.getElementById('globalSigChangeBanner');
     const settingsFeedback = document.getElementById('globalSettingsFeedback');
@@ -981,6 +1106,7 @@
         soundBtn.innerHTML = enabled ? SPEAKER_ON_SVG : SPEAKER_OFF_SVG;
         soundBtn.classList.toggle('primary-3d-btn', enabled);
         soundBtn.classList.toggle('ghost-3d-btn', !enabled);
+        soundBtn.setAttribute('data-sound-state', enabled ? 'on' : 'off');
         soundBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       }
       if (soundItem) {
@@ -999,6 +1125,23 @@
     function closeSigChangeModal() {
       sigChangeModal?.classList.add('hidden');
     }
+
+    function closeAvatarViewerModal() {
+      avatarViewerModal?.classList.add('hidden');
+    }
+
+    document.getElementById('closeAvatarViewerBtn')?.addEventListener('click', closeAvatarViewerModal);
+    bindBackdropDismiss(avatarViewerModal, closeAvatarViewerModal);
+
+    document.getElementById('viewerChangeAvatarBtn')?.addEventListener('click', () => {
+      document.getElementById('avatarFileInput')?.click();
+    });
+
+    document.getElementById('deleteAvatarBtn')?.addEventListener('click', () => {
+      removeUserAvatar(resolveUserIdentity());
+      refreshTopbarIdentity();
+      closeAvatarViewerModal();
+    });
 
     document.getElementById('closeSigChangeModalBtn')?.addEventListener('click', closeSigChangeModal);
     document.getElementById('cancelGlobalSigChangeBtn')?.addEventListener('click', closeSigChangeModal);
@@ -1952,7 +2095,7 @@
         <div class="user-popover-card" id="userPopoverCard" role="menu">
           <div class="popover-profile-head">
             <div class="popover-avatar-wrap">
-              <div class="popover-avatar-circle" id="popoverAvatarCircle">${renderAvatarInner(identity, 42)}</div>
+              <div class="popover-avatar-circle" id="popoverAvatarCircle" role="button" tabindex="0" aria-label="View Profile Picture" title="View Profile Picture">${renderAvatarInner(identity, 42)}</div>
               <button
                 type="button"
                 class="avatar-camera-btn"
@@ -2227,6 +2370,10 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const avatarViewer = document.getElementById('globalAvatarViewerModal');
+        if (avatarViewer && !avatarViewer.classList.contains('hidden')) {
+          avatarViewer.classList.add('hidden');
+        }
         if (wrap?.classList.contains('open') || wrap?.classList.contains('hover-open')) {
           closeUserPopoverImmediately(true);
           userHoverOpenedAt = 0;
@@ -2251,8 +2398,37 @@
       }
     });
 
+    const avatarCircleBtn = document.getElementById('popoverAvatarCircle');
     const avatarUploadBtn = document.getElementById('avatarUploadBtn');
     const avatarFileInput = document.getElementById('avatarFileInput');
+
+    function openAvatarViewerOrUpload() {
+      const identity = resolveUserIdentity();
+      const uploadedUrl = getSavedAvatarForIdentity(identity);
+      if (!uploadedUrl) {
+        avatarFileInput?.click();
+        return;
+      }
+      ensureSettingsModals();
+      const modal = document.getElementById('globalAvatarViewerModal');
+      const imgEl = document.getElementById('globalAvatarViewerImg');
+      const nameEl = document.getElementById('globalAvatarViewerName');
+      if (imgEl) imgEl.src = uploadedUrl;
+      if (nameEl) nameEl.textContent = identity.name || 'Profile Picture';
+      closeUserPopoverImmediately(true);
+      modal?.classList.remove('hidden');
+    }
+
+    avatarCircleBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openAvatarViewerOrUpload();
+    });
+    avatarCircleBtn?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openAvatarViewerOrUpload();
+      }
+    });
 
     avatarUploadBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -2265,6 +2441,11 @@
       resizeAvatarFile(file, (dataUrl) => {
         saveUserAvatar(resolveUserIdentity(), dataUrl);
         refreshTopbarIdentity();
+        const viewerModal = document.getElementById('globalAvatarViewerModal');
+        const viewerImg = document.getElementById('globalAvatarViewerImg');
+        if (viewerModal && !viewerModal.classList.contains('hidden') && viewerImg) {
+          viewerImg.src = dataUrl;
+        }
       });
       e.target.value = '';
     });

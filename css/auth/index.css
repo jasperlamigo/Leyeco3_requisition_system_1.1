@@ -523,18 +523,30 @@ body {
   transform: none !important;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: #0284c7;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+[data-theme="dark"] .toggle-pass {
+  color: #38bdf8;
 }
 
 .toggle-pass:hover,
 .toggle-pass:active,
 .toggle-pass:focus {
   transform: none !important;
+  color: #1d4ed8;
+}
+
+[data-theme="dark"] .toggle-pass:hover,
+[data-theme="dark"] .toggle-pass:active,
+[data-theme="dark"] .toggle-pass:focus {
+  color: #7dd3fc;
 }
 
 /* LEYECO III Brand-Uniform CTA Button: Golden Yellow in Light Mode, Crimson-Red in Dark Mode */

@@ -664,17 +664,22 @@
       const action = String(body.action || '');
       const sdk = await getCloudSdk();
       const u = db.users.find((x) => String(x.email).toLowerCase() === String(currentUser.email).toLowerCase());
-      if (action === 'upload_avatar') {
+      if (action === 'upload_avatar' || action === 'delete_avatar') {
+        const nextAvatarUrl = action === 'delete_avatar' ? null : (body.avatar_data_url || null);
         if (u) {
-          u.avatar_url = body.avatar_data_url || null;
+          u.avatar_url = nextAvatarUrl;
           saveDb(db);
         }
         if (sdk && sdk.isSignedIn()) {
-          await sdk.updateOwnProfile({ avatarUrl: body.avatar_data_url || '' }).catch(() => {});
+          await sdk.updateOwnProfile({ avatarUrl: nextAvatarUrl || '' }).catch(() => {});
         }
-        currentUser.avatarDataUrl = body.avatar_data_url || null;
+        currentUser.avatarDataUrl = nextAvatarUrl;
         setSessionUser(currentUser);
-        return jsonRes(200, { success: true, user: currentUser, message: 'Profile picture saved.' });
+        return jsonRes(200, {
+          success: true,
+          user: currentUser,
+          message: nextAvatarUrl ? 'Profile picture saved.' : 'Profile picture deleted.',
+        });
       }
       if (action === 'delete_account') {
         if (u) {

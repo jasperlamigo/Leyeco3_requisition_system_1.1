@@ -710,7 +710,7 @@ body::before {
 .workspace-toolbar.req-top-nav-bar {
   display: flex;
   flex-direction: row;
-  justify-content: flex-start;
+  justify-content: safe center;
   align-items: center;
   flex-wrap: nowrap;
   overflow-x: auto;

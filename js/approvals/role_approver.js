@@ -128,6 +128,8 @@
   const liveSignInfo = document.getElementById('liveSignInfo');
   const liveSignMessage = document.getElementById('liveSignMessage');
   const liveSignCanvas = document.getElementById('liveSignCanvas');
+  const liveSignPreviewImg = document.getElementById('liveSignPreviewImg');
+  const liveSignPreviewName = document.getElementById('liveSignPreviewName');
   const clearLiveSigBtn = document.getElementById('clearLiveSigBtn');
   const cancelLiveSigBtn = document.getElementById('cancelLiveSigBtn');
   const confirmLiveSigBtn = document.getElementById('confirmLiveSigBtn');
@@ -777,14 +779,6 @@
     if (decisionComment) decisionComment.value = '';
 
     const canAct = req.current_stage === ROLE && req.status === 'Pending Approval';
-    if (reviewStageLabel) {
-      reviewStageLabel.textContent = canAct
-        ? `${DISPLAY_ROLE.toUpperCase()} REVIEW — FM-PUR-05`
-        : `${req.status.toUpperCase()} • ${formatDisplayRole(req.current_stage).toUpperCase()}`;
-    }
-    if (reviewTitle) {
-      reviewTitle.textContent = `${req.rf_control_no} — ${req.requestor} (${formatDisplayDept(req.department)})`;
-    }
 
     if (renderForm && fmReviewContainer) {
       renderForm(fmReviewContainer, req);
@@ -859,39 +853,64 @@
     updateApproverLiveSigPreview();
   }
 
-  function updateApproverLiveSigPreview() {
-    if (approverLiveReqSigPreviewName) {
-      const n = (approverReqName?.value || '').trim();
-      approverLiveReqSigPreviewName.textContent = (n || 'STAFF REQUESTOR').toUpperCase();
+  function renderLiveSigPreview(pad, imgEl, nameEl, nameText, fallbackName) {
+    if (nameEl) {
+      const n = String(nameText || '').trim();
+      nameEl.textContent = (n || fallbackName).toUpperCase();
     }
-    if (approverLiveReqSigPreviewImg && approverReqSigPad) {
-      if (!approverReqSigPad.isEmpty()) {
-        approverLiveReqSigPreviewImg.src = approverReqSigPad.toDataURL();
-        approverLiveReqSigPreviewImg.classList.remove('hidden');
+    if (imgEl && pad) {
+      if (!pad.isEmpty()) {
+        imgEl.src = pad.toDataURL();
+        imgEl.classList.remove('hidden');
       } else {
-        approverLiveReqSigPreviewImg.removeAttribute('src');
-        approverLiveReqSigPreviewImg.classList.add('hidden');
+        imgEl.removeAttribute('src');
+        imgEl.classList.add('hidden');
       }
     }
   }
 
-  approverReqName?.addEventListener('input', updateApproverLiveSigPreview);
-  if (approverReqSigCanvas) {
-    let approverSigPreviewRaf = 0;
-    const scheduleApproverLiveSigPreview = () => {
-      if (approverSigPreviewRaf) return;
-      approverSigPreviewRaf = requestAnimationFrame(() => {
-        approverSigPreviewRaf = 0;
-        updateApproverLiveSigPreview();
+  function bindLiveSigCanvas(canvas, updateFn) {
+    if (!canvas) return;
+    let rafId = 0;
+    const schedule = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        updateFn();
       });
     };
     ['pointerdown', 'pointermove', 'mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach((evt) => {
-      approverReqSigCanvas.addEventListener(evt, scheduleApproverLiveSigPreview, { passive: true });
+      canvas.addEventListener(evt, schedule, { passive: true });
     });
     ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach((evt) => {
-      approverReqSigCanvas.addEventListener(evt, () => setTimeout(updateApproverLiveSigPreview, 10));
+      canvas.addEventListener(evt, () => setTimeout(updateFn, 10));
     });
   }
+
+  function updateApproverLiveSigPreview() {
+    renderLiveSigPreview(
+      approverReqSigPad,
+      approverLiveReqSigPreviewImg,
+      approverLiveReqSigPreviewName,
+      approverReqName?.value,
+      'STAFF REQUESTOR'
+    );
+  }
+
+  function updateLiveSignModalPreview() {
+    const profile = Store.getProfile(ROLE);
+    renderLiveSigPreview(
+      liveSignPad,
+      liveSignPreviewImg,
+      liveSignPreviewName,
+      profile?.fullName || DISPLAY_ROLE,
+      'APPROVER'
+    );
+  }
+
+  approverReqName?.addEventListener('input', updateApproverLiveSigPreview);
+  bindLiveSigCanvas(approverReqSigCanvas, updateApproverLiveSigPreview);
+  bindLiveSigCanvas(liveSignCanvas, updateLiveSignModalPreview);
 
   function startApproverEditOwnReq(reqId) {
     const req = Store.getRequisitionById(reqId);
@@ -1165,9 +1184,7 @@
   function openFmPreviewModal(req) {
     if (!fmPreviewModal || !req) return;
     if (fmPreviewTitle) fmPreviewTitle.textContent = '';
-    if (fmPreviewSubtitle) {
-      fmPreviewSubtitle.textContent = `Requested by ${req.requestor} (${formatDisplayDept(req.department)}) • Status: ${req.status} (${formatDisplayRole(req.current_stage)})`;
-    }
+    if (fmPreviewSubtitle) fmPreviewSubtitle.textContent = '';
     if (renderForm && fmPreviewContainer) {
       renderForm(fmPreviewContainer, req);
     }
@@ -1299,6 +1316,7 @@
 
     hideBanner(liveSignMessage);
     liveSignModal?.classList.remove('hidden');
+    updateLiveSignModalPreview();
     requestAnimationFrame(() => {
       if (!liveSignPad) {
         liveSignPad = Store.createSignaturePad(liveSignCanvas);
@@ -1306,12 +1324,14 @@
         liveSignPad.clear();
         liveSignPad.resize();
       }
+      updateLiveSignModalPreview();
     });
   });
 
   clearLiveSigBtn?.addEventListener('click', () => {
     hideBanner(liveSignMessage);
     liveSignPad?.clear();
+    updateLiveSignModalPreview();
   });
 
   cancelLiveSigBtn?.addEventListener('click', () => {

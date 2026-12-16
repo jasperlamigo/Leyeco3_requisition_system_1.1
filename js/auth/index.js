@@ -153,15 +153,22 @@ function recordLoginHistory(user) {
 
 function completeLogin(user) {
   recordLoginHistory(user);
-  if (user.avatarDataUrl) {
-    try {
-      const avMap = JSON.parse(localStorage.getItem("leyeco_avatars_v1") || "{}");
-      if (user.email) avMap[`email:${user.email.toLowerCase()}`] = user.avatarDataUrl;
-      if (user.role) avMap[`role:${user.role.toLowerCase()}`] = user.avatarDataUrl;
+  try {
+    const avMap = JSON.parse(localStorage.getItem("leyeco_avatars_v1") || "{}");
+    const emailKey = user.email ? `email:${user.email.toLowerCase()}` : null;
+    if (user.avatarDataUrl) {
+      if (emailKey) {
+        avMap[emailKey] = user.avatarDataUrl;
+      } else if (user.role) {
+        avMap[`role:${user.role.toLowerCase()}`] = user.avatarDataUrl;
+      }
       localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
-    } catch (e) {
-      // ignore
+    } else if (user.avatarDataUrl === null && emailKey && avMap[emailKey]) {
+      delete avMap[emailKey];
+      localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
     }
+  } catch (e) {
+    // ignore
   }
   localStorage.setItem("leyeco_current_user", JSON.stringify(user));
   localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(user));
