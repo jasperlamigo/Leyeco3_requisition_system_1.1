@@ -785,7 +785,64 @@ function applyAdminNotificationRoute(route) {
 
 window.addEventListener('leyeco:navigate', (e) => applyAdminNotificationRoute(e.detail));
 
-loadUsers();
+loadUsers().then(() => {
+  handleAdminEmailActionDeepLink();
+});
+
+async function handleAdminEmailActionDeepLink() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const viewParam = (params.get('view') || '').trim();
+    const refParam = (params.get('ref') || '').trim();
+    const emailAction = (params.get('emailAction') || '').trim().toLowerCase();
+    if (!viewParam && !refParam && !emailAction) return;
+
+    if (viewParam && ADMIN_VIEWS[viewParam]) {
+      switchAdminView(viewParam);
+    }
+
+    if (refParam && (!viewParam || viewParam === 'approvals')) {
+      if (pendingUserSearch) {
+        pendingUserSearch.value = refParam;
+        renderTables();
+      }
+      const targetUser = allUsers.find(
+        (u) =>
+          String(u.email || '').toLowerCase() === refParam.toLowerCase() ||
+          String(u.id) === refParam
+      );
+      if (targetUser) {
+        const isPending =
+          targetUser.status === 'pending' ||
+          targetUser.status === 'deactivated' ||
+          !String(targetUser.role || '').trim();
+        if (!isPending && targetUser.status === 'active') {
+          showBanner(`Account ${targetUser.email} is already active (${targetUser.role || 'Staff'}).`);
+        } else if (emailAction === 'accept') {
+          const roleSel = document.querySelector(`[data-role-select="${targetUser.id}"]`);
+          if (roleSel && !roleSel.value) roleSel.value = targetUser.role || 'Requestor';
+          const chosenRole = roleSel?.value || targetUser.role || 'Requestor';
+          if (
+            window.confirm(
+              `Approve & Activate account for ${targetUser.full_name} (${targetUser.email}) with role "${chosenRole}"?`
+            )
+          ) {
+            await approveUser(targetUser.id);
+          }
+        } else if (emailAction === 'reject') {
+          await rejectUser(targetUser.id);
+        }
+      } else if (emailAction) {
+        showBanner(`No pending registration found matching "${refParam}".`, true);
+      }
+    }
+
+    const cleanUrl = window.location.pathname;
+    window.history.replaceState({}, document.title, cleanUrl);
+  } catch (e) {
+    // ignore invalid query params
+  }
+}
 
 /* Live sync: decisions made from the emailed Approve / Reject links (or by another Admin)
    appear here automatically without a manual refresh. */

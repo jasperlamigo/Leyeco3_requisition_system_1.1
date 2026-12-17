@@ -109,6 +109,7 @@ function registerLocalAccount({ full_name, department, gender = "male", role = "
     const adminEmails = accounts
       .filter((a) => a && a.email && String(a.status || '').toLowerCase() === 'active' && String(a.role || '').toLowerCase() === 'admin')
       .map((a) => String(a.email).trim().toLowerCase());
+    const emailParam = encodeURIComponent(email);
     if (adminEmails.length) {
       fetch("/api/notifications/email", {
         method: "POST",
@@ -119,6 +120,18 @@ function registerLocalAccount({ full_name, department, gender = "male", role = "
           message: `${full_name} (${department}) registered with email ${email} requesting the ${role || "Staff"} role. Please review in the Admin Portal.`,
           ref: email,
           stage: "Pending Admin Approval",
+          actions: [
+            {
+              label: "✓ Review & Accept",
+              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=accept`,
+              variant: "approve",
+            },
+            {
+              label: "✕ Review & Reject",
+              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=reject`,
+              variant: "reject",
+            },
+          ],
         }),
       }).catch(() => {});
     }
@@ -131,6 +144,13 @@ function registerLocalAccount({ full_name, department, gender = "male", role = "
         message: `Hi ${full_name}, your LEYECO III Requisition System registration (${department}) has been submitted and is pending Administrator approval.`,
         ref: email,
         stage: "Pending Admin Approval",
+        actions: [
+          {
+            label: "Open Login Portal",
+            url: "/html/auth/index.html",
+            variant: "primary",
+          },
+        ],
       }),
     }).catch(() => {});
   } catch (e) {

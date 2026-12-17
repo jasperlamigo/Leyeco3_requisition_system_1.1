@@ -93,7 +93,7 @@
     return Array.from(set);
   }
 
-  async function dispatchNotificationEmail({ to, title, message, ref = '', stage = '' }) {
+  async function dispatchNotificationEmail({ to, title, message, ref = '', stage = '', actions = [] }) {
     const recipients = Array.from(
       new Set(
         (Array.isArray(to) ? to : to ? [to] : [])
@@ -115,6 +115,7 @@
           message: String(message),
           ref: String(ref || ''),
           stage: String(stage || ''),
+          actions: Array.isArray(actions) ? actions : [],
         }),
       });
       const data = await res.json().catch(() => null);
@@ -518,6 +519,7 @@
       syncDocToFirestore('users', newUser.id, newUser);
 
       const adminEmails = getAdminEmails(db);
+      const emailParam = encodeURIComponent(email);
       if (adminEmails.length) {
         dispatchNotificationEmail({
           to: adminEmails,
@@ -525,6 +527,18 @@
           message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Please review and activate the account in the Admin Portal.`,
           ref: email,
           stage: 'Pending Admin Approval',
+          actions: [
+            {
+              label: '✓ Review & Accept',
+              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=accept`,
+              variant: 'approve',
+            },
+            {
+              label: '✕ Review & Reject',
+              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=reject`,
+              variant: 'reject',
+            },
+          ],
         }).catch(() => {});
       }
       dispatchNotificationEmail({
@@ -533,6 +547,13 @@
         message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval. You will receive another email once your account is activated.`,
         ref: email,
         stage: 'Pending Admin Approval',
+        actions: [
+          {
+            label: 'Open Login Portal',
+            url: '/html/auth/index.html',
+            variant: 'primary',
+          },
+        ],
       }).catch(() => {});
 
       return jsonRes(201, {
@@ -912,6 +933,13 @@
             message: `Hi ${u.full_name || 'User'}, your LEYECO III Requisition System account has been approved and activated by the Administrator with the assigned role: ${roleLabel}. You may now sign in to your portal.`,
             ref: u.email,
             stage: 'Account Active',
+            actions: [
+              {
+                label: 'Sign In to Portal',
+                url: '/html/auth/index.html',
+                variant: 'approve',
+              },
+            ],
           }).catch(() => {});
         } else if (nextStatus === 'rejected') {
           dispatchNotificationEmail({
@@ -920,6 +948,13 @@
             message: `Hi ${u.full_name || 'User'}, your LEYECO III account registration was not approved.${note ? ` Reason: ${note}` : ''} Please contact your Administrator if you need assistance.`,
             ref: u.email,
             stage: 'Registration Rejected',
+            actions: [
+              {
+                label: 'Open Login Page',
+                url: '/html/auth/index.html',
+                variant: 'neutral',
+              },
+            ],
           }).catch(() => {});
         } else if (nextStatus === 'deactivated') {
           dispatchNotificationEmail({
@@ -928,6 +963,13 @@
             message: `Hi ${u.full_name || 'User'}, your LEYECO III Requisition System account has been deactivated by the Administrator. Please contact your Administrator if this was unexpected.`,
             ref: u.email,
             stage: 'Account Deactivated',
+            actions: [
+              {
+                label: 'Open Login Page',
+                url: '/html/auth/index.html',
+                variant: 'neutral',
+              },
+            ],
           }).catch(() => {});
         }
       }
@@ -956,6 +998,13 @@
           message: `Hi ${u.full_name || 'User'}, the Administrator updated your LEYECO III system role assignment to: ${roleLabel}.`,
           ref: u.email,
           stage: 'Role Assignment',
+          actions: [
+            {
+              label: 'Sign In to Portal',
+              url: '/html/auth/index.html',
+              variant: 'primary',
+            },
+          ],
         }).catch(() => {});
       }
       const sdk = await getCloudSdk();

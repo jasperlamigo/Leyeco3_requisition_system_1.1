@@ -7,6 +7,34 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Load local .env file if present without overriding host environment variables
+function loadDotEnvFile() {
+  try {
+    const envPath = path.join(__dirname, '.env');
+    if (!fs.existsSync(envPath)) return;
+    const raw = fs.readFileSync(envPath, 'utf8');
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || process.env[key]) continue;
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      process.env[key] = val;
+    }
+  } catch {
+    // ignore .env read errors
+  }
+}
+loadDotEnvFile();
+
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
@@ -120,6 +148,94 @@ function checkEmailRateLimit(ipKey) {
   return true;
 }
 
+function resolveRequestOrigin(req) {
+  const envBase = String(process.env.PUBLIC_APP_URL || '').trim();
+  if (envBase) {
+    try {
+      return new URL(envBase).origin;
+    } catch {
+      // fall through to request headers
+    }
+  }
+  const protoRaw = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = protoRaw === 'https' ? 'https' : 'http';
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  if (!host) return `http://localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+function sanitizeEmailActions(rawActions, origin) {
+  if (!Array.isArray(rawActions) || !origin) return [];
+  let expectedHost = '';
+  try {
+    expectedHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return [];
+  }
+
+  const out = [];
+  for (const item of rawActions.slice(0, 3)) {
+    if (!item || typeof item !== 'object') continue;
+    const label = sanitizeHeaderText(item.label || '', 48);
+    const rawUrl = String(item.url || '').trim();
+    if (!label || !rawUrl || rawUrl.length > 500) continue;
+
+    let resolvedUrl = '';
+    try {
+      const parsed = rawUrl.startsWith('/')
+        ? new URL(rawUrl, origin)
+        : new URL(rawUrl);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        parsed.host.toLowerCase() === expectedHost
+      ) {
+        resolvedUrl = parsed.href;
+      }
+    } catch {
+      resolvedUrl = '';
+    }
+    if (!resolvedUrl) continue;
+
+    const rawVar = String(item.variant || 'primary').toLowerCase();
+    const variant = ['approve', 'reject', 'primary', 'neutral'].includes(rawVar) ? rawVar : 'primary';
+    out.push({ label, url: resolvedUrl, variant });
+  }
+  return out;
+}
+
+function renderEmailActionsHtml(actions) {
+  if (!actions.length) return '';
+  const palette = {
+    approve: { bg: '#16a34a', color: '#ffffff', border: '#15803d' },
+    reject: { bg: '#dc2626', color: '#ffffff', border: '#b91c1c' },
+    primary: { bg: '#1d4ed8', color: '#ffffff', border: '#1e40af' },
+    neutral: { bg: '#f1f5f9', color: '#0f172a', border: '#cbd5e1' },
+  };
+  const buttons = actions
+    .map((act) => {
+      const st = palette[act.variant] || palette.primary;
+      return `<a href="${escapeHtml(act.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:4px 8px 4px 0;padding:10px 18px;border-radius:10px;background:${st.bg};color:${st.color};border:1px solid ${st.border};font-size:13px;font-weight:700;text-decoration:none;letter-spacing:0.01em;">${escapeHtml(act.label)}</a>`;
+    })
+    .join('');
+  return `<div style="margin:16px 0 18px;padding-top:4px;">${buttons}</div>`;
+}
+
+app.get('/api/notifications/email/status', (_req, res) => {
+  const host = String(process.env.SMTP_HOST || '').trim();
+  const user = String(process.env.SMTP_USER || '').trim();
+  const configured = Boolean(getSmtpTransporter());
+  res.status(200).json({
+    configured,
+    host: host || null,
+    userHint: user ? user.replace(/(^.{2}).*(@.*$)/, '$1***$2') : null,
+  });
+});
+
 app.post('/api/notifications/email', async (req, res) => {
   if (req.headers['x-requested-with'] !== 'LeyecoApp' || !isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
@@ -144,6 +260,8 @@ app.post('/api/notifications/email', async (req, res) => {
   const message = String(body.message || '').trim().slice(0, 1200);
   const ref = sanitizeHeaderText(body.ref || '', 80);
   const stage = sanitizeHeaderText(body.stage || '', 80);
+  const origin = resolveRequestOrigin(req);
+  const actions = sanitizeEmailActions(body.actions, origin);
 
   if (!recipients.length || !message) {
     return res.status(400).json({ success: false, error: 'Valid recipient email(s) and message are required.' });
@@ -175,6 +293,7 @@ app.post('/api/notifications/email', async (req, res) => {
           ${ref ? `<div><strong>Reference:</strong> ${escapeHtml(ref)}</div>` : ''}
           ${stage ? `<div><strong>Current Stage:</strong> ${escapeHtml(stage)}</div>` : ''}
         </div>` : ''}
+        ${renderEmailActionsHtml(actions)}
         <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;">
           This is an automated notification from LEYECO III Requisition System.
         </div>
@@ -182,12 +301,16 @@ app.post('/api/notifications/email', async (req, res) => {
     </div>
   `;
 
+  const actionTextLines = actions.length
+    ? `\n\nActions:\n${actions.map((a) => `- ${a.label}: ${a.url}`).join('\n')}`
+    : '';
+
   try {
     await transporter.sendMail({
       from: fromAddress,
       to: recipients.join(', '),
       subject,
-      text: `${title}\n\n${message}${ref ? `\nReference: ${ref}` : ''}${stage ? `\nStage: ${stage}` : ''}\n\n— LEYECO III Requisition System`,
+      text: `${title}\n\n${message}${ref ? `\nReference: ${ref}` : ''}${stage ? `\nStage: ${stage}` : ''}${actionTextLines}\n\n— LEYECO III Requisition System`,
       html: htmlBody,
     });
     return res.status(200).json({ success: true, configured: true, sentToCount: recipients.length });

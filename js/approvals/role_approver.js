@@ -1572,5 +1572,30 @@
   switchView('awaiting');
   const pendingApproverNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
   if (pendingApproverNav) applyApproverNotificationRoute(pendingApproverNav);
+
+  // Handle direct email deep-link (?view=awaiting&ref=RF-...&emailAction=approve|disapprove)
+  try {
+    const urlParams = new URLSearchParams(window.location.search || '');
+    const urlView = (urlParams.get('view') || '').trim();
+    const urlRef = (urlParams.get('ref') || '').trim();
+    const urlEmailAction = (urlParams.get('emailAction') || '').trim().toLowerCase();
+    if (urlView || urlRef || urlEmailAction) {
+      applyApproverNotificationRoute({ view: urlView || 'awaiting', ref: urlRef });
+      if (urlEmailAction === 'approve' && selectedReqId) {
+        approveBtn?.click();
+      } else if (urlEmailAction === 'disapprove' && selectedReqId) {
+        showBanner(
+          approverBanner,
+          'Enter your disapproval remarks below, then click Disapprove to return this requisition.',
+          true
+        );
+        decisionComment?.focus();
+      }
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  } catch (e) {
+    // ignore URL param errors
+  }
+
   openFirstLoginModalIfNeeded();
 })();

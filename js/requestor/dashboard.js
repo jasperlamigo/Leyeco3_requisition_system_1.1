@@ -754,4 +754,15 @@
   setActiveView('create');
   const pendingNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
   if (pendingNav) applyNotificationRoute(pendingNav);
+  try {
+    const urlParams = new URLSearchParams(window.location.search || '');
+    const urlView = (urlParams.get('view') || '').trim();
+    const urlRef = (urlParams.get('ref') || '').trim();
+    if (urlView || urlRef) {
+      applyNotificationRoute({ view: urlView || 'pending', ref: urlRef });
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  } catch (e) {
+    // ignore URL param errors
+  }
 })();

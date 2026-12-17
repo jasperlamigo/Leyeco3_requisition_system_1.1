@@ -1858,9 +1858,115 @@
     return Array.from(emailSet);
   }
 
-  async function sendEmailNotification({ to, targetRoles, title, message, ref = '', stage = '' }) {
+  function buildEmailActionsForNotification({ targetRoles, title = '', ref = '', actions = null }) {
+    if (Array.isArray(actions) && actions.length) return actions;
+    const roleList = (Array.isArray(targetRoles) ? targetRoles : targetRoles ? [targetRoles] : [])
+      .map(normalizeRoleForEmailMatch)
+      .filter(Boolean);
+    const primaryRole = roleList[0] || '';
+    const refStr = String(ref || '').trim();
+    const refQ = refStr ? `&ref=${encodeURIComponent(refStr)}` : '';
+    const lowerTitle = String(title || '').toLowerCase();
+
+    const approverPageMap = {
+      'department head': 'approvals/dept_head.html',
+      warehouse_head: 'approvals/warehouse_check.html',
+      'budget officer': 'approvals/budget_officer.html',
+      auditor: 'approvals/auditor.html',
+      'general manager': 'approvals/general_manager.html',
+    };
+
+    if (approverPageMap[primaryRole]) {
+      const page = approverPageMap[primaryRole];
+      if (lowerTitle.includes('new requisition') || (lowerTitle.includes('signed') && !lowerTitle.includes('forwarded'))) {
+        return [
+          {
+            label: '✓ Review & Sign (Approve)',
+            url: `/html/${page}?view=awaiting${refQ}&emailAction=approve`,
+            variant: 'approve',
+          },
+          {
+            label: '✕ Disapprove / Return',
+            url: `/html/${page}?view=awaiting${refQ}&emailAction=disapprove`,
+            variant: 'reject',
+          },
+        ];
+      }
+      return [
+        {
+          label: 'Open Approver Portal',
+          url: `/html/${page}?view=awaiting${refQ}`,
+          variant: 'primary',
+        },
+      ];
+    }
+
+    if (primaryRole === 'bac') {
+      return [
+        {
+          label: 'Open Canvasing Purchase Order',
+          url: `/html/bac/canvassing.html?view=form${refQ}`,
+          variant: 'primary',
+        },
+      ];
+    }
+
+    if (primaryRole === 'requestor') {
+      const viewName =
+        lowerTitle.includes('disapproved') || lowerTitle.includes('returned')
+          ? 'returned'
+          : lowerTitle.includes('approved') || lowerTitle.includes('ready for bac')
+            ? 'approved'
+            : 'pending';
+      return [
+        {
+          label: 'View Requisition & Tracker',
+          url: `/html/requestor/dashboard.html?view=${viewName}${refQ}`,
+          variant: 'primary',
+        },
+      ];
+    }
+
+    if (primaryRole === 'admin') {
+      if (lowerTitle.includes('registration') || lowerTitle.includes('account')) {
+        return [
+          {
+            label: '✓ Review & Accept',
+            url: `/html/admin/dashboard.html?view=approvals${refQ}&emailAction=accept`,
+            variant: 'approve',
+          },
+          {
+            label: '✕ Review & Reject',
+            url: `/html/admin/dashboard.html?view=approvals${refQ}&emailAction=reject`,
+            variant: 'reject',
+          },
+        ];
+      }
+      if (lowerTitle.includes('signature')) {
+        return [
+          {
+            label: 'Review Signature Request',
+            url: `/html/admin/dashboard.html?view=sig-requests${refQ}`,
+            variant: 'primary',
+          },
+        ];
+      }
+      return [
+        {
+          label: 'Open Admin Portal',
+          url: `/html/admin/dashboard.html?view=approvals${refQ}`,
+          variant: 'primary',
+        },
+      ];
+    }
+
+    return [];
+  }
+
+  async function sendEmailNotification({ to, targetRoles, title, message, ref = '', stage = '', actions = null }) {
     const recipients = resolveEmailsForRoles(targetRoles, to);
     if (!recipients.length || !message) return false;
+    const resolvedActions = buildEmailActionsForNotification({ targetRoles, title, ref, actions });
     try {
       const res = await fetch('/api/notifications/email', {
         method: 'POST',
@@ -1874,6 +1980,7 @@
           message: formatDisplayNotifText(message),
           ref: String(ref || ''),
           stage: formatDisplayNotifText(stage || ''),
+          actions: resolvedActions,
         }),
       });
       if (!res.ok) return false;
