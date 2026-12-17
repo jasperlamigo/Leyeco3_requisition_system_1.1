@@ -221,6 +221,9 @@
       }
       if (!Array.isArray(db.requisitions) || !db.requisitions.length) {
         db.requisitions = Store.getRequisitions ? Store.getRequisitions() : [];
+      } else if (Store.getRequisitions && !db.requisitions.some((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020')) {
+        const sample20 = Store.getRequisitions().find((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020');
+        if (sample20) db.requisitions.unshift(sample20);
       }
       if (!Array.isArray(db.signature_change_requests) || !db.signature_change_requests.length) {
         db.signature_change_requests = Store.getChangeRequests ? Store.getChangeRequests() : [];
@@ -233,6 +236,9 @@
       }
       if (!Array.isArray(db.purchase_orders) || !db.purchase_orders.length) {
         db.purchase_orders = Store.getPurchaseOrders ? Store.getPurchaseOrders() : [];
+      } else if (Store.getPurchaseOrders && !db.purchase_orders.some((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020')) {
+        const samplePo20 = Store.getPurchaseOrders().find((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020');
+        if (samplePo20) db.purchase_orders.push(samplePo20);
       }
       if (!Array.isArray(db.warehouse_deliveries) || !db.warehouse_deliveries.length) {
         db.warehouse_deliveries = Store.getArchiveRecords ? Store.getArchiveRecords() : [];
@@ -975,6 +981,19 @@
             if (cloudState.profiles) db.specimen_signatures = Object.assign({}, db.specimen_signatures, cloudState.profiles);
             if (Array.isArray(cloudState.requisitions) && cloudState.requisitions.length) {
               db.requisitions = cloudState.requisitions;
+            }
+            if (Array.isArray(cloudState.purchaseOrders) && cloudState.purchaseOrders.length) {
+              const poByReqNo = new Map();
+              (Array.isArray(db.purchase_orders) ? db.purchase_orders : []).forEach((p) => {
+                if (p && p.reqNo) poByReqNo.set(String(p.reqNo), p);
+              });
+              cloudState.purchaseOrders.forEach((cp) => {
+                if (!cp || !cp.reqNo) return;
+                const key = String(cp.reqNo);
+                const prev = poByReqNo.get(key) || {};
+                poByReqNo.set(key, Object.assign({}, prev, cp, { isCanvassDraft: cp.isCanvassDraft !== false }));
+              });
+              db.purchase_orders = Array.from(poByReqNo.values());
             }
             if (Array.isArray(cloudState.changeRequests) && cloudState.changeRequests.length) {
               db.signature_change_requests = cloudState.changeRequests;

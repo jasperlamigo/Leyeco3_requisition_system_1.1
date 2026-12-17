@@ -58,6 +58,8 @@
     const editable = options.editable !== false;
     const items = Array.isArray(canvassPoObj.items) ? canvassPoObj.items : [];
     const totalRowsTarget = Math.max(10, items.length + 1);
+    const densityClass =
+      items.length >= 16 ? ' po-dense-print' : items.length >= 12 ? ' po-compact-print' : '';
     const bodyRowsHtml = [];
 
     for (let i = 0; i < totalRowsTarget; i++) {
@@ -113,7 +115,7 @@
         `);
       } else {
         bodyRowsHtml.push(`
-          <tr>
+          <tr class="po-spacer-row">
             <td>&nbsp;</td>
             <td>&nbsp;</td>
             <td>&nbsp;</td>
@@ -179,7 +181,7 @@
 
     containerEl.innerHTML = `
       <div class="po-form-scroll">
-        <article class="po-form-sheet" aria-label="Official LEYECO III Purchase Order and Canvasing Form">
+        <article class="po-form-sheet${densityClass}" aria-label="Official LEYECO III Purchase Order and Canvasing Form">
           <div class="po-header">
             <div class="po-brand-left">
               <img class="po-logo-img" src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />

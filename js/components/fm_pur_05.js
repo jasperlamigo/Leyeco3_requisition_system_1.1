@@ -61,6 +61,8 @@
 
     const items = Array.isArray(requisitionObj.items) ? requisitionObj.items : [];
     const minRows = Math.max(6, items.length);
+    const fmDensityClass =
+      items.length >= 16 ? ' fm-dense-print' : items.length >= 12 ? ' fm-compact-print' : '';
     const paddedRows = [];
 
     for (let i = 0; i < minRows; i++) {
@@ -146,7 +148,7 @@
 
     containerEl.innerHTML = `
       <div class="fm-pur-05-scroll">
-        <article class="fm-pur-05-sheet" aria-label="Official Requisition Form FM-PUR-05">
+        <article class="fm-pur-05-sheet${fmDensityClass}" aria-label="Official Requisition Form FM-PUR-05">
           <div class="fm-header">
             <div class="fm-logo-badge" aria-hidden="true">
               <img src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />

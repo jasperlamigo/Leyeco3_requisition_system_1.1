@@ -26,6 +26,7 @@
   const canvassReqSelect = document.getElementById('canvassReqSelect');
   const poAddLineToolbarBtn = document.getElementById('poAddLineToolbarBtn');
   const poRemoveLineToolbarBtn = document.getElementById('poRemoveLineToolbarBtn');
+  const poSaveStatus = document.getElementById('poSaveStatus');
   const openPreparedSignBtn = document.getElementById('openPreparedSignBtn');
   const viewFmPur05Btn = document.getElementById('viewFmPur05Btn');
   const printPoBtn = document.getElementById('printPoBtn');
@@ -721,12 +722,23 @@
     }
   });
 
+  let poSaveTimer = null;
+  function flashPoSavedIndicator() {
+    if (!poSaveStatus) return;
+    poSaveStatus.classList.add('is-visible');
+    if (poSaveTimer) clearTimeout(poSaveTimer);
+    poSaveTimer = setTimeout(() => {
+      poSaveStatus.classList.remove('is-visible');
+    }, 2200);
+  }
+
   poAddLineToolbarBtn?.addEventListener('click', () => {
     if (!selectedReqNo) return;
     const mergedPo = Store.addCanvassPoExtraItem(selectedReqNo);
     if (mergedPo) {
       renderPoForm(poFormPreviewContainer, mergedPo, { editable: true });
       poRemoveLineToolbarBtn?.classList.remove('hidden');
+      flashPoSavedIndicator();
       const addedInputs = poFormPreviewContainer?.querySelectorAll('input[data-po-extra-field="description"]');
       const lastDesc = addedInputs?.[addedInputs.length - 1];
       lastDesc?.focus();
@@ -743,6 +755,7 @@
       renderPoForm(poFormPreviewContainer, mergedPo, { editable: true });
       const stillHasExtras = Boolean(mergedPo?.items?.some((it) => it && it.isExtra));
       poRemoveLineToolbarBtn?.classList.toggle('hidden', !stillHasExtras);
+      flashPoSavedIndicator();
     }
   });
 
@@ -771,6 +784,7 @@
       const patch = { [fieldKey]: val };
       if (fieldKey === 'poNo') patch.poAutoAssigned = true;
       Store.saveCanvassPoDraft(selectedReqNo, patch);
+      flashPoSavedIndicator();
       return;
     }
 
@@ -790,6 +804,7 @@
       }
       const mergedPo = Store.updateCanvassPoExtraItem(selectedReqNo, extraIdx, { [field]: val });
       if (mergedPo) updateInlineTotalsInDom(mergedPo);
+      flashPoSavedIndicator();
       return;
     }
 
@@ -810,10 +825,12 @@
         },
       });
       if (mergedPo) updateInlineTotalsInDom(mergedPo);
+      flashPoSavedIndicator();
     }
   });
 
   printPoBtn?.addEventListener('click', () => {
+    fmPreviewModal?.classList.add('hidden');
     document.body.classList.remove('printing-fm-modal');
     window.print();
   });
@@ -999,8 +1016,14 @@
 
   printFmPreviewBtn?.addEventListener('click', () => {
     document.body.classList.add('printing-fm-modal');
+    window.addEventListener(
+      'afterprint',
+      () => {
+        document.body.classList.remove('printing-fm-modal');
+      },
+      { once: true }
+    );
     window.print();
-    setTimeout(() => document.body.classList.remove('printing-fm-modal'), 200);
   });
 
   // Live Signature Pad for Prepared By (BAC Secretary)
@@ -1070,6 +1093,7 @@
     });
     closeLiveSigModal();
     renderWorkspace();
+    flashPoSavedIndicator();
   });
 
   // Initial URL query handling (?view=...&ref=...)

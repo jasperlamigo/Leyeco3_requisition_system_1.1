@@ -324,6 +324,83 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Assumed Data Model — Collection: purchase_orders/{poId}
+    // Fields (24 required, strict schema):
+    //   - poId: string (immutable, == poId, isValidId)
+    //   - numericId: number (immutable, >= 1)
+    //   - reqNo: string (immutable, 1..40)
+    //   - reqId: number (immutable, >= 0)
+    //   - ownerUid: string (immutable, isValidId)
+    //   - reqOwnerUid: string (<= 128, '' or isValidId; non-admin cannot alter once non-empty)
+    //   - poNo: string (<= 40)
+    //   - poAutoAssigned: bool
+    //   - isCanvassDraft: bool
+    //   - supplier: string (<= 200)
+    //   - date: string (<= 40)
+    //   - sourceOfFund: string (<= 120)
+    //   - conforme: string (<= 200)
+    //   - deliveryPlace: string (<= 240)
+    //   - department: string (<= 120)
+    //   - purpose: string (<= 1000)
+    //   - status: string (<= 40, enum of 7 PO/canvassing states)
+    //   - itemOverrides: map (size <= 50)
+    //   - extraItems: list (size <= 50, map entries)
+    //   - preparedByName: string (<= 120)
+    //   - preparedBySignature: string (<= 250000, '' or signature data URL)
+    //   - preparedBySignedAt: string (<= 64)
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    //   - updatedAt: timestamp (== request.time on create & update)
+    function isValidPurchaseOrder(data, poId) {
+      return data.keys().hasAll([
+          'poId', 'numericId', 'reqNo', 'reqId', 'ownerUid', 'reqOwnerUid',
+          'poNo', 'poAutoAssigned', 'isCanvassDraft', 'supplier', 'date',
+          'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
+          'status', 'itemOverrides', 'extraItems', 'preparedByName',
+          'preparedBySignature', 'preparedBySignedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'poId', 'numericId', 'reqNo', 'reqId', 'ownerUid', 'reqOwnerUid',
+          'poNo', 'poAutoAssigned', 'isCanvassDraft', 'supplier', 'date',
+          'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
+          'status', 'itemOverrides', 'extraItems', 'preparedByName',
+          'preparedBySignature', 'preparedBySignedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.poId is string && data.poId == poId && isValidId(data.poId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.reqNo is string && data.reqNo.size() >= 1 && data.reqNo.size() <= 40 &&
+        data.reqId is number && data.reqId >= 0 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.reqOwnerUid is string && data.reqOwnerUid.size() <= 128 &&
+          (data.reqOwnerUid == '' || isValidId(data.reqOwnerUid)) &&
+        data.poNo is string && data.poNo.size() <= 40 &&
+        data.poAutoAssigned is bool &&
+        data.isCanvassDraft is bool &&
+        data.supplier is string && data.supplier.size() <= 200 &&
+        data.date is string && data.date.size() <= 40 &&
+        data.sourceOfFund is string && data.sourceOfFund.size() <= 120 &&
+        data.conforme is string && data.conforme.size() <= 200 &&
+        data.deliveryPlace is string && data.deliveryPlace.size() <= 240 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.purpose is string && data.purpose.size() <= 1000 &&
+        data.status is string && data.status.size() <= 40 && data.status in [
+          'Canvassing Draft',
+          'Canvassing Ready',
+          'Ready for PO',
+          'PO Issued',
+          'Partially Delivered',
+          'Delivered',
+          'Completed'
+        ] &&
+        data.itemOverrides is map && data.itemOverrides.size() <= 50 &&
+        data.extraItems is list && data.extraItems.size() <= 50 &&
+          (data.extraItems.size() == 0 || data.extraItems[0] is map) &&
+        data.preparedByName is string && data.preparedByName.size() <= 120 &&
+        data.preparedBySignature is string && data.preparedBySignature.size() <= 250000 &&
+        data.preparedBySignedAt is string && data.preparedBySignedAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive for all Blueprint Collections)
     // -------------------------------------------------------------------------
@@ -605,6 +682,65 @@ service cloud.firestore {
           (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
         ))
       );
+    }
+
+    // 8. Purchase Orders & BAC Canvassing
+    match /purchase_orders/{poId} {
+      allow get: if isValidId(poId) && (
+        isAdmin() ||
+        isApproverStaff() ||
+        (isActiveStaff() && (
+          existing().ownerUid == request.auth.uid ||
+          existing().reqOwnerUid == request.auth.uid
+        ))
+      );
+      allow list: if isAdmin() ||
+        (isApproverStaff() && resource.data.status in [
+          'Canvassing Draft',
+          'Canvassing Ready',
+          'Ready for PO',
+          'PO Issued',
+          'Partially Delivered',
+          'Delivered',
+          'Completed'
+        ]) ||
+        (isActiveStaff() && (
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.reqOwnerUid == request.auth.uid
+        ));
+      allow create: if isVerifiedUser() && isValidId(poId) &&
+        isValidPurchaseOrder(incoming(), poId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          matchesApproverRoleKey('BAC Secretary') ||
+          (
+            isActiveStaff() &&
+            incoming().reqOwnerUid == request.auth.uid &&
+            incoming().status == 'Canvassing Draft' &&
+            incoming().preparedBySignature == ''
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(poId) &&
+        isValidPurchaseOrder(incoming(), poId) &&
+        incoming().poId == existing().poId &&
+        incoming().numericId == existing().numericId &&
+        incoming().reqNo == existing().reqNo &&
+        incoming().reqId == existing().reqId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        (isAdmin() || existing().reqOwnerUid == '' || incoming().reqOwnerUid == existing().reqOwnerUid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'poNo', 'poAutoAssigned', 'isCanvassDraft', 'supplier', 'date',
+          'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
+          'status', 'itemOverrides', 'extraItems', 'preparedByName',
+          'preparedBySignature', 'preparedBySignedAt', 'reqOwnerUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(poId) && isAdmin();
     }
   }
 }

@@ -2760,11 +2760,100 @@
       true
     );
 
+    // Floating Toast Enhancer (Click-to-dismiss + Auto-dismiss without layout jump)
+    function initFloatingWorkspaceToasts() {
+      const toastIds = ['reqBanner', 'approverBanner', 'canvassMessage', 'adminMessage'];
+      const timers = new WeakMap();
+
+      const scheduleAutoDismiss = (el) => {
+        const prev = timers.get(el);
+        if (prev) clearTimeout(prev);
+        if (el.classList.contains('hidden')) return;
+        const isError = el.classList.contains('error');
+        const delayMs = isError ? 6000 : 4200;
+        const tid = setTimeout(() => {
+          el.classList.add('hidden');
+        }, delayMs);
+        timers.set(el, tid);
+      };
+
+      toastIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el || el.dataset.toastEnhanced) return;
+        el.dataset.toastEnhanced = '1';
+        el.setAttribute('title', 'Click to dismiss');
+
+        el.addEventListener('click', () => {
+          const prev = timers.get(el);
+          if (prev) clearTimeout(prev);
+          el.classList.add('hidden');
+        });
+
+        const obs = new MutationObserver(() => {
+          if (!el.classList.contains('hidden')) {
+            scheduleAutoDismiss(el);
+          }
+        });
+        obs.observe(el, {
+          attributes: true,
+          attributeFilter: ['class'],
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+
+        if (!el.classList.contains('hidden')) {
+          scheduleAutoDismiss(el);
+        }
+      });
+    }
+
+    initFloatingWorkspaceToasts();
+
+    function closeTopmostOpenModal() {
+      const globalModals = [
+        { id: 'globalAvatarViewerModal', closeSel: null },
+        { id: 'globalDeleteAccModal', closeSel: '#cancelDeleteAccBtn' },
+        { id: 'globalSigChangeModal', closeSel: '#closeSigChangeModalBtn' },
+        { id: 'globalSettingsModal', closeSel: null },
+      ];
+      for (const cfg of globalModals) {
+        const el = document.getElementById(cfg.id);
+        if (el && !el.classList.contains('hidden')) {
+          const btn = cfg.closeSel ? el.querySelector(cfg.closeSel) : null;
+          if (btn) btn.click();
+          else el.classList.add('hidden');
+          return true;
+        }
+      }
+
+      const openBackdrops = Array.from(
+        document.querySelectorAll(
+          '.fm-modal-backdrop:not(.hidden), .sig-modal-backdrop:not(.hidden), .modal-backdrop:not(.hidden)'
+        )
+      );
+      for (let i = openBackdrops.length - 1; i >= 0; i--) {
+        const modalEl = openBackdrops[i];
+        if (modalEl.id === 'firstLoginModal') {
+          const explicitClose = modalEl.querySelector('button[id*="close" i], button[aria-label="Close"]');
+          if (!explicitClose) continue;
+          explicitClose.click();
+          return true;
+        }
+        const closeBtn = modalEl.querySelector(
+          'button[id*="close" i], button[id*="cancel" i], button[aria-label="Close"]'
+        );
+        if (closeBtn) closeBtn.click();
+        else modalEl.classList.add('hidden');
+        return true;
+      }
+      return false;
+    }
+
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        const avatarViewer = document.getElementById('globalAvatarViewerModal');
-        if (avatarViewer && !avatarViewer.classList.contains('hidden')) {
-          avatarViewer.classList.add('hidden');
+        if (closeTopmostOpenModal()) {
+          return;
         }
         if (wrap?.classList.contains('open') || wrap?.classList.contains('hover-open')) {
           closeUserPopoverImmediately(true);

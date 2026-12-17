@@ -429,26 +429,206 @@
 
 /* Print Styles */
 @page {
+  size: auto;
   margin: 0;
-  size: letter portrait;
+  @top-left { content: none; }
+  @top-center { content: none; }
+  @top-right { content: none; }
+  @bottom-left { content: none; }
+  @bottom-center { content: none; }
+  @bottom-right { content: none; }
 }
 
 @media print {
   .po-form-scroll {
     overflow: visible !important;
     padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
   }
 
   .po-form-sheet {
+    position: static !important;
+    display: block !important;
     min-width: 0 !important;
-    max-width: 100% !important;
+    max-width: 7.7in !important;
     width: 100% !important;
+    margin: 0 auto !important;
+    box-sizing: border-box !important;
     box-shadow: none !important;
     border-radius: 0 !important;
     border: 1.5px solid #000000 !important;
     padding: 0.9rem 1rem !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+  }
+
+  .po-items-table thead {
+    display: table-header-group;
+  }
+
+  .po-items-table tr,
+  .po-signatories-grid,
+  .po-conforme-wrap {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Auto-Fit Compact 1-Page Print Layout for 12–22+ Item Purchase Orders */
+  .po-form-sheet.po-compact-print,
+  .po-form-sheet.po-dense-print {
+    padding: 0.55rem 0.72rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-spacer-row,
+  .po-form-sheet.po-dense-print .po-spacer-row {
+    display: none !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-header,
+  .po-form-sheet.po-dense-print .po-header {
+    padding-bottom: 0.35rem !important;
+    margin-bottom: 0.3rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-logo-img,
+  .po-form-sheet.po-dense-print .po-logo-img {
+    width: 48px !important;
+    height: 48px !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-coop-abbr,
+  .po-form-sheet.po-dense-print .po-coop-abbr {
+    font-size: 1.35rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-iso-img,
+  .po-form-sheet.po-dense-print .po-iso-img {
+    width: 148px !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-title-row,
+  .po-form-sheet.po-dense-print .po-title-row {
+    margin: 0.08rem 0 0.28rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-doc-title,
+  .po-form-sheet.po-dense-print .po-doc-title,
+  .po-form-sheet.po-compact-print .po-inline-pono,
+  .po-form-sheet.po-dense-print .po-inline-pono {
+    font-size: 0.96rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-meta-table,
+  .po-form-sheet.po-dense-print .po-meta-table {
+    font-size: 0.74rem !important;
+    margin-bottom: 0.3rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-meta-table td,
+  .po-form-sheet.po-dense-print .po-meta-table td {
+    padding: 0.18rem 0.35rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-meta-spacer td,
+  .po-form-sheet.po-dense-print .po-meta-spacer td {
+    height: 10px !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-directive,
+  .po-form-sheet.po-dense-print .po-directive {
+    margin: 0.22rem 0 0.35rem !important;
+    font-size: 0.74rem !important;
+    line-height: 1.25 !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-items-table {
+    font-size: 0.71rem !important;
+    margin-bottom: 0.45rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-items-table th,
+  .po-form-sheet.po-compact-print .po-items-table td {
+    padding: 0.16rem 0.26rem !important;
+    line-height: 1.18 !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-items-table tbody tr {
+    height: auto !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-items-table {
+    font-size: 0.66rem !important;
+    margin-bottom: 0.38rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-items-table thead th {
+    font-size: 0.66rem !important;
+    padding: 0.22rem 0.2rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-items-table td {
+    padding: 0.11rem 0.22rem !important;
+    line-height: 1.14 !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-items-table tbody tr {
+    height: auto !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-inline-input {
+    padding: 0 0.12rem !important;
+    line-height: 1.14 !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-grand-total-row td {
+    height: 22px !important;
+    font-size: 0.74rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-signatories-grid,
+  .po-form-sheet.po-dense-print .po-signatories-grid {
+    gap: 0.4rem 1.8rem !important;
+    margin-top: 0.32rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-sig-stage {
+    padding-top: 26px !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-sig-ink-slot {
+    height: 34px !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-sig-overlay {
+    max-height: 32px !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-sig-caption,
+  .po-form-sheet.po-dense-print .po-sig-name {
+    font-size: 0.72rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-sig-role,
+  .po-form-sheet.po-dense-print .po-conforme-sub {
+    font-size: 0.65rem !important;
+  }
+
+  .po-form-sheet.po-compact-print .po-conforme-wrap,
+  .po-form-sheet.po-dense-print .po-conforme-wrap {
+    margin-top: 0.45rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-conforme-label {
+    font-size: 0.72rem !important;
+    margin-bottom: 0.18rem !important;
+  }
+
+  .po-form-sheet.po-dense-print .po-inline-conforme,
+  .po-form-sheet.po-dense-print .po-conforme-line {
+    font-size: 0.72rem !important;
   }
 
   .po-inline-input,
@@ -474,5 +654,17 @@
 
   .po-inline-input::placeholder {
     color: transparent !important;
+  }
+
+  .po-inline-input::-webkit-inner-spin-button,
+  .po-inline-input::-webkit-outer-spin-button {
+    -webkit-appearance: none !important;
+    display: none !important;
+    margin: 0 !important;
+  }
+
+  .po-inline-input[type="number"] {
+    -moz-appearance: textfield !important;
+    appearance: textfield !important;
   }
 }

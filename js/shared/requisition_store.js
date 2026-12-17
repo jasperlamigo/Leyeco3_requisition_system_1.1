@@ -807,6 +807,98 @@
           },
         ],
       },
+      {
+        id: 120,
+        rf_control_no: 'RF-2026-020',
+        date: 'Dec 17, 2026',
+        department: 'TSD (TECHNICAL SERVICES DEPARTMENT)',
+        requestor: 'Juan Dela Cruz',
+        purpose:
+          '20-item bulk procurement of distribution line hardware, protection devices, and line crew materials for Feeder 1–3 rehabilitation.',
+        current_stage: 'BAC Canvassing',
+        status: 'Approved',
+        submitted_by_role: 'Requestor',
+        items: [
+          { qty: 15, unit: 'pcs', description: 'ACSR Bare Aluminum Conductor #2 AWG (per 100m coil)', est_unit_cost: 3450, source_of_fund: 'CAPEX 2026', brand: 'Phelps Dodge', warehouse_inventory: '2 pcs', balance_for_purchase: '15 pcs', remarks: 'Feeder 1' },
+          { qty: 24, unit: 'pcs', description: 'Porcelain Pin-Type Insulator 15kV ANSI 55-4', est_unit_cost: 420, source_of_fund: 'CAPEX 2026', brand: 'NGK', warehouse_inventory: '6 pcs', balance_for_purchase: '24 pcs', remarks: 'NEA Std' },
+          { qty: 20, unit: 'pcs', description: 'Suspension Insulator Polymer 15kV Dead-End', est_unit_cost: 890, source_of_fund: 'CAPEX 2026', brand: 'Hubbell', warehouse_inventory: '0 pc', balance_for_purchase: '20 pcs', remarks: 'Dead-end' },
+          { qty: 12, unit: 'sets', description: 'Galvanized Steel Crossarm 3"x4"x8ft with Braces', est_unit_cost: 1650, source_of_fund: 'CAPEX 2026', brand: 'PhilSteel', warehouse_inventory: '4 sets', balance_for_purchase: '12 sets', remarks: 'Hot-dip' },
+          { qty: 30, unit: 'pcs', description: 'Machine Bolt 5/8" x 12" Hot-Dip Galvanized w/ Nut', est_unit_cost: 95, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '10 pcs', balance_for_purchase: '30 pcs', remarks: 'Pole mtg' },
+          { qty: 18, unit: 'pcs', description: 'Double Arming Bolt 5/8" x 16" Galvanized', est_unit_cost: 145, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '5 pcs', balance_for_purchase: '18 pcs', remarks: 'Crossarm' },
+          { qty: 40, unit: 'pcs', description: 'Square Washer 2-1/4" x 2-1/4" x 3/16" HDG', est_unit_cost: 32, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '20 pcs', balance_for_purchase: '40 pcs', remarks: 'Standard' },
+          { qty: 10, unit: 'sets', description: 'Fuse Cutout Assembly 15kV 100A Polymer', est_unit_cost: 2850, source_of_fund: 'CAPEX 2026', brand: 'ABB', warehouse_inventory: '2 sets', balance_for_purchase: '10 sets', remarks: 'Feeder tap' },
+          { qty: 10, unit: 'pcs', description: 'Lightning Arrester 10kV Distribution Class Polymer', est_unit_cost: 2150, source_of_fund: 'CAPEX 2026', brand: 'Cooper', warehouse_inventory: '1 pc', balance_for_purchase: '10 pcs', remarks: 'Surge prot' },
+          { qty: 50, unit: 'pcs', description: 'Fuse Link Type K 15A Universal Button Head', est_unit_cost: 85, source_of_fund: 'OPEX 2026', brand: 'S&C', warehouse_inventory: '12 pcs', balance_for_purchase: '50 pcs', remarks: 'Spare' },
+          { qty: 25, unit: 'pcs', description: 'Hot Line Clamp Bronze #2 to 2/0 ACSR', est_unit_cost: 460, source_of_fund: 'CAPEX 2026', brand: 'Burndy', warehouse_inventory: '4 pcs', balance_for_purchase: '25 pcs', remarks: 'Live tap' },
+          { qty: 35, unit: 'pcs', description: 'Parallel Groove Clamp Aluminum 2-Bolt', est_unit_cost: 165, source_of_fund: 'CAPEX 2026', brand: 'Burndy', warehouse_inventory: '8 pcs', balance_for_purchase: '35 pcs', remarks: 'Jumper' },
+          { qty: 8, unit: 'rolls', description: 'Guy Wire 3/8" High-Strength 7-Strand Galvanized (50m)', est_unit_cost: 2400, source_of_fund: 'CAPEX 2026', brand: 'Pacific', warehouse_inventory: '1 roll', balance_for_purchase: '8 rolls', remarks: 'Anchoring' },
+          { qty: 16, unit: 'pcs', description: 'Guy Grip Dead-End Preformed 3/8" Galvanized', est_unit_cost: 210, source_of_fund: 'CAPEX 2026', brand: 'PLP', warehouse_inventory: '3 pcs', balance_for_purchase: '16 pcs', remarks: 'Guying' },
+          { qty: 12, unit: 'pcs', description: 'Anchor Rod Thimble Eye 5/8" x 7ft Galvanized', est_unit_cost: 780, source_of_fund: 'CAPEX 2026', brand: 'Joslyn', warehouse_inventory: '0 pc', balance_for_purchase: '12 pcs', remarks: 'Guy anchor' },
+          { qty: 12, unit: 'pcs', description: 'Copperweld Ground Rod 5/8" x 8ft w/ Clamp', est_unit_cost: 690, source_of_fund: 'CAPEX 2026', brand: 'Erico', warehouse_inventory: '2 pcs', balance_for_purchase: '12 pcs', remarks: 'Grounding' },
+          { qty: 6, unit: 'rolls', description: 'Duplex Service Drop Wire #6 AWG Aluminum (150m)', est_unit_cost: 4950, source_of_fund: 'OPEX 2026', brand: 'Philflex', warehouse_inventory: '1 roll', balance_for_purchase: '6 rolls', remarks: 'Service' },
+          { qty: 14, unit: 'pcs', description: 'Secondary Rack 3-Wire Heavy Duty w/ Spools', est_unit_cost: 540, source_of_fund: 'CAPEX 2026', brand: 'Joslyn', warehouse_inventory: '3 pcs', balance_for_purchase: '14 pcs', remarks: 'Secondary' },
+          { qty: 30, unit: 'rolls', description: 'High-Voltage Rubber Splicing Tape 3M Scotch 23', est_unit_cost: 385, source_of_fund: 'OPEX 2026', brand: '3M', warehouse_inventory: '5 rolls', balance_for_purchase: '30 rolls', remarks: 'Insulation' },
+          { qty: 40, unit: 'rolls', description: 'Vinyl Electrical Tape Heavy Duty 19mm x 20m', est_unit_cost: 115, source_of_fund: 'OPEX 2026', brand: '3M', warehouse_inventory: '10 rolls', balance_for_purchase: '40 rolls', remarks: 'Line crew' },
+        ],
+        signatories: createEmptySignatories({
+          requested_by: {
+            name: 'Juan Dela Cruz',
+            signature_data_url: SAMPLE_SIGS.requestor,
+            signed_at: 'Dec 17, 2026, 08:05 AM',
+            status: 'signed',
+          },
+          recommending_approval: {
+            name: 'Engr. Roberto Mendoza',
+            signature_data_url: SAMPLE_SIGS.deptHead,
+            signed_at: 'Dec 17, 2026, 08:10 AM',
+            status: 'signed',
+          },
+          inventory_checked: {
+            name: 'Ramonito Villanueva',
+            signature_data_url: SAMPLE_SIGS.warehouse,
+            signed_at: 'Dec 17, 2026, 08:15 AM',
+            status: 'signed',
+          },
+          budget_approved: {
+            name: 'Abraham Mendiola Abarca, Jr.',
+            signature_data_url: SAMPLE_SIGS.budgetOfficer,
+            signed_at: 'Dec 17, 2026, 08:18 AM',
+            status: 'signed',
+          },
+          checked_by: {
+            name: 'Renee Aguirre Ong, CPA',
+            signature_data_url: SAMPLE_SIGS.auditor,
+            signed_at: 'Dec 17, 2026, 08:22 AM',
+            status: 'signed',
+          },
+          approved_by: {
+            name: 'Dr. Allan Lamparaz Laniba, OFS',
+            signature_data_url: SAMPLE_SIGS.gm,
+            signed_at: 'Dec 17, 2026, 08:25 AM',
+            status: 'signed',
+          },
+        }),
+        approval_history: [
+          {
+            approverName: 'Juan Dela Cruz',
+            role: 'Requestor',
+            slotKey: 'requested_by',
+            action: 'Submitted & Signed',
+            remarks: 'Submitted 20-item bulk Feeder 1–3 rehabilitation requisition.',
+            timestamp: 'Dec 17, 2026, 08:05 AM',
+            signatureDataUrl: SAMPLE_SIGS.requestor,
+          },
+          {
+            approverName: 'Dr. Allan Lamparaz Laniba, OFS',
+            role: 'General Manager',
+            slotKey: 'approved_by',
+            action: 'Final Approved',
+            remarks: 'Approved for BAC canvassing & Purchase Order issuance.',
+            timestamp: 'Dec 17, 2026, 08:25 AM',
+            signatureDataUrl: SAMPLE_SIGS.gm,
+          },
+        ],
+      },
     ];
   }
 
@@ -1060,6 +1152,12 @@
       if (Array.isArray(partial.requisitions) && partial.requisitions.length) {
         merged.requisitions = partial.requisitions;
       }
+      if (Array.isArray(partial.purchaseOrders) && partial.purchaseOrders.length) {
+        merged.purchaseOrders = mergePurchaseOrdersWithCloud(
+          readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders),
+          partial.purchaseOrders
+        );
+      }
       if (Array.isArray(partial.changeRequests) && partial.changeRequests.length) {
         merged.changeRequests = partial.changeRequests;
       }
@@ -1218,12 +1316,16 @@
   function getRequisitions() {
     const list = readJson(STORAGE_KEYS.REQUISITIONS, defaultRequisitions);
     if (!serverHydrated) {
+      const defaults = defaultRequisitions();
       const has106 = list.some((r) => Number(r.id) === 106 || r.rf_control_no === 'RF-2026-006');
       if (!has106) {
-        const seed106 = defaultRequisitions().find((r) => Number(r.id) === 106);
-        if (seed106) {
-          list.push(seed106);
-        }
+        const seed106 = defaults.find((r) => Number(r.id) === 106);
+        if (seed106) list.push(seed106);
+      }
+      const has120 = list.some((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020');
+      if (!has120) {
+        const seed120 = defaults.find((r) => Number(r.id) === 120);
+        if (seed120) list.push(seed120);
       }
     }
     const sorted = sortRequisitionsNewestFirst(list);
@@ -2676,6 +2778,29 @@
         createdAt: 'Dec 05, 2026, 10:00 AM',
         issuedAt: 'Dec 06, 2026, 04:00 PM',
       },
+      {
+        id: 7020,
+        reqNo: 'RF-2026-020',
+        poNo: 'PO-2026-020',
+        isCanvassDraft: true,
+        supplier: 'VISAYAS ELECTRICAL & HARDWARE SUPPLY CORP.',
+        supplierContact: 'Real St., Tacloban City • (053) 321-8840',
+        date: 'Dec 17, 2026',
+        sourceOfFund: 'CAPEX 2026',
+        conforme: 'PEDRO SANTOS / DEC 17, 2026',
+        terms: '15 days delivery • Net 30',
+        deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+        department: 'TSD (TECHNICAL SERVICES DEPARTMENT)',
+        purpose:
+          '20-item bulk procurement of distribution line hardware, protection devices, and line crew materials for Feeder 1–3 rehabilitation.',
+        status: 'Canvassing Ready',
+        preparedByName: 'ENGR. THOMAS JOHN C. BURERES',
+        preparedBySignature: SAMPLE_SIGS.bacSec,
+        preparedBySignedAt: 'Dec 17, 2026, 08:28 AM',
+        itemOverrides: {},
+        extraItems: [],
+        createdAt: 'Dec 17, 2026, 08:26 AM',
+      },
     ];
   }
 
@@ -2717,6 +2842,44 @@
     return `${prefix}${String(next).padStart(3, '0')}`;
   }
 
+  const poCloudSyncTimers = new Map();
+
+  function mergePurchaseOrdersWithCloud(localList, cloudList) {
+    const byReqNo = new Map();
+    (Array.isArray(localList) ? localList : []).forEach((p) => {
+      if (p && p.reqNo) byReqNo.set(String(p.reqNo), p);
+    });
+    (Array.isArray(cloudList) ? cloudList : []).forEach((cp) => {
+      if (!cp || !cp.reqNo) return;
+      const key = String(cp.reqNo);
+      const prev = byReqNo.get(key) || {};
+      byReqNo.set(key, Object.assign({}, prev, cp, { isCanvassDraft: cp.isCanvassDraft !== false }));
+    });
+    return Array.from(byReqNo.values());
+  }
+
+  function schedulePurchaseOrderCloudSync(entry, immediate = false) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || typeof sdk.savePurchaseOrder !== 'function' || !sdk.isSignedIn()) return;
+    if (!entry || !entry.reqNo) return;
+    const key = String(entry.reqNo);
+    const snapshot = Object.assign({}, entry);
+    const prevTimer = poCloudSyncTimers.get(key);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      poCloudSyncTimers.delete(key);
+    }
+    const runSave = () => {
+      poCloudSyncTimers.delete(key);
+      sdk.savePurchaseOrder(snapshot).catch(() => {});
+    };
+    if (immediate) {
+      runSave();
+    } else {
+      poCloudSyncTimers.set(key, setTimeout(runSave, 450));
+    }
+  }
+
   function saveCanvassPoDraft(reqNo, patch = {}) {
     if (!reqNo) return null;
     const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
@@ -2731,6 +2894,7 @@
             id: Date.now() + Math.floor(Math.random() * 400),
             reqNo,
             reqId: req?.id || Date.now(),
+            reqOwnerUid: req?.ownerUid || '',
             poNo: '',
             supplier: '',
             date: req?.date || formatDateOnly(),
@@ -2742,6 +2906,7 @@
             status: 'Canvassing Draft',
             isCanvassDraft: true,
             itemOverrides: {},
+            extraItems: [],
             items: [],
             preparedByName: '',
             preparedBySignature: null,
@@ -2785,6 +2950,9 @@
 
     if (req) {
       entry.reqId = req.id;
+      if (req.ownerUid && !entry.reqOwnerUid) {
+        entry.reqOwnerUid = req.ownerUid;
+      }
       entry.department = req.department || entry.department;
       entry.purpose = req.purpose || entry.purpose;
       entry.items = (req.items || []).map((it, i) => {
@@ -2813,6 +2981,12 @@
     }
 
     savePurchaseOrders(list);
+    const isImmediateCloudSync = Boolean(
+      patch.preparedBySignature ||
+      patch.poAutoAssigned ||
+      Object.prototype.hasOwnProperty.call(patch, 'extraItems')
+    );
+    schedulePurchaseOrderCloudSync(entry, isImmediateCloudSync);
     apiPost('bac.php', { action: 'save_canvass_po', reqNo, po: entry });
     return buildMergedCanvassPo(req || reqNo);
   }
@@ -3077,7 +3251,18 @@
   }
 
   function getPurchaseOrders() {
-    return readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders).map(normalizePoRecord);
+    const list = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders).map(normalizePoRecord);
+    if (!serverHydrated) {
+      const has7020 = list.some((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020');
+      if (!has7020) {
+        const seed7020 = defaultPurchaseOrders().find((p) => Number(p.id) === 7020);
+        if (seed7020) {
+          list.push(normalizePoRecord(seed7020));
+          writeJson(STORAGE_KEYS.PURCHASE_ORDERS, list);
+        }
+      }
+    }
+    return list;
   }
 
   function savePurchaseOrders(list) {

@@ -139,6 +139,17 @@ const VALID_NOTIF_TYPES = new Set([
   'aoc',
 ]);
 
+const VALID_PO_STATUS_LIST = [
+  'Canvassing Draft',
+  'Canvassing Ready',
+  'Ready for PO',
+  'PO Issued',
+  'Partially Delivered',
+  'Delivered',
+  'Completed',
+];
+const VALID_PO_STATUSES = new Set(VALID_PO_STATUS_LIST);
+
 let app = null;
 let auth = null;
 let db = null;
@@ -1150,6 +1161,185 @@ async function deleteNotification(numericId) {
   return false;
 }
 
+/* ---------------------------------------------------------------------------
+ * Purchase Orders (Canvasing Live PO Sync)
+ * ------------------------------------------------------------------------ */
+function buildPoDocId(reqNo, fallbackId = 0) {
+  const cleaned = String(reqNo || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  const raw = cleaned ? `po_${cleaned}` : `po_${Number(fallbackId) || Date.now()}`;
+  return raw.slice(0, 128);
+}
+
+function normalizePoStatus(status) {
+  const val = String(status || '').trim();
+  return VALID_PO_STATUSES.has(val) ? val : 'Canvassing Draft';
+}
+
+function sanitizePoItemOverrides(overrides) {
+  const out = {};
+  if (!overrides || typeof overrides !== 'object') return out;
+  const keys = Object.keys(overrides).slice(0, 50);
+  keys.forEach((k) => {
+    const cleanKey = safeStr(k, 16);
+    const src = overrides[k];
+    if (!cleanKey || !src || typeof src !== 'object') return;
+    const entry = {};
+    if (src.sourceOfFund !== undefined) entry.sourceOfFund = safeStr(src.sourceOfFund, 120);
+    if (src.brand !== undefined) entry.brand = safeStr(src.brand, 120);
+    if (src.unitPrice !== undefined) {
+      if (src.unitPrice === '') {
+        entry.unitPrice = '';
+      } else {
+        const n = Number(src.unitPrice);
+        entry.unitPrice = Number.isFinite(n) ? n : 0;
+      }
+    }
+    out[cleanKey] = entry;
+  });
+  return out;
+}
+
+function sanitizePoExtraItems(extraItems) {
+  if (!Array.isArray(extraItems)) return [];
+  return extraItems.slice(0, 50).map((ex) => {
+    const src = ex && typeof ex === 'object' ? ex : {};
+    const qtyVal = src.qty === '' || src.qty === undefined || src.qty === null
+      ? ''
+      : (Number.isFinite(Number(src.qty)) ? Number(src.qty) : '');
+    const priceVal = src.unitPrice === '' || src.unitPrice === undefined || src.unitPrice === null
+      ? ''
+      : (Number.isFinite(Number(src.unitPrice)) ? Number(src.unitPrice) : '');
+    return {
+      qty: qtyVal,
+      unit: safeStr(src.unit || '', 40),
+      description: safeStr(src.description || '', 300),
+      sourceOfFund: safeStr(src.sourceOfFund || '', 120),
+      unitPrice: priceVal,
+      brand: safeStr(src.brand || '', 120),
+    };
+  });
+}
+
+function sanitizeOptionalUid(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(s) ? s : '';
+}
+
+function mapPurchaseOrderDocToApp(d) {
+  return {
+    id: Number(d.numericId) || Date.now(),
+    poId: d.poId || '',
+    reqNo: d.reqNo || '',
+    reqId: Number(d.reqId) || 0,
+    ownerUid: d.ownerUid || '',
+    reqOwnerUid: d.reqOwnerUid || '',
+    poNo: d.poNo || '',
+    poAutoAssigned: Boolean(d.poAutoAssigned),
+    isCanvassDraft: d.isCanvassDraft !== false,
+    supplier: d.supplier || '',
+    date: d.date || '',
+    sourceOfFund: d.sourceOfFund || '',
+    conforme: String(d.conforme || '').toUpperCase(),
+    deliveryPlace: d.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+    department: d.department || '',
+    purpose: d.purpose || '',
+    status: d.status || 'Canvassing Draft',
+    itemOverrides: d.itemOverrides && typeof d.itemOverrides === 'object' ? d.itemOverrides : {},
+    extraItems: Array.isArray(d.extraItems) ? d.extraItems : [],
+    preparedByName: d.preparedByName || '',
+    preparedBySignature: d.preparedBySignature || null,
+    preparedBySignedAt: d.preparedBySignedAt || null,
+    createdAt: d.createdAt?.toDate
+      ? d.createdAt.toDate().toLocaleString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '',
+  };
+}
+
+async function savePurchaseOrder(po) {
+  await readyPromise;
+  if (!isSignedInVerified() || !po || !po.reqNo) return false;
+
+  const numericId = Math.max(1, Number(po.id) || Date.now());
+  const poId = buildPoDocId(po.reqNo, numericId);
+  const path = `purchase_orders/${poId}`;
+  const docRef = doc(db, 'purchase_orders', poId);
+
+  let existingSnap = null;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    // Non-admin or permission check on non-existent doc: proceed to create check cleanly
+    existingSnap = null;
+  }
+
+  const cleanReqOwnerUid = sanitizeOptionalUid(po.reqOwnerUid);
+  const cleanFields = {
+    poNo: safeStr(po.poNo || '', 40),
+    poAutoAssigned: Boolean(po.poAutoAssigned),
+    isCanvassDraft: po.isCanvassDraft !== false,
+    supplier: safeStr(po.supplier || '', 200),
+    date: safeStr(po.date || '', 40),
+    sourceOfFund: safeStr(po.sourceOfFund || '', 120),
+    conforme: safeStr(po.conforme || '', 200).toUpperCase(),
+    deliveryPlace: safeStr(po.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte', 240),
+    department: safeStr(po.department || '', 120),
+    purpose: safeStr(po.purpose || '', 1000),
+    status: normalizePoStatus(po.status),
+    itemOverrides: sanitizePoItemOverrides(po.itemOverrides),
+    extraItems: sanitizePoExtraItems(po.extraItems),
+    preparedByName: safeStr(po.preparedByName || '', 120),
+    preparedBySignature: po.preparedBySignature ? safeStr(po.preparedBySignature, 250000) : '',
+    preparedBySignedAt: po.preparedBySignedAt ? safeStr(po.preparedBySignedAt, 64) : '',
+  };
+
+  if (!existingSnap || !existingSnap.exists()) {
+    const createPayload = {
+      poId,
+      numericId,
+      reqNo: capStr(po.reqNo, 40, `RF-${numericId}`),
+      reqId: Math.max(0, Number(po.reqId) || 0),
+      ownerUid: auth.currentUser.uid,
+      reqOwnerUid: cleanReqOwnerUid,
+      ...cleanFields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(docRef, createPayload);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    return false;
+  }
+
+  const existingData = existingSnap.data() || {};
+  const updatePayload = {
+    ...cleanFields,
+    updatedAt: serverTimestamp(),
+  };
+  if (!existingData.reqOwnerUid && cleanReqOwnerUid) {
+    updatePayload.reqOwnerUid = cleanReqOwnerUid;
+  }
+
+  try {
+    await updateDoc(docRef, updatePayload);
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return false;
+}
+
 async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
   const colRef = collection(db, 'notifications');
   if (isAdmin) {
@@ -1274,7 +1464,23 @@ async function fetchCloudState(activeUser) {
     handleFirestoreError(err, OperationType.LIST, 'signature_history');
   }
 
-  // 5. Notifications
+  // 5. Purchase Orders (Role-scoped QAP)
+  let purchaseOrders = [];
+  try {
+    const poQuery = isAdmin
+      ? query(collection(db, 'purchase_orders'), limit(60))
+      : isApprover
+        ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(60))
+        : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(60));
+    const poSnap = await getDocs(poQuery);
+    purchaseOrders = poSnap.docs
+      .map((d) => mapPurchaseOrderDocToApp(d.data()))
+      .sort((a, b) => Number(b.id) - Number(a.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'purchase_orders');
+  }
+
+  // 6. Notifications
   const notifications = await fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin);
 
   return {
@@ -1282,6 +1488,7 @@ async function fetchCloudState(activeUser) {
     driver: 'firebase-cloud',
     profiles: Object.keys(profilesMap).length ? profilesMap : null,
     requisitions,
+    purchaseOrders,
     changeRequests,
     sigHistory,
     notifications,
@@ -1333,6 +1540,26 @@ function startLiveSync(activeUser, onUpdate) {
     }
   );
   activeUnsubscribers.push(unsubReqs);
+
+  const poQuery = isAdmin
+    ? query(collection(db, 'purchase_orders'), limit(60))
+    : isApprover
+      ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(60))
+      : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(60));
+
+  const unsubPos = onSnapshot(
+    poQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapPurchaseOrderDocToApp(d.data()))
+        .sort((a, b) => Number(b.id) - Number(a.id));
+      onUpdate({ purchaseOrders: list });
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'purchase_orders');
+    }
+  );
+  activeUnsubscribers.push(unsubPos);
 
   const profQuery = query(
     collection(db, 'approver_profiles'),
@@ -1473,6 +1700,7 @@ window.LeyecoFirebaseSDK = {
   deleteOwnUser,
   upsertApproverProfile,
   saveRequisition,
+  savePurchaseOrder,
   createSignatureChangeRequest,
   reviewSignatureChangeRequest,
   createSignatureHistory,

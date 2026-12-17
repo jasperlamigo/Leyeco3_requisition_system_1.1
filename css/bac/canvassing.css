@@ -77,6 +77,36 @@
   margin-left: auto;
 }
 
+.po-save-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.12);
+  border: 1px solid rgba(22, 163, 74, 0.24);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  user-select: none;
+}
+
+.po-save-pill.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+[data-theme="dark"] .po-save-pill {
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
 .canvass-icon-amber {
   color: #d97706;
 }
@@ -159,26 +189,48 @@
 }
 
 /* Clean Print Mode */
+@page {
+  size: auto;
+  margin: 0;
+  @top-left { content: none; }
+  @top-center { content: none; }
+  @top-right { content: none; }
+  @bottom-left { content: none; }
+  @bottom-center { content: none; }
+  @bottom-right { content: none; }
+}
+
 @media print {
+  html,
   body {
     background: #ffffff !important;
-    padding: 0.32in !important;
     margin: 0 !important;
+  }
+
+  body {
+    padding: 0.35in !important;
+    box-sizing: border-box !important;
   }
 
   .bg-orb,
   .topbar,
   .tab-bar-shell,
   .no-print,
+  .po-form-top-bar,
   #canvassMessage,
-  .sig-modal-backdrop {
+  #canvassListView,
+  #viewCreateRequisition,
+  #viewMyTracker,
+  .sig-modal-backdrop,
+  #globalSettingsRoot {
     display: none !important;
   }
 
-  .app-layout,
-  .canvass-main,
-  #canvassFormView,
-  .canvass-sheet-wrap {
+  body:not(.printing-fm-modal) .app-layout,
+  body:not(.printing-fm-modal) .canvass-main,
+  body:not(.printing-fm-modal) #canvassFormView:not(.hidden),
+  body:not(.printing-fm-modal) #canvassFormView:not(.hidden) > .panel-card.canvass-sheet-wrap,
+  body:not(.printing-fm-modal) #poFormPreviewContainer {
     display: block !important;
     max-width: 100% !important;
     width: 100% !important;
@@ -190,7 +242,8 @@
   }
 
   body.printing-fm-modal .app-layout,
-  body.printing-fm-modal .canvass-main {
+  body.printing-fm-modal .canvass-main,
+  body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout {
     display: none !important;
   }
 

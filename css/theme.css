@@ -4882,7 +4882,83 @@ body[data-theme="dark"] .global-settings-head h3 {
   }
 }
 
+@keyframes leyecoToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Floating Non-Layout-Shifting Workspace Toast Banners */
+#reqBanner.alert-banner:not(.hidden),
+#approverBanner.alert-banner:not(.hidden),
+#canvassMessage.alert-banner:not(.hidden),
+#adminMessage.alert-banner:not(.hidden) {
+  position: fixed;
+  top: 76px;
+  right: 1.15rem;
+  left: auto;
+  z-index: 950;
+  width: auto;
+  min-width: 240px;
+  max-width: min(420px, calc(100vw - 2rem));
+  margin: 0 !important;
+  padding: 0.72rem 2.15rem 0.72rem 0.95rem;
+  border-radius: 14px;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: leyecoToastIn 0.22s ease;
+  cursor: pointer;
+}
+
+#reqBanner.alert-banner:not(.hidden)::after,
+#approverBanner.alert-banner:not(.hidden)::after,
+#canvassMessage.alert-banner:not(.hidden)::after,
+#adminMessage.alert-banner:not(.hidden)::after {
+  content: "✕";
+  position: absolute;
+  top: 50%;
+  right: 0.72rem;
+  transform: translateY(-50%);
+  font-size: 0.78rem;
+  font-weight: 800;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+#reqBanner.alert-banner:not(.hidden):hover::after,
+#approverBanner.alert-banner:not(.hidden):hover::after,
+#canvassMessage.alert-banner:not(.hidden):hover::after,
+#adminMessage.alert-banner:not(.hidden):hover::after {
+  opacity: 1;
+}
+
+@media (max-width: 640px) {
+  #reqBanner.alert-banner:not(.hidden),
+  #approverBanner.alert-banner:not(.hidden),
+  #canvassMessage.alert-banner:not(.hidden),
+  #adminMessage.alert-banner:not(.hidden) {
+    top: auto;
+    bottom: 1rem;
+    right: 0.85rem;
+    left: 0.85rem;
+    max-width: none;
+  }
+}
+
 @media print {
+  #reqBanner.alert-banner,
+  #approverBanner.alert-banner,
+  #canvassMessage.alert-banner,
+  #adminMessage.alert-banner {
+    display: none !important;
+  }
+
   #createRequisitionSection,
   #viewCreateRequisition,
   #viewAwaiting,
