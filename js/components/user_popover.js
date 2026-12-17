@@ -1088,12 +1088,12 @@
           <div id="globalSettingsFeedback" class="alert-banner hidden"></div>
 
           <div class="global-settings-icon-row">
-            <div class="settings-icon-item" id="sigChangeSettingsItem" data-label="Request Signature Change">
+            <div class="settings-icon-item" id="sigChangeSettingsItem" data-label="Change Signature">
               <button
                 type="button"
                 id="openSigChangeModalBtn"
                 class="primary-3d-btn settings-icon-btn"
-                aria-label="Request Signature Change"
+                aria-label="Change Signature"
               >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 20h9"></path>
@@ -1138,13 +1138,31 @@
 
       <!-- SIGNATURE CHANGE REQUEST FORM MODAL -->
       <div id="globalSigChangeModal" class="global-settings-backdrop hidden">
-        <div class="global-settings-dialog" style="max-width: 560px;" role="dialog" aria-modal="true" aria-labelledby="globalSigChangeTitle">
+        <div class="global-settings-dialog" style="max-width: 580px;" role="dialog" aria-modal="true" aria-labelledby="globalSigChangeTitle">
           <div class="global-settings-head">
-            <h3 id="globalSigChangeTitle">Signature Change</h3>
+            <h3 id="globalSigChangeTitle">Change Signature</h3>
             <button type="button" id="closeSigChangeModalBtn" class="ghost-3d-btn" aria-label="Close" title="Close">&#10005;</button>
           </div>
 
           <div id="globalSigChangeBanner" class="alert-banner hidden"></div>
+
+          <div id="globalSigHistoryComparison" class="sig-user-compare-card hidden">
+            <div class="sig-user-compare-head">
+              <span id="globalSigStatusPill" class="sig-user-status-pill">Active Signature</span>
+              <small id="globalSigStatusMeta" class="sig-user-status-meta"></small>
+            </div>
+            <div id="globalSigStatusReason" class="sig-user-compare-reason hidden"></div>
+            <div class="sig-user-compare-grid">
+              <div class="sig-user-compare-slot">
+                <span class="sig-slot-label">Old Signature <small>(Dating Signature)</small></span>
+                <div id="globalSigOldFrame" class="sig-frame-box compact"></div>
+              </div>
+              <div class="sig-user-compare-slot">
+                <span class="sig-slot-label">New Signature <small>(Binagong Signature)</small></span>
+                <div id="globalSigNewFrame" class="sig-frame-box compact"></div>
+              </div>
+            </div>
+          </div>
 
           <form id="globalSigChangeForm" style="display:flex; flex-direction:column; gap:0.85rem;">
             <div class="field-group" style="display:flex; flex-direction:column; gap:0.35rem;">
@@ -1416,9 +1434,142 @@
       });
     }
 
+    function setSigComparisonFrame(frameEl, dataUrl, emptyText) {
+      if (!frameEl) return;
+      frameEl.innerHTML = '';
+      if (dataUrl && typeof dataUrl === 'string') {
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        img.alt = emptyText || 'Signature';
+        frameEl.appendChild(img);
+      } else {
+        const span = document.createElement('span');
+        span.className = 'sig-empty-note';
+        span.textContent = emptyText || 'No signature';
+        frameEl.appendChild(span);
+      }
+    }
+
+    function renderSigChangeModalState() {
+      const card = document.getElementById('globalSigHistoryComparison');
+      const pill = document.getElementById('globalSigStatusPill');
+      const meta = document.getElementById('globalSigStatusMeta');
+      const reasonEl = document.getElementById('globalSigStatusReason');
+      const oldFrame = document.getElementById('globalSigOldFrame');
+      const newFrame = document.getElementById('globalSigNewFrame');
+      if (!card || !oldFrame || !newFrame) return;
+
+      const identity = resolveUserIdentity();
+      const Store = global.LeyecoRequisitionStore;
+      const cur = readCachedSessionUser() || {};
+      const curEmail = String(identity.email || cur.email || '').trim().toLowerCase();
+      const curUid = String(cur.uid || '').trim();
+      const sigState = Store?.getCurrentUserSignatureState
+        ? Store.getCurrentUserSignatureState(identity.roleKey)
+        : { specimenSignature: identity.specimenSignature || null, registeredAt: '' };
+      const userMap = Store?.getUserSignatures ? Store.getUserSignatures() : {};
+      const userRec = curEmail ? userMap[curEmail] : null;
+      const allReqs = Store?.getChangeRequests
+        ? Store.getChangeRequests()
+        : (() => {
+            try {
+              return JSON.parse(localStorage.getItem(CHANGE_REQUESTS_KEY) || '[]');
+            } catch (_e) {
+              return [];
+            }
+          })();
+      const historyList = Store?.getSigHistory ? Store.getSigHistory() : [];
+
+      const matchesCurrentUser = (rec) => {
+        if (!rec) return false;
+        if (curUid && rec.ownerUid && String(rec.ownerUid) === curUid) return true;
+        const rEmail = String(rec.ownerEmail || rec.email || '').trim().toLowerCase();
+        if (curEmail && rEmail) return rEmail === curEmail;
+        if (!rEmail && !rec.ownerUid && identity.roleKey) {
+          return String(rec.roleKey || '').toLowerCase() === String(identity.roleKey).toLowerCase();
+        }
+        return false;
+      };
+
+      const userReqs = (Array.isArray(allReqs) ? allReqs : []).filter(matchesCurrentUser);
+      const userHist = (Array.isArray(historyList) ? historyList : []).filter(matchesCurrentUser);
+      const latestReq = userReqs[0] || null;
+      const latestApprovedReq = userReqs.find((r) => r.status === 'approved') || null;
+      const archivedHist = userHist.find((h) => h && h.status === 'Archived') || null;
+
+      let statusText = '';
+      let statusTone = 'approved';
+      let metaText = '';
+      let reasonText = '';
+      let oldSig = null;
+      let newSig = null;
+      let newEmptyNote = 'No change submitted yet';
+
+      if (latestReq && latestReq.status === 'pending') {
+        statusText = 'Pending Admin Approval';
+        statusTone = 'pending';
+        metaText = latestReq.submittedAt ? `Submitted ${latestReq.submittedAt}` : '';
+        reasonText = latestReq.reason ? `Reason: ${latestReq.reason}` : '';
+        oldSig = latestReq.currentSignature || sigState.specimenSignature || userRec?.previousSignature || archivedHist?.signatureDataUrl || null;
+        newSig = latestReq.proposedSignature || null;
+      } else if (latestReq && latestReq.status === 'approved') {
+        statusText = 'Approved • Active';
+        statusTone = 'approved';
+        metaText = latestReq.reviewedAt ? `Approved ${latestReq.reviewedAt}` : (userRec?.updatedAt ? `Updated ${userRec.updatedAt}` : '');
+        reasonText = latestReq.reason
+          ? `Reason: ${latestReq.reason}${latestReq.proposedName ? ` • Updated Name: ${latestReq.proposedName}` : ''}`
+          : '';
+        oldSig = latestReq.currentSignature || userRec?.previousSignature || archivedHist?.signatureDataUrl || null;
+        newSig = latestReq.proposedSignature || sigState.specimenSignature || userRec?.specimenSignature || null;
+      } else if (latestReq && latestReq.status === 'rejected') {
+        statusText = 'Rejected — Previous Active';
+        statusTone = 'rejected';
+        metaText = latestReq.reviewedAt ? `Reviewed ${latestReq.reviewedAt}` : (latestReq.submittedAt ? `Submitted ${latestReq.submittedAt}` : '');
+        reasonText = `${latestReq.reason ? `Reason: ${latestReq.reason}` : ''}${latestReq.adminNote ? `${latestReq.reason ? ' • ' : ''}Note: ${latestReq.adminNote}` : ''}`;
+        oldSig = sigState.specimenSignature || latestReq.currentSignature || userRec?.specimenSignature || null;
+        newSig = latestReq.proposedSignature || null;
+      } else if (userRec?.previousSignature || (sigState.specimenSignature && archivedHist)) {
+        statusText = 'Approved • Active';
+        statusTone = 'approved';
+        metaText = userRec?.updatedAt ? `Updated ${userRec.updatedAt}` : (sigState.registeredAt ? `Registered ${sigState.registeredAt}` : '');
+        oldSig = userRec?.previousSignature || latestApprovedReq?.currentSignature || archivedHist?.signatureDataUrl || null;
+        newSig = sigState.specimenSignature || userRec?.specimenSignature || null;
+      } else if (sigState.specimenSignature) {
+        statusText = 'Active Signature';
+        statusTone = 'approved';
+        metaText = sigState.registeredAt ? `Registered ${sigState.registeredAt}` : '';
+        oldSig = sigState.specimenSignature;
+        newSig = null;
+      } else {
+        card.classList.add('hidden');
+        return;
+      }
+
+      card.classList.remove('hidden');
+      if (pill) {
+        pill.textContent = statusText;
+        pill.className = `sig-user-status-pill is-${statusTone}`;
+      }
+      if (meta) {
+        meta.textContent = metaText;
+      }
+      if (reasonEl) {
+        if (reasonText) {
+          reasonEl.textContent = reasonText;
+          reasonEl.classList.remove('hidden');
+        } else {
+          reasonEl.textContent = '';
+          reasonEl.classList.add('hidden');
+        }
+      }
+      setSigComparisonFrame(oldFrame, oldSig, 'No prior signature');
+      setSigComparisonFrame(newFrame, newSig, newEmptyNote);
+    }
+
     function openSigChangeModal() {
       settingsModal?.classList.add('hidden');
       sigBanner?.classList.add('hidden');
+      renderSigChangeModalState();
       sigChangeModal?.classList.remove('hidden');
       requestAnimationFrame(() => {
         if (!sigChangePad) {
@@ -1429,6 +1580,10 @@
         }
         updateGlobalSigLivePreview();
       });
+    }
+
+    if (sigChangeModal) {
+      sigChangeModal.__renderComparisonState = renderSigChangeModalState;
     }
 
     document.getElementById('openSigChangeModalBtn')?.addEventListener('click', openSigChangeModal);
@@ -2179,6 +2334,14 @@
       return { pagePath: 'requestor/dashboard.html', view: '', ref };
     }
 
+    if (
+      target !== 'admin' &&
+      !title.includes('security signature registered') &&
+      (title.includes('signature request') || (type === 'signature' && title.includes('signature') && !ref.toUpperCase().startsWith('RF-')))
+    ) {
+      return { modal: 'sig-change', ref };
+    }
+
     if (target === 'admin' || title.includes('signature change') || title.includes('registration')) {
       if (title.includes('registration') || title.includes('account')) {
         return { pagePath: 'admin/dashboard.html', view: 'approvals', ref };
@@ -2278,6 +2441,11 @@
 
     const route = resolveNotificationRoute(n);
     if (!route) return;
+
+    if (route.modal === 'sig-change') {
+      openSignatureChangeModal();
+      return;
+    }
 
     const cachedUser = readCachedSessionUser();
     if (cachedUser && !isRoleAllowedOnPath(cachedUser, '/' + route.pagePath)) {
@@ -3758,13 +3926,22 @@
     renderTopbarNotifications();
   });
 
+  function syncOpenSigChangeModal() {
+    const modal = document.getElementById('globalSigChangeModal');
+    if (modal && !modal.classList.contains('hidden')) {
+      modal.__renderComparisonState?.();
+    }
+  }
+
   const refreshPopoverState = () => {
     refreshTopbarIdentity();
     renderTopbarNotifications();
+    syncOpenSigChangeModal();
   };
 
   window.addEventListener('leyeco:store-synced', refreshPopoverState);
   window.addEventListener('leyeco:user-updated', refreshPopoverState);
+  window.addEventListener('leyeco:signature-updated', refreshPopoverState);
   window.addEventListener('leyeco:firebase-auth-changed', refreshPopoverState);
 
   if (document.readyState === 'loading') {

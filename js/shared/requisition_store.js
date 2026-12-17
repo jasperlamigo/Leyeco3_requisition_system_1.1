@@ -255,15 +255,20 @@
   function applyServerPayload(data) {
     if (!data || typeof data !== 'object') return;
     let touched = false;
+    let sigDataTouched = false;
+    const prevSigState = getCurrentUserSignatureState();
+    const prevSig = prevSigState?.specimenSignature || '';
 
     if (data.profiles && typeof data.profiles === 'object') {
       writeJson(STORAGE_KEYS.USERS_SIGNATURES, data.profiles);
       touched = true;
+      sigDataTouched = true;
     }
     if (data.userSignatures && typeof data.userSignatures === 'object') {
       const mergedUserSigs = Object.assign({}, getUserSignatures(), data.userSignatures);
       writeJson(STORAGE_KEYS.USER_SIGNATURES, mergedUserSigs);
       touched = true;
+      sigDataTouched = true;
     }
     if (Array.isArray(data.requisitions)) {
       writeJson(STORAGE_KEYS.REQUISITIONS, sortRequisitionsNewestFirst(data.requisitions));
@@ -272,10 +277,12 @@
     if (Array.isArray(data.changeRequests)) {
       writeJson(STORAGE_KEYS.CHANGE_REQUESTS, data.changeRequests);
       touched = true;
+      sigDataTouched = true;
     }
     if (Array.isArray(data.sigHistory)) {
       writeJson(STORAGE_KEYS.SIG_HISTORY, data.sigHistory);
       touched = true;
+      sigDataTouched = true;
     }
     if (Array.isArray(data.aocs)) {
       writeJson(STORAGE_KEYS.AOCS, data.aocs);
@@ -310,6 +317,55 @@
       });
       writeJson(STORAGE_KEYS.NOTIFICATIONS, Array.from(deduped.values()));
       touched = true;
+    }
+
+    if (sigDataTouched) {
+      const nextSigState = getCurrentUserSignatureState();
+      const nextSig = nextSigState?.specimenSignature || '';
+      const curSession = resolveSessionUserObj();
+      const curEmail = String(curSession?.email || '').trim().toLowerCase();
+      const userRec = curEmail ? getUserSignatures()[curEmail] : null;
+
+      if (nextSig && !isSamplePlaceholderSignature(nextSig)) {
+        const curSessionSig = getSessionLoginSignature();
+        const changedLive = Boolean(prevSig && nextSig !== prevSig);
+        const curSessionSigArchived =
+          Boolean(curSessionSig) &&
+          curSessionSig !== nextSig &&
+          getSigHistory().some(
+            (h) =>
+              h &&
+              h.status === 'Archived' &&
+              h.signatureDataUrl === curSessionSig &&
+              (!curEmail || String(h.ownerEmail || h.email || '').trim().toLowerCase() === curEmail || !h.email)
+          );
+        if (changedLive || curSessionSigArchived) {
+          setSessionLoginSignature(nextSig);
+        }
+      }
+
+      if (curSession && userRec?.fullName && userRec.fullName !== curSession.full_name) {
+        try {
+          const updatedSession = Object.assign({}, curSession, { full_name: userRec.fullName });
+          localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(updatedSession));
+          const fbSessRaw = localStorage.getItem('leyeco_firebase_session_v1');
+          if (fbSessRaw) {
+            const fbSess = JSON.parse(fbSessRaw);
+            if (fbSess && typeof fbSess === 'object') {
+              localStorage.setItem('leyeco_firebase_session_v1', JSON.stringify(Object.assign({}, fbSess, { full_name: userRec.fullName })));
+            }
+          }
+          global.dispatchEvent(new CustomEvent('leyeco:user-updated', { detail: { user: updatedSession } }));
+        } catch (_e) {
+          // ignore
+        }
+      }
+
+      try {
+        global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+      } catch (_e) {
+        // ignore
+      }
     }
 
     if (touched) {
@@ -1481,16 +1537,22 @@
     const userState = getCurrentUserSignatureState(roleKey);
     const cur = resolveSessionUserObj();
     const ownerEmail = String(cur?.email || userState.email || profile.email || '').trim().toLowerCase();
+    const isSharedRequestorSlot = ['requestor', 'requester'].includes(String(roleKey || '').trim().toLowerCase());
+    const currentSignature =
+      userState.specimenSignature ||
+      (!isSharedRequestorSlot ? profile.specimenSignature : null) ||
+      null;
     const list = getChangeRequests();
     const request = {
       id: Date.now(),
       ownerUid: cur?.uid || undefined,
       roleKey,
+      email: ownerEmail,
       ownerEmail,
       approverName: approverName || userState.fullName || profile.fullName,
       role: userState.role || profile.role || roleKey,
       department: department || userState.department || profile.department,
-      currentSignature: userState.specimenSignature || profile.specimenSignature || null,
+      currentSignature,
       proposedName: (proposedName || '').trim(),
       proposedSignature,
       reason: reason.trim(),
@@ -1508,7 +1570,7 @@
         type: 'signature',
         ref: String(request.id),
       },
-      { skipRemote: true }
+      { skipRemote: true, skipEmail: true }
     );
     apiPost('signatures.php', {
       action: 'submit_change',
@@ -1531,46 +1593,71 @@
         sdk.createNotification(sigNotif),
       ])
     );
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+    } catch (_e) {
+      // ignore
+    }
     return request;
   }
 
   function reviewChangeRequest(requestId, decision) {
     const list = getChangeRequests();
-    const idx = list.findIndex((r) => r.id === requestId);
+    const idx = list.findIndex((r) => String(r.id) === String(requestId));
     if (idx === -1) return null;
 
     const req = list[idx];
+    const profile = getProfile(req.roleKey);
+    const userMap = getUserSignatures();
+    const matchedByUid = req.ownerUid
+      ? Object.values(userMap).find((u) => u && u.uid && String(u.uid) === String(req.ownerUid))
+      : null;
+    const reqEmail = String(req.ownerEmail || req.email || matchedByUid?.email || '').trim().toLowerCase();
+
     req.status = decision === 'approve' ? 'approved' : 'rejected';
     req.reviewedAt = formatNow();
+    req.reviewedVia = 'dashboard';
+    req.needsCloudSync = false;
+    if (reqEmail) {
+      req.email = reqEmail;
+      req.ownerEmail = reqEmail;
+    }
+    const prevSig =
+      req.currentSignature ||
+      (reqEmail && userMap[reqEmail]?.specimenSignature) ||
+      matchedByUid?.specimenSignature ||
+      profile?.specimenSignature ||
+      null;
+    if (!req.currentSignature && prevSig) {
+      req.currentSignature = prevSig;
+    }
     writeJson(STORAGE_KEYS.CHANGE_REQUESTS, list);
 
     let updatedProfile = null;
     let updatedUserSigRecord = null;
     let newHistEntry = null;
     if (decision === 'approve') {
-      const profile = getProfile(req.roleKey);
       const history = getSigHistory();
 
       history.forEach((h) => {
-        if (h.roleKey === req.roleKey && h.status === 'Active') {
+        if (!h || h.status !== 'Active') return;
+        const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+        const sameUser = (reqEmail && hEmail && hEmail === reqEmail) || (!hEmail && h.roleKey === req.roleKey);
+        if (sameUser) {
           h.status = 'Archived';
         }
       });
 
       const nextName = req.proposedName ? req.proposedName : (req.approverName || profile.fullName);
-      const userMap = getUserSignatures();
-      const matchedByUid = req.ownerUid
-        ? Object.values(userMap).find((u) => u && u.uid && String(u.uid) === String(req.ownerUid))
-        : null;
-      const reqEmail = String(req.ownerEmail || matchedByUid?.email || profile.email || '').trim().toLowerCase();
       if (reqEmail || req.ownerUid) {
         updatedUserSigRecord = {
-          uid: req.ownerUid || (reqEmail && userMap[reqEmail]?.uid) || '',
+          uid: req.ownerUid || (reqEmail && userMap[reqEmail]?.uid) || matchedByUid?.uid || '',
           email: reqEmail || matchedByUid?.email || '',
           fullName: nextName,
           role: req.role || profile.role,
           roleKey: req.roleKey || req.role || profile.role,
           department: req.department || profile.department,
+          previousSignature: prevSig || null,
           specimenSignature: req.proposedSignature,
           registeredAt: (reqEmail && userMap[reqEmail]?.registeredAt) || matchedByUid?.registeredAt || formatNow(),
           updatedAt: formatNow(),
@@ -1580,26 +1667,35 @@
           saveUserSignatures(userMap);
         }
       }
-      updatedProfile = saveProfile(
-        req.roleKey,
-        {
-          fullName: nextName,
-          nameOverridden: Boolean(req.proposedName),
-          specimenSignature: req.proposedSignature,
-          registeredAt: formatNow(),
-          simulateFirstLogin: false,
-        },
-        { skipRemote: true }
-      );
+
+      const roleKeyLower = String(req.roleKey || '').trim().toLowerCase();
+      const isSharedRequestorSlot = roleKeyLower === 'requestor' || roleKeyLower === 'requester';
+      const profEmail = String(profile.email || '').trim().toLowerCase();
+      if (!isSharedRequestorSlot && (!profEmail || !reqEmail || profEmail === reqEmail || profile.simulateFirstLogin)) {
+        updatedProfile = saveProfile(
+          req.roleKey,
+          {
+            fullName: nextName,
+            email: reqEmail || profile.email || '',
+            nameOverridden: Boolean(req.proposedName),
+            specimenSignature: req.proposedSignature,
+            registeredAt: formatNow(),
+            simulateFirstLogin: false,
+          },
+          { skipRemote: true }
+        );
+      }
 
       newHistEntry = {
         id: Date.now() + 1,
         ownerUid: req.ownerUid || undefined,
         email: reqEmail || undefined,
+        ownerEmail: reqEmail || undefined,
         roleKey: req.roleKey,
         approverName: nextName,
         role: req.role || profile.role,
         department: req.department || profile.department,
+        previousSignature: prevSig || null,
         signatureDataUrl: req.proposedSignature,
         status: 'Active',
         reason: `Admin Approved Change Request: ${req.reason}`,
@@ -1617,12 +1713,12 @@
         title: `Signature Request ${decision === 'approve' ? 'Approved' : 'Rejected'}`,
         message:
           decision === 'approve'
-            ? `Administrator approved your signature change request.`
-            : `Administrator rejected your signature change request.`,
+            ? `Administrator approved your signature change request. Your new signature is now active.`
+            : `Administrator rejected your signature change request. Your previous signature remains active.`,
         type: decision === 'approve' ? 'signature' : 'warning',
         ref: String(req.id),
       },
-      { skipRemote: true }
+      { skipRemote: true, skipEmail: true }
     );
 
     apiPost('signatures.php', {
@@ -1662,6 +1758,12 @@
       }
       return Promise.all(tasks);
     });
+
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+    } catch (_e) {
+      // ignore
+    }
 
     return req;
   }

@@ -1090,7 +1090,8 @@ app.get('/api/db/workflow/state', (req, res) => {
     : wf.changeRequests.filter((cr) => {
         if (!cr) return false;
         if (actorUid && cr.ownerUid && String(cr.ownerUid) === actorUid) return true;
-        if (actorEmail && cr.email && String(cr.email).trim().toLowerCase() === actorEmail) return true;
+        const crEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
+        if (actorEmail && crEmail && crEmail === actorEmail) return true;
         return matchesDbRoleAlias(cr.roleKey || cr.role, actor.role) || matchesDbRoleAlias(cr.roleKey || cr.role, actor.secondary_role);
       });
   const sigHistory = isAdmin
@@ -1098,7 +1099,8 @@ app.get('/api/db/workflow/state', (req, res) => {
     : wf.sigHistory.filter((sh) => {
         if (!sh) return false;
         if (actorUid && sh.ownerUid && String(sh.ownerUid) === actorUid) return true;
-        if (actorEmail && sh.email && String(sh.email).trim().toLowerCase() === actorEmail) return true;
+        const shEmail = String(sh.ownerEmail || sh.email || '').trim().toLowerCase();
+        if (actorEmail && shEmail && shEmail === actorEmail) return true;
         return matchesDbRoleAlias(sh.roleKey || sh.role, actor.role) || matchesDbRoleAlias(sh.roleKey || sh.role, actor.secondary_role);
       });
 
@@ -1126,7 +1128,7 @@ app.get('/api/db/workflow/state', (req, res) => {
   });
 });
 
-app.post('/api/db/workflow/sync', dbWorkflowJsonParser, (req, res) => {
+app.post('/api/db/workflow/sync', dbWorkflowJsonParser, async (req, res) => {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
   }
@@ -1143,6 +1145,7 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, (req, res) => {
   const actorId = Number(actor.id) || 0;
   let wfChanged = false;
   let notifChanged = false;
+  let pendingSigRequestForAdminEmail = null;
 
   const stampAndUpsertReq = (r) => {
     if (!r || typeof r !== 'object' || !r.rf_control_no) return;
@@ -1169,14 +1172,34 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, (req, res) => {
   if (body.changeRequest && typeof body.changeRequest === 'object') {
     const cr = Object.assign({}, body.changeRequest);
     if (!cr.ownerUid && actorUid) cr.ownerUid = actorUid;
-    if (!cr.email && actorEmail) cr.email = actorEmail;
+    const resolvedCrEmail = String(cr.ownerEmail || cr.email || actorEmail || '').trim().toLowerCase();
+    if (resolvedCrEmail) {
+      cr.email = resolvedCrEmail;
+      cr.ownerEmail = resolvedCrEmail;
+    }
+    if (!cr.currentSignature && resolvedCrEmail && wf.userSignatures[resolvedCrEmail]?.specimenSignature) {
+      cr.currentSignature = wf.userSignatures[resolvedCrEmail].specimenSignature;
+    }
+    const existingCr = wf.changeRequests.find((x) => String(x?.id || '') === String(cr.id || ''));
+    const isNewSigChangeReq =
+      String(body.action || '').toLowerCase() === 'signature_change_requested' &&
+      String(cr.status || 'pending').toLowerCase() === 'pending' &&
+      (!existingCr || !existingCr.adminEmailDispatched);
+    if (isNewSigChangeReq) {
+      cr.adminEmailDispatched = true;
+      pendingSigRequestForAdminEmail = cr;
+    }
     wf.changeRequests = upsertWorkflowList(wf.changeRequests, cr, (x) => x?.id, 150);
     wfChanged = true;
   }
   if (body.sigHistoryEntry && typeof body.sigHistoryEntry === 'object') {
     const sh = Object.assign({}, body.sigHistoryEntry);
     if (!sh.ownerUid && actorUid) sh.ownerUid = actorUid;
-    if (!sh.email && actorEmail) sh.email = actorEmail;
+    const resolvedShEmail = String(sh.ownerEmail || sh.email || actorEmail || '').trim().toLowerCase();
+    if (resolvedShEmail) {
+      sh.email = resolvedShEmail;
+      sh.ownerEmail = resolvedShEmail;
+    }
     wf.sigHistory = upsertWorkflowList(wf.sigHistory, sh, (x) => x?.id, 200);
     wfChanged = true;
   }
@@ -1228,15 +1251,56 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, (req, res) => {
     saveWorkflowDb(wf);
   }
 
+  let emailNotified = false;
+  if (pendingSigRequestForAdminEmail) {
+    const adminEmails = getAdminNotificationEmails(db);
+    if (adminEmails.length) {
+      const cr = pendingSigRequestForAdminEmail;
+      const reqIdStr = String(cr.id || '');
+      const acceptToken = createSigEmailActionToken(reqIdStr, 'accept');
+      const rejectToken = createSigEmailActionToken(reqIdStr, 'reject');
+      const roleDisp = String(cr.role || cr.roleKey || 'Staff').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head');
+      const mailRes = await sendServerNotificationEmail(req, {
+        to: adminEmails,
+        title: 'Signature Change Request',
+        customSubject: `[LEYECO III] Signature Change Request — ${cr.approverName || cr.ownerEmail || 'Staff'}`,
+        message: `${cr.approverName || actor.full_name || 'Staff User'} (${cr.ownerEmail || actorEmail || '-'}) requested a signature update${cr.proposedName ? ` with proposed name "${cr.proposedName}"` : ''}. Role: ${roleDisp}${cr.department ? ` • ${cr.department}` : ''}. Reason: ${cr.reason || 'Signature update requested.'}`,
+        ref: `SIG-${reqIdStr}`,
+        stage: 'Admin Signature Review',
+        actions: [
+          {
+            label: '✓ Review & Accept',
+            url: `/api/db/admin/sig-email-decision?t=${encodeURIComponent(acceptToken)}`,
+            variant: 'approve',
+          },
+          {
+            label: '✕ Review & Reject',
+            url: `/api/db/admin/sig-email-decision?t=${encodeURIComponent(rejectToken)}`,
+            variant: 'reject',
+          },
+          {
+            label: 'Open Signature Registry',
+            url: '/html/admin/dashboard.html?view=sig-requests',
+            variant: 'neutral',
+          },
+        ],
+      }).catch(() => ({ sent: false }));
+      emailNotified = Boolean(mailRes?.sent);
+    }
+  }
+
   if (wfChanged || notifChanged) {
     broadcastWorkflowEvent('workflow_changed', {
       reason: String(body.action || 'update'),
-      ref: String(body.ref || body.requisition?.rf_control_no || ''),
+      ref: String(body.ref || body.requisition?.rf_control_no || body.changeRequest?.id || ''),
       actorEmail,
+      ownerEmail: String(body.changeRequest?.ownerEmail || body.changeRequest?.email || actorEmail || ''),
+      approverName: String(body.changeRequest?.approverName || actor.full_name || ''),
+      emailNotified,
     });
   }
 
-  return res.status(200).json({ success: true, synced: Boolean(wfChanged || notifChanged) });
+  return res.status(200).json({ success: true, synced: Boolean(wfChanged || notifChanged), emailNotified });
 });
 
 async function sendServerNotificationEmail(req, { to, title, message, ref = '', stage = '', actions = [], customSubject = '' }) {
@@ -2629,6 +2693,391 @@ app.post(
               : `Account status was saved, though the email notification to ${escapeHtml(target.email)} could not be sent right now.`}
           </div>
           <a href="/html/admin/dashboard.html?view=${isApproved ? 'active-users' : 'approvals'}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>
+        `,
+      })
+    );
+  }
+);
+
+function createSigEmailActionToken(requestId, action) {
+  const payload = {
+    type: 'sig',
+    id: String(requestId || '').trim(),
+    a: action === 'reject' ? 'reject' : 'accept',
+    exp: Date.now() + EMAIL_ACTION_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getEmailActionSecret()).update(payloadB64).digest('hex');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifySigEmailActionToken(token) {
+  const raw = String(token || '').trim();
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payloadB64 = raw.slice(0, dotIdx);
+  const sigHex = raw.slice(dotIdx + 1);
+  if (!payloadB64 || !/^[0-9a-f]{64}$/i.test(sigHex)) return null;
+  const expectedSig = crypto.createHmac('sha256', getEmailActionSecret()).update(payloadB64).digest('hex');
+  if (!safeHexEqual(expectedSig, sigHex.toLowerCase())) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    const requestId = String(parsed?.id || '').trim();
+    const action = parsed?.a === 'reject' ? 'reject' : parsed?.a === 'accept' ? 'accept' : '';
+    const exp = Number(parsed?.exp || 0);
+    if (parsed?.type !== 'sig' || !requestId || !action || !Number.isFinite(exp) || exp <= Date.now()) {
+      return null;
+    }
+    return { requestId, action, exp };
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeSignatureDataUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val || val.length > 900000) return '';
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(val)) {
+    return val;
+  }
+  return '';
+}
+
+function renderSigComparisonHtmlBlock(oldSigRaw, newSigRaw) {
+  const oldSrc = sanitizeSignatureDataUrl(oldSigRaw);
+  const newSrc = sanitizeSignatureDataUrl(newSigRaw);
+  return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px;">
+      <div style="border:1px solid #cbd5e1;border-radius:12px;padding:10px;background:#f8fafc;text-align:center;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#64748b;margin-bottom:6px;">Old / Current Signature</div>
+        <div style="height:86px;display:flex;align-items:center;justify-content:center;background:#ffffff;border:1px dashed #cbd5e1;border-radius:8px;overflow:hidden;padding:6px;">
+          ${oldSrc ? `<img src="${escapeHtml(oldSrc)}" alt="Current signature" style="max-width:100%;max-height:74px;object-fit:contain;" />` : `<span style="font-size:12px;color:#94a3b8;">No prior signature</span>`}
+        </div>
+      </div>
+      <div style="border:1px solid #93c5fd;border-radius:12px;padding:10px;background:#eff6ff;text-align:center;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;margin-bottom:6px;">New Signature</div>
+        <div style="height:86px;display:flex;align-items:center;justify-content:center;background:#ffffff;border:1px dashed #93c5fd;border-radius:8px;overflow:hidden;padding:6px;">
+          ${newSrc ? `<img src="${escapeHtml(newSrc)}" alt="New signature" style="max-width:100%;max-height:74px;object-fit:contain;" />` : `<span style="font-size:12px;color:#94a3b8;">Not provided</span>`}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+app.get('/api/db/admin/sig-email-decision', (req, res) => {
+  const verified = verifySigEmailActionToken(req.query?.t);
+  if (!verified) {
+    return res.status(400).type('html').send(
+      renderEmailDecisionHtml({
+        title: 'Invalid or Expired Link',
+        subtitle: 'This signature approval link is invalid or expired. Open the Admin Dashboard to review pending signature requests.',
+        badgeText: 'Link Expired',
+        badgeTone: 'danger',
+        bodyHtml: `<a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>`,
+      })
+    );
+  }
+
+  const wf = loadWorkflowDb();
+  const cr = wf.changeRequests.find((item) => String(item?.id || '') === verified.requestId);
+  if (!cr) {
+    return res.status(404).type('html').send(
+      renderEmailDecisionHtml({
+        title: 'Signature Request Not Found',
+        subtitle: `No signature change request was found for reference ${verified.requestId}.`,
+        badgeText: 'Not Found',
+        badgeTone: 'warn',
+        bodyHtml: `<a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>`,
+      })
+    );
+  }
+
+  const reqEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
+  const oldSig = cr.currentSignature || (reqEmail && wf.userSignatures?.[reqEmail]?.specimenSignature) || wf.profiles?.[cr.roleKey]?.specimenSignature || '';
+  const statusLower = String(cr.status || 'pending').toLowerCase();
+  if (statusLower === 'approved' || statusLower === 'rejected') {
+    const isApproved = statusLower === 'approved';
+    return res.status(200).type('html').send(
+      renderEmailDecisionHtml({
+        title: isApproved ? 'Signature Request Already Approved' : 'Signature Request Already Rejected',
+        subtitle: `${cr.approverName || reqEmail || 'User'} (${cr.role || cr.roleKey || 'Staff'}) was already marked ${statusLower}${cr.reviewedAt ? ` on ${cr.reviewedAt}` : ''}.`,
+        badgeText: isApproved ? 'Approved' : 'Rejected',
+        badgeTone: isApproved ? 'success' : 'danger',
+        bodyHtml: `
+          ${renderSigComparisonHtmlBlock(oldSig, cr.proposedSignature)}
+          <a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>
+        `,
+      })
+    );
+  }
+
+  const isReject = verified.action === 'reject';
+  const roleDisp = String(cr.role || cr.roleKey || 'Staff').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head');
+  const bodyHtml = `
+    <div style="background:#f1f5f9;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.55;margin-bottom:14px;">
+      <div><strong>Requester:</strong> ${escapeHtml(cr.approverName || '-')}</div>
+      ${reqEmail ? `<div><strong>Email:</strong> ${escapeHtml(reqEmail)}</div>` : ''}
+      <div><strong>Role &amp; Dept:</strong> ${escapeHtml(roleDisp)}${cr.department ? ` • ${escapeHtml(cr.department)}` : ''}</div>
+      ${cr.proposedName ? `<div><strong>Proposed Name:</strong> ${escapeHtml(cr.proposedName)}</div>` : ''}
+      <div><strong>Reason:</strong> ${escapeHtml(cr.reason || '-')}</div>
+    </div>
+    ${renderSigComparisonHtmlBlock(oldSig, cr.proposedSignature)}
+    <form method="POST" action="/api/db/admin/sig-email-decision" style="display:flex;flex-direction:column;gap:12px;">
+      <input type="hidden" name="t" value="${escapeHtml(String(req.query?.t || ''))}" />
+      ${isReject ? `
+        <label style="font-size:13px;font-weight:600;color:#334155;">
+          Rejection Note (optional)
+          <input type="text" name="note" maxlength="300" placeholder="Reason for rejecting signature change..." style="width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;" />
+        </label>
+        <button type="submit" name="decision" value="rejected" style="padding:12px 18px;border:none;border-radius:10px;background:#dc2626;color:#ffffff;font-weight:700;font-size:14px;cursor:pointer;">
+          Confirm Reject Signature Change
+        </button>
+        <button type="submit" name="decision" value="approved" style="padding:10px 16px;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;color:#0f172a;font-weight:600;font-size:13.5px;cursor:pointer;">
+          Approve &amp; Activate New Signature Instead
+        </button>
+      ` : `
+        <button type="submit" name="decision" value="approved" style="padding:12px 18px;border:none;border-radius:10px;background:#16a34a;color:#ffffff;font-weight:700;font-size:14px;cursor:pointer;">
+          Confirm Accept &amp; Activate New Signature
+        </button>
+        <button type="submit" name="decision" value="rejected" style="padding:10px 16px;border:1px solid #fecaca;border-radius:10px;background:#fef2f2;color:#b91c1c;font-weight:600;font-size:13.5px;cursor:pointer;">
+          Reject Request Instead
+        </button>
+      `}
+    </form>
+  `;
+
+  return res.status(200).type('html').send(
+    renderEmailDecisionHtml({
+      title: isReject ? 'Reject Signature Change Request?' : 'Approve Signature Change Request?',
+      subtitle: 'Review the current and proposed signatures below. Confirming updates the Admin Dashboard and the user\'s app live, and sends an email notification.',
+      badgeText: 'Admin Signature Review',
+      badgeTone: isReject ? 'danger' : 'warn',
+      bodyHtml,
+    })
+  );
+});
+
+app.post(
+  '/api/db/admin/sig-email-decision',
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const verified = verifySigEmailActionToken(body.t);
+    if (!verified) {
+      return res.status(400).type('html').send(
+        renderEmailDecisionHtml({
+          title: 'Invalid or Expired Link',
+          subtitle: 'This signature action link is invalid or expired. Please review from the Admin Dashboard.',
+          badgeText: 'Link Expired',
+          badgeTone: 'danger',
+          bodyHtml: `<a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>`,
+        })
+      );
+    }
+
+    const wf = loadWorkflowDb();
+    const db = loadAccountsDb();
+    const crIdx = wf.changeRequests.findIndex((item) => String(item?.id || '') === verified.requestId);
+    if (crIdx === -1) {
+      return res.status(404).type('html').send(
+        renderEmailDecisionHtml({
+          title: 'Signature Request Not Found',
+          subtitle: `No signature request found for reference ${verified.requestId}.`,
+          badgeText: 'Not Found',
+          badgeTone: 'warn',
+          bodyHtml: `<a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>`,
+        })
+      );
+    }
+
+    const cr = wf.changeRequests[crIdx];
+    const reqEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
+    const matchedUser = db.users.find(
+      (u) =>
+        (cr.ownerUid && u.uid && String(u.uid) === String(cr.ownerUid)) ||
+        (reqEmail && String(u.email || '').trim().toLowerCase() === reqEmail)
+    ) || null;
+    const effectiveEmail = reqEmail || String(matchedUser?.email || '').trim().toLowerCase();
+    const oldSig = cr.currentSignature || (effectiveEmail && wf.userSignatures?.[effectiveEmail]?.specimenSignature) || wf.profiles?.[cr.roleKey]?.specimenSignature || null;
+
+    if (cr.status === 'approved' || cr.status === 'rejected') {
+      const alreadyApproved = cr.status === 'approved';
+      return res.status(200).type('html').send(
+        renderEmailDecisionHtml({
+          title: alreadyApproved ? 'Signature Request Already Approved' : 'Signature Request Already Rejected',
+          subtitle: `${cr.approverName || effectiveEmail} has already been ${cr.status}.`,
+          badgeText: alreadyApproved ? 'Approved' : 'Rejected',
+          badgeTone: alreadyApproved ? 'success' : 'danger',
+          bodyHtml: `
+            ${renderSigComparisonHtmlBlock(oldSig, cr.proposedSignature)}
+            <a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>
+          `,
+        })
+      );
+    }
+
+    const requestedDecision = String(body.decision || (verified.action === 'reject' ? 'rejected' : 'approved')).toLowerCase();
+    const isApproved = requestedDecision === 'approved' || requestedDecision === 'approve';
+    const note = String(body.note || '').trim().slice(0, 300);
+    const nowText = dbDisplayNow();
+
+    cr.status = isApproved ? 'approved' : 'rejected';
+    cr.reviewedAt = nowText;
+    cr.reviewedVia = 'email';
+    cr.needsCloudSync = true;
+    cr.adminNote = note;
+    if (effectiveEmail) {
+      cr.email = effectiveEmail;
+      cr.ownerEmail = effectiveEmail;
+    }
+    if (!cr.currentSignature && oldSig) {
+      cr.currentSignature = oldSig;
+    }
+
+    const nextName = cr.proposedName ? cr.proposedName : (cr.approverName || matchedUser?.full_name || cr.roleKey || 'Staff User');
+    if (isApproved) {
+      wf.sigHistory.forEach((h) => {
+        if (!h || h.status !== 'Active') return;
+        const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+        const sameUser = (effectiveEmail && hEmail && hEmail === effectiveEmail) || (!hEmail && h.roleKey === cr.roleKey);
+        if (sameUser) {
+          h.status = 'Archived';
+        }
+      });
+
+      if (effectiveEmail || cr.ownerUid || matchedUser?.uid) {
+        const existingRec = (effectiveEmail && wf.userSignatures[effectiveEmail]) || {};
+        wf.userSignatures[effectiveEmail || String(cr.ownerUid || matchedUser?.uid)] = Object.assign({}, existingRec, {
+          uid: cr.ownerUid || matchedUser?.uid || existingRec.uid || '',
+          email: effectiveEmail || existingRec.email || '',
+          fullName: nextName,
+          role: cr.role || matchedUser?.role || existingRec.role || 'Staff',
+          roleKey: cr.roleKey || cr.role || existingRec.roleKey || 'Staff',
+          department: cr.department || matchedUser?.department || existingRec.department || 'LEYECO III',
+          previousSignature: oldSig || existingRec.specimenSignature || null,
+          specimenSignature: cr.proposedSignature,
+          registeredAt: existingRec.registeredAt || nowText,
+          updatedAt: nowText,
+        });
+      }
+
+      const roleKeyLower = String(cr.roleKey || '').trim().toLowerCase();
+      const isSharedRequestorSlot = roleKeyLower === 'requestor' || roleKeyLower === 'requester';
+      if (cr.roleKey && !isSharedRequestorSlot) {
+        const curProfile = wf.profiles?.[cr.roleKey] || {};
+        const curProfEmail = String(curProfile.email || '').trim().toLowerCase();
+        if (!curProfEmail || !effectiveEmail || curProfEmail === effectiveEmail || curProfile.simulateFirstLogin) {
+          wf.profiles[cr.roleKey] = Object.assign({}, curProfile, {
+            key: cr.roleKey,
+            fullName: nextName,
+            role: curProfile.role || cr.role || cr.roleKey,
+            roleLabel: curProfile.roleLabel || cr.role || cr.roleKey,
+            department: cr.department || curProfile.department || matchedUser?.department || 'LEYECO III',
+            email: effectiveEmail || curProfile.email || '',
+            nameOverridden: Boolean(cr.proposedName),
+            specimenSignature: cr.proposedSignature,
+            registeredAt: nowText,
+            simulateFirstLogin: false,
+          });
+        }
+      }
+
+      if (cr.proposedName && matchedUser) {
+        matchedUser.full_name = nextName;
+        matchedUser.updated_at = dbNowIso();
+      }
+
+      wf.sigHistory.unshift({
+        id: Date.now() + 1,
+        ownerUid: cr.ownerUid || matchedUser?.uid || undefined,
+        email: effectiveEmail || undefined,
+        ownerEmail: effectiveEmail || undefined,
+        roleKey: cr.roleKey,
+        approverName: nextName,
+        role: cr.role || matchedUser?.role || cr.roleKey,
+        department: cr.department || matchedUser?.department || '',
+        previousSignature: oldSig || null,
+        signatureDataUrl: cr.proposedSignature,
+        status: 'Active',
+        reason: `Admin Approved Change Request: ${cr.reason || ''}`,
+        timestamp: nowText,
+      });
+    }
+
+    addDbUserNotification(db, {
+      targetUid: cr.ownerUid || matchedUser?.uid || '',
+      targetEmail: effectiveEmail,
+      targetRole: (cr.ownerUid || matchedUser?.uid) ? 'User' : (cr.roleKey || 'Requestor'),
+      title: isApproved ? 'Signature Request Approved' : 'Signature Request Rejected',
+      message: isApproved
+        ? `Administrator approved your signature change request. Your new signature is now active.`
+        : `Administrator rejected your signature change request.${note ? ` Reason: ${note}` : ''} Your previous signature remains active.`,
+      type: isApproved ? 'signature' : 'warning',
+      ref: String(cr.id),
+    });
+
+    saveWorkflowDb(wf);
+    saveAccountsDb(db);
+
+    const portalPath = '/' + String(roleRedirectForDb(matchedUser?.role || cr.role || cr.roleKey)).replace(/^\.\.\//, 'html/');
+    let emailNotified = false;
+    if (effectiveEmail && EMAIL_RE.test(effectiveEmail)) {
+      const mailRes = await sendServerNotificationEmail(req, {
+        to: [effectiveEmail],
+        title: isApproved ? 'Signature Change Request Approved' : 'Signature Change Request Rejected',
+        customSubject: isApproved
+          ? 'Your LEYECO III Signature Change Was Approved'
+          : 'Update on Your LEYECO III Signature Change Request',
+        message: isApproved
+          ? `Hi ${nextName}, your signature change request has been approved by the Administrator. Your new signature is now active, and both your old and updated signatures are recorded in your Change Signature panel.`
+          : `Hi ${nextName}, your signature change request was not approved by the Administrator.${note ? ` Reason: ${note}` : ''} Your previous signature remains active.`,
+        ref: `SIG-REQ-${cr.id}`,
+        stage: isApproved ? 'Signature Updated' : 'Request Rejected',
+        actions: [{ label: 'Open Change Signature in App', url: portalPath, variant: isApproved ? 'approve' : 'neutral' }],
+      }).catch(() => ({ sent: false }));
+      emailNotified = Boolean(mailRes?.sent);
+    }
+
+    if (cr.proposedName && matchedUser) {
+      broadcastAdminEvent('users_changed', {
+        reason: 'profile_updated',
+        user: sanitizeDbUser(matchedUser),
+      });
+    }
+
+    broadcastWorkflowEvent('workflow_changed', {
+      reason: isApproved ? 'sig_email_approved' : 'sig_email_rejected',
+      ref: String(cr.id),
+      ownerEmail: effectiveEmail,
+      approverName: nextName,
+      emailNotified,
+      changeRequest: {
+        id: cr.id,
+        status: cr.status,
+        reviewedAt: cr.reviewedAt,
+        approverName: nextName,
+        ownerEmail: effectiveEmail,
+      },
+    });
+
+    return res.status(200).type('html').send(
+      renderEmailDecisionHtml({
+        title: isApproved ? 'Signature Request Approved & Activated' : 'Signature Request Rejected',
+        subtitle: isApproved
+          ? `${nextName}${effectiveEmail ? ` (${effectiveEmail})` : ''} now has their new signature active. Both the Admin Dashboard and the user's app updated live.`
+          : `${nextName}${effectiveEmail ? ` (${effectiveEmail})` : ''}'s signature change request was rejected. Both the Admin Dashboard and the user's app updated live.`,
+        badgeText: emailNotified ? 'Email Notification Sent to User' : 'Updated Live in System',
+        badgeTone: isApproved ? 'success' : 'danger',
+        bodyHtml: `
+          ${renderSigComparisonHtmlBlock(oldSig, cr.proposedSignature)}
+          <div style="font-size:13px;color:#475569;margin-bottom:18px;">
+            ${effectiveEmail
+              ? (emailNotified
+                  ? `An email notification was sent to <strong>${escapeHtml(effectiveEmail)}</strong>.`
+                  : `Decision saved live, though email delivery to ${escapeHtml(effectiveEmail)} could not be sent right now.`)
+              : 'Decision saved and broadcast live to active sessions.'}
+          </div>
+          <a href="/html/admin/dashboard.html?view=sig-requests" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Signature Registry</a>
         `,
       })
     );

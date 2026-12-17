@@ -1,6 +1,6 @@
 /* LEYECO III — Installable PWA & Notification Service Worker */
 
-const CACHE_NAME = 'leyeco-pwa-shell-v9';
+const CACHE_NAME = 'leyeco-pwa-shell-v10';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

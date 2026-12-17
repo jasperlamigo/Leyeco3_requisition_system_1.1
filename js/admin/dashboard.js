@@ -664,20 +664,39 @@ pendingSigRequestsContainer?.addEventListener('click', (e) => {
       : `Rejected signature change request from ${updated.approverName}. Current signature remains unchanged.`;
     showRegistryBanner(decisionMsg);
 
+    const reqEmail = String(updated.ownerEmail || updated.email || updated.approverEmail || '').trim().toLowerCase();
     const matchedUser = (Array.isArray(allUsers) ? allUsers : []).find(
       (u) =>
-        (updated.approverEmail && String(u.email || '').toLowerCase() === String(updated.approverEmail).toLowerCase()) ||
-        (updated.approverName && String(u.full_name || '').toLowerCase() === String(updated.approverName).toLowerCase())
+        (updated.ownerUid && u.uid && String(u.uid) === String(updated.ownerUid)) ||
+        (reqEmail && String(u.email || '').trim().toLowerCase() === reqEmail) ||
+        (updated.approverName && String(u.full_name || '').trim().toLowerCase() === String(updated.approverName).trim().toLowerCase())
     );
+    const recipientEmails = Array.from(
+      new Set(
+        [matchedUser?.email, reqEmail]
+          .map((em) => String(em || '').trim().toLowerCase())
+          .filter((em) => em && em.includes('@'))
+      )
+    );
+    const targetPortalRaw = window.LeyecoData?.roleRedirect?.(matchedUser?.role || updated.role || updated.roleKey) || '../requestor/dashboard.html';
+    const targetPortalPath = '/' + String(targetPortalRaw).replace(/^\.\.\//, 'html/');
+
     window.LeyecoUserPopover?.sendEmailNotification?.({
-      to: matchedUser?.email ? [matchedUser.email] : updated.approverEmail ? [updated.approverEmail] : [],
-      targetRoles: updated.role ? [updated.role] : [],
+      to: recipientEmails,
+      targetRoles: recipientEmails.length ? [] : (updated.role ? [updated.role] : []),
       title: isApproved ? 'Signature Change Request Approved' : 'Signature Change Request Rejected',
       message: isApproved
-        ? `Hi ${updated.approverName || 'Approver'}, your official signature change request has been approved by the Administrator. Your new signature is now active for FM-PUR-05 approvals.`
-        : `Hi ${updated.approverName || 'Approver'}, your signature change request was not approved by the Administrator. Your current official signature remains active.`,
+        ? `Hi ${updated.approverName || 'Staff User'}, your signature change request has been approved by the Administrator. Your new signature is now active, and both your old and updated signatures are visible in your Change Signature panel.`
+        : `Hi ${updated.approverName || 'Staff User'}, your signature change request was not approved by the Administrator. Your current official signature remains active.`,
       ref: `SIG-REQ-${reqId}`,
       stage: isApproved ? 'Signature Updated' : 'Request Rejected',
+      actions: [
+        {
+          label: 'Open Change Signature in App',
+          url: targetPortalPath,
+          variant: isApproved ? 'approve' : 'neutral',
+        },
+      ],
     });
 
     renderSignatureRegistry();
@@ -1019,6 +1038,79 @@ window.addEventListener('leyeco:sse-users-changed', (ev) => {
   handleAdminUsersSseDetail(ev?.detail || {});
 });
 
+window.addEventListener('leyeco:sse-workflow-changed', (ev) => {
+  const detail = ev?.detail || {};
+  const reason = String(detail.reason || '').toLowerCase();
+  const name = detail.approverName || detail.ownerEmail || 'Staff User';
+  if (reason === 'signature_change_requested') {
+    showBanner(`New signature change request from ${name} — ready for review.`);
+  } else if (reason === 'sig_email_approved') {
+    showBanner(`Signature change for ${name} approved via email${detail.emailNotified ? ' — user notified by email.' : '.'}`);
+  } else if (reason === 'sig_email_rejected') {
+    showBanner(`Signature change for ${name} rejected via email${detail.emailNotified ? ' — user notified by email.' : '.'}`);
+  }
+  window.LeyecoRequisitionStore?.syncFromServer?.();
+});
+
+const syncedCloudSigKeys = new Set();
+
+function syncPendingCloudSigReviews() {
+  const sdk = window.LeyecoFirebaseSDK;
+  const Store = window.LeyecoSignatureStore;
+  if (!sdk || !sdk.isSignedIn?.() || !Store) return;
+  const requests = Store.getChangeRequests?.() || [];
+  const userMap = Store.getUserSignatures?.() || {};
+  const profiles = Store.getProfiles?.() || {};
+  const history = Store.getSigHistory?.() || [];
+
+  requests.forEach((cr) => {
+    if (!cr?.needsCloudSync || (cr.status !== 'approved' && cr.status !== 'rejected')) return;
+    const key = `${cr.id}|${cr.status}|${cr.reviewedAt || ''}`;
+    if (syncedCloudSigKeys.has(key)) return;
+    syncedCloudSigKeys.add(key);
+
+    const tasks = [];
+    if (typeof sdk.reviewSignatureChangeRequest === 'function') {
+      tasks.push(sdk.reviewSignatureChangeRequest(cr.id, cr.status, cr.reviewedAt || ''));
+    }
+    if (cr.status === 'approved') {
+      const crEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
+      const matchedU = (Array.isArray(allUsers) ? allUsers : []).find(
+        (u) => (cr.ownerUid && u.uid === cr.ownerUid) || (crEmail && String(u.email || '').toLowerCase() === crEmail)
+      );
+      const userRec = crEmail ? userMap[crEmail] : null;
+      const targetUid = cr.ownerUid || matchedU?.uid || userRec?.uid || '';
+      if (userRec && targetUid && typeof sdk.saveUserSignature === 'function') {
+        tasks.push(sdk.saveUserSignature(userRec, { targetUid }));
+      }
+      const roleKeyLower = String(cr.roleKey || '').trim().toLowerCase();
+      if (cr.roleKey && roleKeyLower !== 'requestor' && roleKeyLower !== 'requester' && profiles[cr.roleKey] && typeof sdk.upsertApproverProfile === 'function') {
+        tasks.push(sdk.upsertApproverProfile(cr.roleKey, Object.assign({ __actorRole: 'Admin' }, profiles[cr.roleKey])));
+      }
+      const latestHist = history.find((h) => h && h.status === 'Active' && ((crEmail && String(h.ownerEmail || h.email || '').toLowerCase() === crEmail) || h.roleKey === cr.roleKey));
+      if (latestHist && typeof sdk.createSignatureHistory === 'function') {
+        tasks.push(sdk.createSignatureHistory(latestHist));
+      }
+    }
+
+    Promise.allSettled(tasks)
+      .then(() => {
+        fetch('/api/db/workflow/sync', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            action: 'sig_cloud_synced',
+            changeRequest: Object.assign({}, cr, { needsCloudSync: false }),
+          }),
+        }).catch(() => {});
+      })
+      .catch(() => {
+        syncedCloudSigKeys.delete(key);
+      });
+  });
+}
+
 function connectAdminLiveEvents() {
   if (window.LeyecoRequisitionStore?.hasLiveSseSupport) {
     if (window.LeyecoRequisitionStore.isLiveSseConnected?.()) {
@@ -1114,6 +1206,7 @@ if (window.LeyecoRequisitionStore?.subscribeToStorage) {
   window.LeyecoRequisitionStore.subscribeToStorage(() => {
     updateSignatureRegistryStats();
     renderAdminPipeline();
+    syncPendingCloudSigReviews();
     if (currentAdminView === 'sig-requests' || currentAdminView === 'sig-specimens' || currentAdminView === 'sig-history') {
       renderSignatureRegistry();
     }

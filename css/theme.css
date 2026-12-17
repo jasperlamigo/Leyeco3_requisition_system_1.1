@@ -5572,3 +5572,128 @@ body[data-seasonal-theme="christmas"] {
   border-radius: 50%;
   background: #fde047;
 }
+
+#globalSigChangeModal .global-settings-dialog {
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+}
+
+.sig-user-compare-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.78rem 0.9rem;
+  background: rgba(248, 250, 252, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.sig-user-compare-card.hidden {
+  display: none !important;
+}
+
+[data-theme="dark"] .sig-user-compare-card {
+  background: rgba(15, 23, 42, 0.58);
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.sig-user-compare-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.sig-user-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.sig-user-status-pill.is-approved {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.sig-user-status-pill.is-pending {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.sig-user-status-pill.is-rejected {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+[data-theme="dark"] .sig-user-status-pill.is-approved {
+  color: #6ee7b7;
+}
+
+[data-theme="dark"] .sig-user-status-pill.is-pending {
+  color: #fcd34d;
+}
+
+[data-theme="dark"] .sig-user-status-pill.is-rejected {
+  color: #fca5a5;
+}
+
+.sig-user-status-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.sig-user-compare-reason {
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.sig-user-compare-reason.hidden {
+  display: none !important;
+}
+
+.sig-user-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.sig-user-compare-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.sig-user-compare-slot .sig-slot-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.sig-user-compare-slot .sig-slot-label small {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sig-user-compare-slot .sig-frame-box.compact {
+  min-height: 76px;
+  height: 76px;
+  background: #ffffff;
+  border-radius: 10px;
+}
+
+@media (max-width: 540px) {
+  .sig-user-compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
