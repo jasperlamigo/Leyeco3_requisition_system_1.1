@@ -71,6 +71,14 @@
   const printFmPreviewBtn = document.getElementById('printFmPreviewBtn');
   const closeFmPreviewBtn = document.getElementById('closeFmPreviewBtn');
 
+  // Inline Bottom Signature Card (Prepared by / Same Flow as Approver)
+  const poInlineSigBanner = document.getElementById('poInlineSigBanner');
+  const poInlineSignCanvas = document.getElementById('poInlineSignCanvas');
+  const poInlineSignPreviewImg = document.getElementById('poInlineSignPreviewImg');
+  const poInlineSignPreviewName = document.getElementById('poInlineSignPreviewName');
+  const clearPoInlineSignBtn = document.getElementById('clearPoInlineSignBtn');
+  const submitPoInlineSignBtn = document.getElementById('submitPoInlineSignBtn');
+
   const SUBMIT_SVG_HTML =
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
   const RESET_SVG_HTML =
@@ -82,6 +90,7 @@
   let editingOwnReqId = null;
   let knownMaxReqId = 0;
   let liveSignPad = null;
+  let poInlineSignPad = null;
   let approverReqSigPad = null;
 
   function escapeHtml(value) {
@@ -146,7 +155,7 @@
     } catch (e) {
       // ignore storage errors
     }
-    return document.body?.dataset?.userName || 'Clarissa Lim';
+    return document.body?.dataset?.userName || 'Engr. Thomas John C. Bureres';
   }
 
   function isPoInlineFocused() {
@@ -296,6 +305,7 @@
       poRemoveLineToolbarBtn.classList.toggle('hidden', !hasExtras);
     }
     renderRequisitionsTable(reqs);
+    ensurePoInlineSignPad();
     renderOwnRequisitionTracker(reqs);
 
     if (!fmPreviewModal?.classList.contains('hidden') && renderFmForm) {
@@ -312,8 +322,8 @@
       // ignore
     }
     return {
-      full_name: document.body?.dataset?.userName || 'Clarissa Lim',
-      role: document.body?.dataset?.userRole || 'Canvasing',
+      full_name: document.body?.dataset?.userName || 'Engr. Thomas John C. Bureres',
+      role: document.body?.dataset?.userRole || 'BAC Secretary',
       department: document.body?.dataset?.userDept || 'BAC',
     };
   }
@@ -877,9 +887,16 @@
     resetApproverReqForm();
   });
 
-  approverReqForm?.addEventListener('submit', (e) => {
+  approverReqForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideBanner(approverReqBanner);
+
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit this requisition' })
+    ) {
+      return;
+    }
 
     const u = resolveCurrentUserObj();
     const requestorName = (approverReqName?.value || u.full_name || '').trim();
@@ -909,6 +926,17 @@
 
     if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
       showBanner(approverReqBanner, 'Please affix your live e-signature before submitting.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
+        lockKey: 'canvass_own_req_submit',
+        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
+        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
+      }))
+    ) {
       return;
     }
 
@@ -1049,6 +1077,12 @@
   }
 
   function openPreparedSignModal() {
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the Purchase Order' })
+    ) {
+      return;
+    }
     if (!selectedReqNo) return;
     hideBanner(liveSignMessage);
     liveSignModal?.classList.remove('hidden');
@@ -1077,10 +1111,21 @@
   cancelLiveSigBtn?.addEventListener('click', closeLiveSigModal);
   bindSafeBackdropClose(liveSignModal, closeLiveSigModal);
 
-  confirmLiveSigBtn?.addEventListener('click', () => {
+  confirmLiveSigBtn?.addEventListener('click', async () => {
     if (!selectedReqNo) return;
     if (!liveSignPad || liveSignPad.isEmpty()) {
       showBanner(liveSignMessage, 'Please draw your signature before confirming.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(liveSignPad, {
+        lockKey: 'canvass_modal_sign',
+        buttonEl: confirmLiveSigBtn,
+        onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
+      }))
+    ) {
       return;
     }
     const signerName = resolveCurrentSignerName();
@@ -1094,6 +1139,91 @@
     closeLiveSigModal();
     renderWorkspace();
     flashPoSavedIndicator();
+  });
+
+  function updatePoInlineSigPreview() {
+    const signerName = resolveCurrentSignerName();
+    if (poInlineSignPreviewName) {
+      poInlineSignPreviewName.textContent = signerName.toUpperCase();
+    }
+    if (poInlineSignPreviewImg && poInlineSignPad) {
+      if (!poInlineSignPad.isEmpty()) {
+        poInlineSignPreviewImg.src = poInlineSignPad.toDataURL();
+        poInlineSignPreviewImg.classList.remove('hidden');
+      } else {
+        poInlineSignPreviewImg.removeAttribute('src');
+        poInlineSignPreviewImg.classList.add('hidden');
+      }
+    }
+  }
+
+  function ensurePoInlineSignPad() {
+    if (!poInlineSignCanvas) return;
+    if (!poInlineSignPad) {
+      poInlineSignPad = Store.createSignaturePad(poInlineSignCanvas, updatePoInlineSigPreview);
+      let raf = 0;
+      const schedule = () => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          updatePoInlineSigPreview();
+        });
+      };
+      ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'touchend'].forEach((evt) => {
+        poInlineSignCanvas.addEventListener(evt, schedule, { passive: true });
+      });
+    } else {
+      poInlineSignPad.resize();
+    }
+    updatePoInlineSigPreview();
+  }
+
+  window.addEventListener('resize', () => {
+    poInlineSignPad?.resize();
+  });
+
+  clearPoInlineSignBtn?.addEventListener('click', () => {
+    hideBanner(poInlineSigBanner);
+    poInlineSignPad?.clear();
+    updatePoInlineSigPreview();
+  });
+
+  submitPoInlineSignBtn?.addEventListener('click', async () => {
+    hideBanner(poInlineSigBanner);
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the Purchase Order' })
+    ) {
+      return;
+    }
+    if (!selectedReqNo) return;
+    if (!poInlineSignPad || poInlineSignPad.isEmpty()) {
+      showBanner(poInlineSigBanner, 'Please draw your signature first before submitting.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(poInlineSignPad, {
+        lockKey: 'canvass_inline_sign',
+        buttonEl: submitPoInlineSignBtn,
+        onMismatch: (msg) => showBanner(poInlineSigBanner, msg, true),
+      }))
+    ) {
+      return;
+    }
+    const signerName = resolveCurrentSignerName();
+    const signatureDataUrl = poInlineSignPad.toDataURL();
+    const signedAt = Store.formatNow();
+    Store.saveCanvassPoDraft(selectedReqNo, {
+      preparedByName: signerName,
+      preparedBySignature: signatureDataUrl,
+      preparedBySignedAt: signedAt,
+    });
+    poInlineSignPad.clear();
+    renderWorkspace();
+    flashPoSavedIndicator();
+    showBanner(poInlineSigBanner, `Signature submitted for ${signerName}.`);
   });
 
   // Initial URL query handling (?view=...&ref=...)

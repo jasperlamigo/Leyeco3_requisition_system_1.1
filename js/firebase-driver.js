@@ -142,6 +142,45 @@
     return sdk;
   }
 
+  async function callServerDb(subPath, init) {
+    if (typeof global.fetch !== 'function' || !global.LeyecoData?.rootUrl) {
+      return { ok: false, network: true };
+    }
+    try {
+      const targetUrl = new URL(`api/db/${subPath}`, global.LeyecoData.rootUrl).href;
+      const res = await global.fetch(
+        targetUrl,
+        Object.assign({ credentials: 'same-origin' }, init || {})
+      );
+      const ct = res.headers?.get?.('content-type') || '';
+      if (!ct.includes('application/json')) {
+        return { ok: false, status: res.status };
+      }
+      const data = await res.json();
+      return { ok: true, res, status: res.status, data };
+    } catch (err) {
+      return { ok: false, network: true };
+    }
+  }
+
+  function isSeededOfflineDemoAccount(u) {
+    if (!u || typeof u !== 'object') return false;
+    if (u.dbBootstrappedAdmin || u.dbBacked) return false;
+    const em = String(u.email || '').trim().toLowerCase();
+    return Number(u.id) === 1 && em === 'admin@leyeco.com';
+  }
+
+  function hasNonSeedFallbackAdmin(db) {
+    return (db?.users || []).some(
+      (u) =>
+        u &&
+        !isSeededOfflineDemoAccount(u) &&
+        Boolean(u.dbBootstrappedAdmin || u.dbBacked || u.uid) &&
+        String(u.status || '').toLowerCase() === 'active' &&
+        (String(u.role || '').toLowerCase() === 'admin' || String(u.role || '').toLowerCase() === 'super_admin')
+    );
+  }
+
   async function syncDocToFirestore() {
     // Legacy REST sync replaced by authenticated Firebase Modular SDK (js/firebase-sdk-bridge.js)
     return false;
@@ -180,6 +219,57 @@
       : [];
     if (localAccounts.length) {
       const byEmail = new Map();
+      const legacyIdx = db.users.findIndex(
+        (u) =>
+          u &&
+          (Number(u.id) === 15 ||
+            (String(u.email || '').toLowerCase() === 'canvasing@leyeco.com' &&
+              String(u.full_name || '').toLowerCase().includes('bureres')))
+      );
+      if (legacyIdx >= 0 && String(db.users[legacyIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
+        const hasBacSec = db.users.some((u) => String(u?.email || '').toLowerCase() === 'bacsec@leyeco.com');
+        if (!hasBacSec) {
+          const bacSecSeed = localAccounts.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
+          db.users[legacyIdx].email = 'bacsec@leyeco.com';
+          db.users[legacyIdx].role = 'BAC Secretary';
+          db.users[legacyIdx].department = 'BAC';
+          db.users[legacyIdx].status = db.users[legacyIdx].status || 'active';
+          if (bacSecSeed?.password_hash) {
+            db.users[legacyIdx].password_hash = bacSecSeed.password_hash;
+          }
+        } else {
+          db.users.splice(legacyIdx, 1);
+        }
+      }
+
+      for (let i = db.users.length - 1; i >= 0; i--) {
+        const u = db.users[i];
+        const em = String(u?.email || '').trim().toLowerCase();
+        const nm = String(u?.full_name || '').trim().toLowerCase();
+        if (
+          em === 'bac@leyeco.com' ||
+          nm === 'clarissa lim' ||
+          em === 'bacmember@leyeco.com' ||
+          em === 'warehousecheck@leyeco.com' ||
+          em === 'canvasing@leyeco.com' ||
+          em === 'canvassing@leyeco.com'
+        ) {
+          db.users.splice(i, 1);
+          continue;
+        }
+        if (em === 'bacchair@leyeco.com' && nm.includes('sofia gomez')) {
+          u.full_name = 'ENGR. DENNIS J. GASPANG';
+          u.gender = 'male';
+          u.role = 'BAC Chairperson';
+        }
+        if (u && String(u.role || '').trim().toLowerCase() === 'bac') {
+          u.role = 'BAC Member';
+        }
+        if (u && String(u.secondary_role || '').trim().toLowerCase() === 'bac') {
+          u.secondary_role = 'BAC Member';
+        }
+      }
+
       db.users.forEach((u) => {
         if (u && u.email) byEmail.set(String(u.email).toLowerCase(), u);
       });
@@ -284,6 +374,7 @@
           secondary_role: fresh.secondary_role || '',
           status: fresh.status,
           avatarDataUrl: fresh.avatar_url || sess.avatarDataUrl || null,
+          loginSessionId: sess.loginSessionId || undefined,
         };
       }
       if (sess.status === 'active' && String(sess.role || '').trim()) {
@@ -298,6 +389,7 @@
           secondary_role: sess.secondary_role || '',
           status: sess.status,
           avatarDataUrl: sess.avatarDataUrl || null,
+          loginSessionId: sess.loginSessionId || undefined,
         };
       }
       return null;
@@ -312,7 +404,18 @@
       localStorage.removeItem(CURRENT_USER_KEY);
       return;
     }
-    const stamped = Object.assign({}, user, { authSource: 'firebase' });
+    let preservedSessionId = user.loginSessionId;
+    if (!preservedSessionId) {
+      try {
+        const prev = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+        if (prev && String(prev.email || '').toLowerCase() === String(user.email || '').toLowerCase() && prev.loginSessionId) {
+          preservedSessionId = prev.loginSessionId;
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+    const stamped = Object.assign({}, user, { authSource: 'firebase' }, preservedSessionId ? { loginSessionId: preservedSessionId } : {});
     localStorage.setItem(SESSION_KEY, JSON.stringify(stamped));
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(stamped));
   }
@@ -323,6 +426,7 @@
       driver: 'firebase',
       user: currentUser,
       profiles: db.specimen_signatures || {},
+      userSignatures: db.user_signatures || {},
       requisitions: db.requisitions || [],
       changeRequests: db.signature_change_requests || [],
       sigHistory: db.audit_logs || [],
@@ -360,6 +464,35 @@
     const db = readDb();
 
     // ---- AUTH ROUTES --------------------------------------------------------
+    if (route === 'auth/admin_status') {
+      let serverHasAdmin = false;
+      let serverKnown = false;
+      const srv = await callServerDb('auth/admin-status', { method: 'GET', cache: 'no-store' });
+      if (srv.ok && srv.res.ok && srv.data?.success) {
+        serverKnown = true;
+        serverHasAdmin = Boolean(srv.data.hasDatabaseAdmin);
+      }
+
+      let cloudHasAdmin = false;
+      let cloudKnown = false;
+      const sdk = await getCloudSdk();
+      if (sdk && typeof sdk.getAdminBootstrapStatus === 'function') {
+        const st = await sdk.getAdminBootstrapStatus().catch(() => ({ known: false, adminExists: false }));
+        if (st?.known) {
+          cloudKnown = true;
+          cloudHasAdmin = Boolean(st.adminExists);
+        }
+      }
+
+      const fallbackNonSeed = !serverKnown && !cloudKnown ? hasNonSeedFallbackAdmin(db) : false;
+      return jsonRes(200, {
+        success: true,
+        hasDatabaseAdmin: Boolean(serverHasAdmin || cloudHasAdmin || fallbackNonSeed),
+        serverKnown,
+        cloudKnown,
+      });
+    }
+
     if (route === 'auth/session') {
       const existingLocalSess = getSessionUser(db);
       const sdk = await getCloudSdk();
@@ -380,6 +513,9 @@
                 db.users.push(cloudUser);
               }
               saveDb(db);
+              if (existingLocalSess?.loginSessionId && !cloudUser.loginSessionId) {
+                cloudUser.loginSessionId = existingLocalSess.loginSessionId;
+              }
               setSessionUser(cloudUser);
               return jsonRes(200, {
                 success: true,
@@ -392,6 +528,20 @@
             // Fall back to cached session below
           }
         }
+      }
+
+      const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
+      if (srvSess.ok && srvSess.res.ok && srvSess.data?.authenticated && srvSess.data.user) {
+        const dbUser = Object.assign({}, srvSess.data.user, {
+          loginSessionId: existingLocalSess?.loginSessionId || undefined,
+        });
+        setSessionUser(dbUser);
+        return jsonRes(200, {
+          success: true,
+          authenticated: true,
+          user: dbUser,
+          redirect: srvSess.data.redirect || global.LeyecoData.roleRedirect(dbUser.role),
+        });
       }
 
       if (!existingLocalSess) {
@@ -408,6 +558,33 @@
     if (route === 'auth/login') {
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
+
+      const srvLogin = await callServerDb('auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (srvLogin.ok && !srvLogin.data?.notFoundInDb) {
+        if (!srvLogin.res.ok || !srvLogin.data?.success) {
+          return jsonRes(srvLogin.status, srvLogin.data || { success: false, error: 'Login failed.' });
+        }
+        const sessionUser = Object.assign({}, srvLogin.data.user, { dbBacked: true });
+        const sdk = await getCloudSdk();
+        if (sdk && sdk.isSignedIn()) {
+          const fbEmail = String(sdk.getAuthUser()?.email || '').toLowerCase();
+          if (fbEmail && fbEmail !== email) {
+            await sdk.signOutFirebase().catch(() => {});
+          }
+        }
+        setSessionUser(sessionUser);
+        return jsonRes(200, {
+          success: true,
+          message: srvLogin.data.message || 'Login successful.',
+          user: sessionUser,
+          redirect: srvLogin.data.redirect || global.LeyecoData.roleRedirect(sessionUser.role),
+        });
+      }
+
       const u = db.users.find((x) => String(x.email || '').toLowerCase() === email);
       if (!u || !global.LeyecoAuthCrypto?.verifyPassword(u, password)) {
         return jsonRes(401, { success: false, error: 'Invalid email or password.' });
@@ -440,8 +617,10 @@
       u.last_login_at = nowIso();
       const histItem = {
         id: Date.now(),
+        full_name: u.full_name,
         email: u.email,
         role: u.role,
+        department: u.department,
         method: 'Credentials (Firebase)',
         status: 'Success',
         timestamp: displayNow(),
@@ -472,14 +651,52 @@
     }
 
     if (route === 'auth/register') {
+      const srvReg = await callServerDb('auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (srvReg.ok) {
+        if (srvReg.res.ok && srvReg.data?.adminCreated && srvReg.data.user) {
+          addNotificationRecord(
+            db,
+            'Admin',
+            'Administrator Bootstrapped',
+            `${srvReg.data.user.full_name} registered as initial Database Administrator.`,
+            'info',
+            srvReg.data.user.email
+          );
+          saveDb(db);
+        }
+        return jsonRes(srvReg.status, srvReg.data);
+      }
+
       const fullName = String(body.full_name || body.name || '').trim();
       const department = String(body.department || '').trim();
       const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
       const rawRole = String(body.role || '').trim();
-      const safeRole = rawRole && rawRole.toLowerCase() !== 'admin' && rawRole.toLowerCase() !== 'super_admin' ? rawRole : 'Requestor';
       const rawSecRole = String(body.secondary_role || '').trim();
+      const wantsAdmin =
+        rawRole.toLowerCase() === 'admin' ||
+        rawRole.toLowerCase() === 'super_admin' ||
+        rawSecRole.toLowerCase() === 'admin' ||
+        rawSecRole.toLowerCase() === 'super_admin';
+      const adminAlreadyExists = hasNonSeedFallbackAdmin(db);
+      if (wantsAdmin && adminAlreadyExists) {
+        return jsonRes(403, {
+          success: false,
+          hasDatabaseAdmin: true,
+          error: 'An Administrator account already exists in the database. Admin registration is disabled.',
+        });
+      }
+      const isBootstrapAdmin = wantsAdmin && !adminAlreadyExists;
+      const safeRole = isBootstrapAdmin
+        ? 'Admin'
+        : rawRole && rawRole.toLowerCase() !== 'admin' && rawRole.toLowerCase() !== 'super_admin'
+          ? rawRole
+          : 'Requestor';
       const safeSecRole =
-        rawSecRole && rawSecRole.toLowerCase() !== 'admin' && rawSecRole.toLowerCase() !== 'super_admin' && rawSecRole !== safeRole
+        !isBootstrapAdmin && rawSecRole && rawSecRole.toLowerCase() !== 'admin' && rawSecRole.toLowerCase() !== 'super_admin' && rawSecRole !== safeRole
           ? rawSecRole
           : '';
       const email = String(body.email || '').trim();
@@ -501,7 +718,8 @@
         gender,
         role: safeRole,
         secondary_role: safeSecRole,
-        status: 'pending',
+        status: isBootstrapAdmin ? 'active' : 'pending',
+        dbBootstrappedAdmin: isBootstrapAdmin,
         avatar_url: null,
         created_at: nowIso(),
         last_login_at: null,
@@ -510,13 +728,24 @@
       addNotificationRecord(
         db,
         'Admin',
-        'New Account Registration',
-        `${fullName} (${department}) registered with status Pending Approval.`,
+        isBootstrapAdmin ? 'Administrator Account Activated' : 'New Account Registration',
+        isBootstrapAdmin
+          ? `${fullName} created the initial Administrator account.`
+          : `${fullName} (${department}) registered with status Pending Approval.`,
         'info',
         email
       );
       saveDb(db);
       syncDocToFirestore('users', newUser.id, newUser);
+      if (isBootstrapAdmin) {
+        return jsonRes(201, {
+          success: true,
+          adminCreated: true,
+          hasDatabaseAdmin: true,
+          user_id: newUser.id,
+          message: `Administrator account created for ${fullName}. Admin role is now hidden for future registrations.`,
+        });
+      }
 
       const adminEmails = getAdminEmails(db);
       const emailParam = encodeURIComponent(email);
@@ -709,11 +938,39 @@
     }
 
     if (route === 'auth/logout') {
+      await callServerDb('auth/logout', { method: 'POST' });
       const sdk = await getCloudSdk();
       if (sdk) {
         await sdk.signOutFirebase().catch(() => {});
       }
       setSessionUser(null);
+      return jsonRes(200, { success: true });
+    }
+
+    if (route === 'auth/record_login_event') {
+      const srvEvt = await callServerDb('auth/login-event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const histItem = {
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        full_name: String(body.full_name || '').trim() || String(body.email || ''),
+        email: String(body.email || '').trim().toLowerCase(),
+        role: String(body.role || '').trim(),
+        department: String(body.department || '').trim(),
+        method: String(body.method || 'Signature Verified'),
+        status: String(body.status || 'Verified'),
+        timestamp: displayNow(),
+      };
+      if (histItem.email) {
+        db.login_history.unshift(histItem);
+        db.login_history = db.login_history.slice(0, 300);
+        saveDb(db);
+      }
+      if (srvEvt.ok) {
+        return jsonRes(srvEvt.status, srvEvt.data);
+      }
       return jsonRes(200, { success: true });
     }
 
@@ -737,6 +994,14 @@
 
     if (route === 'auth/check_email_status') {
       const email = String(body.email || '').trim().toLowerCase();
+      const srvChk = await callServerDb('auth/check-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      if (srvChk.ok && srvChk.res.ok && srvChk.data?.inDb) {
+        return jsonRes(200, { success: true, active: Boolean(srvChk.data.active) });
+      }
       const u = db.users.find((x) => String(x.email || '').toLowerCase() === email);
       const active = Boolean(u && u.status === 'active' && String(u.role || '').trim() !== '');
       return jsonRes(200, { success: true, active });
@@ -744,6 +1009,14 @@
 
     if (route === 'auth/forgot_password') {
       const email = String(body.email || '').trim().toLowerCase();
+      const srvFp = await callServerDb('auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      if (srvFp.ok && !srvFp.data?.notFoundInDb) {
+        return jsonRes(srvFp.status, srvFp.data);
+      }
       const u = db.users.find((x) => String(x.email || '').toLowerCase() === email);
       if (!u) return jsonRes(404, { success: false, error: 'No account found for that email address.' });
       if (u.status !== 'active' || !String(u.role || '').trim()) {
@@ -786,6 +1059,14 @@
       const email = String(body.email || '').trim().toLowerCase();
       const code = String(body.code || '').trim();
       const password = String(body.password || '');
+      const srvRp = await callServerDb('auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code, password }),
+      });
+      if (srvRp.ok && !srvRp.data?.notFoundInDb) {
+        return jsonRes(srvRp.status, srvRp.data);
+      }
       const rec = [...db.password_resets].reverse().find(
         (r) => String(r.email).toLowerCase() === email && r.code === code && !r.used && r.expiresAt >= Date.now()
       );
@@ -821,6 +1102,23 @@
 
     if (route === 'auth/profile') {
       const action = String(body.action || '');
+      if (currentUser.dbBacked) {
+        const srvProf = await callServerDb('auth/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (srvProf.ok) {
+          if (srvProf.res.ok && srvProf.data?.success) {
+            if (action === 'delete_account') {
+              setSessionUser(null);
+            } else if (srvProf.data.user) {
+              setSessionUser(Object.assign({}, currentUser, srvProf.data.user));
+            }
+          }
+          return jsonRes(srvProf.status, srvProf.data);
+        }
+      }
       const sdk = await getCloudSdk();
       const u = db.users.find((x) => String(x.email).toLowerCase() === String(currentUser.email).toLowerCase());
       if (action === 'upload_avatar' || action === 'delete_avatar') {
@@ -860,33 +1158,79 @@
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
+      let dbUsers = null;
+      const srvUsers = await callServerDb('admin/users', { method: 'GET', cache: 'no-store' });
+      if (srvUsers.ok) {
+        if (srvUsers.res.ok && Array.isArray(srvUsers.data?.users)) {
+          dbUsers = srvUsers.data.users;
+        } else if (currentUser.dbBacked && (srvUsers.status === 401 || srvUsers.status === 403)) {
+          return jsonRes(srvUsers.status, srvUsers.data);
+        }
+      }
+
       const sdk = await getCloudSdk();
+      let cloudUsers = null;
       if (sdk && sdk.isSignedIn()) {
         try {
-          const cloudUsers = await sdk.fetchAllUsers();
-          if (Array.isArray(cloudUsers)) {
-            const byEmail = new Map();
-            db.users.forEach((localU) => {
-              if (localU?.email) byEmail.set(String(localU.email).toLowerCase(), localU);
-            });
-            cloudUsers.forEach((cu) => {
-              const key = String(cu.email || '').toLowerCase();
-              const existingLocal = byEmail.get(key) || {};
-              byEmail.set(key, Object.assign({}, existingLocal, cu));
-            });
-            db.users = Array.from(byEmail.values());
-            saveDb(db);
-          }
+          cloudUsers = await sdk.fetchAllUsers();
         } catch (err) {
           console.error('Firestore users fetch failed:', err);
         }
       }
+
+      if (dbUsers !== null || Array.isArray(cloudUsers)) {
+        const byEmail = new Map();
+        (dbUsers || []).forEach((u) => {
+          if (u?.email) byEmail.set(String(u.email).toLowerCase(), u);
+        });
+        (cloudUsers || []).forEach((cu) => {
+          if (!cu?.email) return;
+          const key = String(cu.email).toLowerCase();
+          byEmail.set(key, Object.assign({}, byEmail.get(key) || {}, cu));
+        });
+        const mergedList = Array.from(byEmail.values());
+        return jsonRes(200, { success: true, users: mergedList });
+      }
+
       return jsonRes(200, { success: true, users: db.users });
+    }
+
+    if (route === 'admin/login_history') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const srvHist = await callServerDb('admin/login-history', { method: 'GET', cache: 'no-store' });
+      if (srvHist.ok && srvHist.res.ok && Array.isArray(srvHist.data?.history)) {
+        const merged = [...srvHist.data.history];
+        const seen = new Set(merged.map((h) => `${h.email}|${h.timestamp}|${h.method}`));
+        (db.login_history || []).forEach((lh) => {
+          const k = `${lh.email}|${lh.timestamp}|${lh.method}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            merged.push(lh);
+          }
+        });
+        return jsonRes(200, { success: true, history: merged.slice(0, 300) });
+      }
+      return jsonRes(200, { success: true, history: Array.isArray(db.login_history) ? db.login_history : [] });
     }
 
     if (route === 'admin/approve_user') {
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const srvApp = await callServerDb('admin/approve-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (srvApp.ok && srvApp.status !== 404 && (!srvApp.res.ok || srvApp.data?.success)) {
+        if (srvApp.res.ok && srvApp.data?.success) {
+          return jsonRes(srvApp.status, srvApp.data);
+        }
+        if (currentUser.dbBacked || srvApp.status !== 401) {
+          return jsonRes(srvApp.status, srvApp.data);
+        }
       }
       const u = db.users.find((x) => Number(x.id) === Number(body.user_id));
       if (!u) return jsonRes(404, { success: false, error: 'User account not found.' });
@@ -981,6 +1325,19 @@
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
+      const srvRole = await callServerDb('admin/update-role', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (srvRole.ok && srvRole.status !== 404) {
+        if (srvRole.res.ok && srvRole.data?.success) {
+          return jsonRes(srvRole.status, srvRole.data);
+        }
+        if (currentUser.dbBacked || srvRole.status !== 401) {
+          return jsonRes(srvRole.status, srvRole.data);
+        }
+      }
       const u = db.users.find((x) => Number(x.id) === Number(body.user_id));
       if (!u) return jsonRes(404, { success: false, error: 'User account not found.' });
       u.role = String(body.role || u.role);
@@ -1028,8 +1385,24 @@
           const cloudState = await sdk.fetchCloudState(currentUser);
           if (cloudState) {
             if (cloudState.profiles) db.specimen_signatures = Object.assign({}, db.specimen_signatures, cloudState.profiles);
+            if (cloudState.userSignatures && typeof cloudState.userSignatures === 'object') {
+              db.user_signatures = Object.assign({}, db.user_signatures || {}, cloudState.userSignatures);
+            }
             if (Array.isArray(cloudState.requisitions) && cloudState.requisitions.length) {
               db.requisitions = cloudState.requisitions;
+            }
+            if (Array.isArray(cloudState.aocs) && cloudState.aocs.length) {
+              const aocByReqNo = new Map();
+              (Array.isArray(db.aocs) ? db.aocs : []).forEach((a) => {
+                if (a && a.reqNo) aocByReqNo.set(String(a.reqNo), a);
+              });
+              cloudState.aocs.forEach((ca) => {
+                if (!ca || !ca.reqNo) return;
+                const key = String(ca.reqNo);
+                const prev = aocByReqNo.get(key) || {};
+                aocByReqNo.set(key, Object.assign({}, prev, ca));
+              });
+              db.aocs = Array.from(aocByReqNo.values());
             }
             if (Array.isArray(cloudState.purchaseOrders) && cloudState.purchaseOrders.length) {
               const poByReqNo = new Map();
@@ -1068,6 +1441,7 @@
       const Store = global.LeyecoRequisitionStore;
       if (Store) {
         db.specimen_signatures = Store.getProfiles ? Store.getProfiles() : {};
+        db.user_signatures = Store.getUserSignatures ? Store.getUserSignatures() : {};
         db.requisitions = Store.getRequisitions ? Store.getRequisitions() : [];
         db.signature_change_requests = Store.getChangeRequests ? Store.getChangeRequests() : [];
         db.audit_logs = Store.getSigHistory ? Store.getSigHistory() : [];

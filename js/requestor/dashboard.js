@@ -649,8 +649,15 @@
   /* --------------------------------------------------------------------------
    * Form Submission with Live `Requested by` Signature
    * ----------------------------------------------------------------------- */
-  requisitionForm?.addEventListener('submit', (e) => {
+  requisitionForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
+
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit FM-PUR-05' })
+    ) {
+      return;
+    }
 
     const requestorName = (reqRequestorNameInput?.value || '').trim();
     const department = document.getElementById('reqDepartment')?.value || '';
@@ -664,6 +671,21 @@
     if (!requestorSigPad || requestorSigPad.isEmpty()) {
       showBanner(reqBanner, 'Please sign on the Requested By Signature Pad before submitting FM-PUR-05.', true);
       requestorSigCanvas?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: 'Requestor' }) &&
+      !(await Store.verifyPadSignatureMatch(requestorSigPad, {
+        lockKey: 'requestor_req_submit',
+        roleKey: 'Requestor',
+        buttonEl: requisitionForm?.querySelector?.('[type="submit"]') || null,
+        onMismatch: (msg) => {
+          showBanner(reqBanner, msg, true);
+          requestorSigCanvas?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        },
+      }))
+    ) {
       return;
     }
 

@@ -8,8 +8,11 @@
   const USERS_SIG_KEY = 'leyeco_users_signatures';
   const AVATARS_STORAGE_KEY = 'leyeco_avatars_v1';
   const BUTTON_SOUND_KEY = 'leyeco_button_sound_v1';
+  const SESSION_SIG_VERIFIED_KEY = 'leyeco_sig_verified_session';
+  const SESSION_SIG_GATE_PENDING_KEY = 'leyeco_sig_gate_pending';
 
   let sharedAudioCtx = null;
+  let sigGateActiveThisLoad = false;
 
   function isButtonSoundEnabled() {
     try {
@@ -162,7 +165,8 @@
     { match: '/approvals/budget_officer.html', allowed: ['budget officer', 'budget'] },
     { match: '/approvals/auditor.html', allowed: ['internal auditor', 'auditor'] },
     { match: '/approvals/general_manager.html', allowed: ['general manager', 'gm'] },
-    { match: '/bac/canvassing.html', allowed: ['canvasing', 'canvassing', 'canvasser', 'bac secretary', 'bac member', 'bac member 2', 'bac chairperson', 'purchaser'] },
+    { match: '/bac/abstract.html', allowed: ['bac member', 'bac member 2', 'bac vice-chairperson', 'bac vice -chairperson', 'bac chairperson', 'bac'] },
+    { match: '/bac/canvassing.html', allowed: ['canvasing', 'canvassing', 'canvasser', 'bac secretary', 'purchaser'] },
   ];
 
   function getPortalRedirectForRole(role) {
@@ -174,13 +178,20 @@
     if (norm === 'internal auditor' || norm === 'auditor') return '../approvals/auditor.html';
     if (norm === 'general manager' || norm === 'gm') return '../approvals/general_manager.html';
     if (
+      norm === 'bac' ||
+      norm === 'bac member' ||
+      norm === 'bac member 2' ||
+      norm === 'bac vice-chairperson' ||
+      norm === 'bac vice -chairperson' ||
+      norm === 'bac chairperson'
+    ) {
+      return '../bac/abstract.html';
+    }
+    if (
       norm === 'canvasing' ||
       norm === 'canvassing' ||
       norm === 'canvasser' ||
       norm === 'bac secretary' ||
-      norm === 'bac member' ||
-      norm === 'bac member 2' ||
-      norm === 'bac chairperson' ||
       norm === 'purchaser'
     ) {
       return '../bac/canvassing.html';
@@ -193,19 +204,9 @@
     return PORTAL_ROLE_GUARD_RULES.find((r) => path.endsWith(r.match)) || null;
   }
 
-  const ADMIN_PORTAL_LINKS = [
-    { label: 'Admin Dashboard', href: '../admin/dashboard.html', match: '/admin/dashboard.html' },
-    { label: 'Requestor Portal', href: '../requestor/dashboard.html', match: '/requestor/dashboard.html' },
-    { label: 'Department Head', href: '../approvals/dept_head.html', match: '/approvals/dept_head.html' },
-    { label: 'Warehouse Head', href: '../approvals/warehouse_check.html', match: '/approvals/warehouse_check.html' },
-    { label: 'Budget Officer', href: '../approvals/budget_officer.html', match: '/approvals/budget_officer.html' },
-    { label: 'Auditor', href: '../approvals/auditor.html', match: '/approvals/auditor.html' },
-    { label: 'General Manager', href: '../approvals/general_manager.html', match: '/approvals/general_manager.html' },
-    { label: 'Canvasing', href: '../bac/canvassing.html', match: '/bac/canvassing.html' },
-  ];
-
-  function isRoleAllowedOnCurrentPortal(userOrRole) {
-    const rule = findCurrentPortalRule();
+  function isRoleAllowedOnPath(userOrRole, pathStr) {
+    const cleanPath = String(pathStr || '').replaceAll('\\', '/').toLowerCase();
+    const rule = PORTAL_ROLE_GUARD_RULES.find((r) => cleanPath.endsWith(r.match)) || null;
     if (!rule) return true;
     const rolesToCheck = [];
     if (userOrRole && typeof userOrRole === 'object') {
@@ -218,8 +219,11 @@
       if (cached?.secondary_role) rolesToCheck.push(String(cached.secondary_role).trim().toLowerCase());
     }
     if (!rolesToCheck.length) return false;
-    if (rolesToCheck.includes('admin') || rolesToCheck.includes('super_admin')) return true;
     return rolesToCheck.some((r) => rule.allowed.includes(r));
+  }
+
+  function isRoleAllowedOnCurrentPortal(userOrRole) {
+    return isRoleAllowedOnPath(userOrRole, window.location.pathname || '');
   }
 
   function readCachedSessionUser() {
@@ -231,6 +235,51 @@
     } catch (e) {
       return null;
     }
+  }
+
+  function rejectUnsignedToLogin() {
+    try {
+      localStorage.removeItem(CURRENT_USER_KEY);
+      localStorage.removeItem('leyeco_firebase_session_v1');
+      sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+      sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+      sessionStorage.removeItem('leyeco_session_login_sig_v1');
+      Store?.clearSessionLoginSignature?.();
+    } catch (e) {
+      // ignore
+    }
+    window.location.replace('../auth/index.html?auth=sig_required');
+  }
+
+  function evaluateLoginSignatureGate(userObj) {
+    if (!userObj || typeof userObj !== 'object') return 'verified';
+    const roleNorm = String(userObj.role || '').trim().toLowerCase();
+    if (roleNorm === 'admin' || roleNorm === 'super_admin') return 'verified';
+    if (hasCompletedSignatureSecurity()) return 'verified';
+    if (sigGateActiveThisLoad) return 'pending';
+
+    const expectedToken = userObj.loginSessionId
+      ? String(userObj.loginSessionId)
+      : userObj.email
+        ? `email:${String(userObj.email).toLowerCase()}`
+        : `role:${roleNorm || 'staff'}`;
+    let pendingToken = null;
+    try {
+      pendingToken = sessionStorage.getItem(SESSION_SIG_GATE_PENDING_KEY);
+    } catch (e) {
+      pendingToken = null;
+    }
+
+    if (pendingToken && pendingToken === expectedToken) {
+      sigGateActiveThisLoad = true;
+      try {
+        sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+      } catch (e) {
+        // ignore
+      }
+      return 'pending';
+    }
+    return 'reject';
   }
 
   async function enforcePortalSessionGuard() {
@@ -245,6 +294,10 @@
     } else if (!isRoleAllowedOnCurrentPortal(cachedUser)) {
       window.location.replace(getPortalRedirectForRole(cachedUser.role));
       return;
+    } else if (evaluateLoginSignatureGate(cachedUser) === 'reject') {
+      document.documentElement.style.visibility = 'hidden';
+      rejectUnsignedToLogin();
+      return;
     }
 
     try {
@@ -258,7 +311,10 @@
         const data = await res.json();
 
         if (data.success && data.authenticated && data.user) {
-          const srvUser = Object.assign({}, data.user, { authSource: 'server' });
+          const srvUser = Object.assign({}, data.user, {
+            authSource: 'server',
+            loginSessionId: cachedUser?.loginSessionId || data.user?.loginSessionId || undefined,
+          });
           localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(srvUser));
 
           if (srvUser.avatarDataUrl) {
@@ -273,10 +329,19 @@
             return;
           }
 
+          const srvGate = evaluateLoginSignatureGate(srvUser);
+          if (srvGate === 'reject') {
+            rejectUnsignedToLogin();
+            return;
+          }
+
           document.documentElement.style.visibility = '';
           refreshTopbarIdentity();
           global.dispatchEvent(new CustomEvent('leyeco:user-updated', { detail: srvUser }));
           global.LeyecoRequisitionStore?.syncFromServer?.();
+          if (srvGate === 'pending') {
+            openSignatureSecurityModal();
+          }
           return;
         }
 
@@ -314,12 +379,87 @@
 
   enforcePortalSessionGuard();
 
-  function getSavedTheme() {
-    return localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+  function isChristmasSeason() {
+    return new Date().getMonth() === 11; // December ONLY (0-indexed: 11 = December)
   }
 
-  function getThemeIconSvg(theme) {
-    if (theme === 'dark') {
+  function normalizeThemeChoice(theme) {
+    if (theme === 'christmas') {
+      return isChristmasSeason() ? 'christmas' : 'light';
+    }
+    return theme === 'dark' ? 'dark' : 'light';
+  }
+
+  function getSavedTheme() {
+    const raw = localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+    return normalizeThemeChoice(raw);
+  }
+
+  function getNextTheme(currentTheme) {
+    const cur = normalizeThemeChoice(currentTheme);
+    if (cur === 'light') return 'dark';
+    if (cur === 'dark') return isChristmasSeason() ? 'christmas' : 'light';
+    return 'light';
+  }
+
+  function syncChristmasDecorations(enabled) {
+    const existingSnow = document.getElementById('leyecoChristmasSnow');
+    const existingLights = document.getElementById('leyecoChristmasLights');
+    if (!enabled) {
+      existingSnow?.remove?.();
+      existingLights?.remove?.();
+      return;
+    }
+
+    if (!existingSnow && document.body) {
+      const snowLayer = document.createElement('div');
+      snowLayer.id = 'leyecoChristmasSnow';
+      snowLayer.className = 'christmas-snow-layer no-print';
+      snowLayer.setAttribute('aria-hidden', 'true');
+      const glyphs = ['❄', '❅', '•', '❄', '•'];
+      for (let i = 0; i < 22; i++) {
+        const flake = document.createElement('span');
+        flake.className = 'xmas-flake';
+        flake.textContent = glyphs[i % glyphs.length];
+        flake.style.left = `${((i * 4.7 + 1.5) % 97).toFixed(1)}%`;
+        flake.style.fontSize = `${(0.58 + (i % 4) * 0.16).toFixed(2)}rem`;
+        flake.style.opacity = `${(0.24 + (i % 5) * 0.08).toFixed(2)}`;
+        flake.style.animationDuration = `${(10 + (i % 7) * 1.6).toFixed(1)}s`;
+        flake.style.animationDelay = `-${((i * 1.35) % 14).toFixed(2)}s`;
+        snowLayer.appendChild(flake);
+      }
+      document.body.appendChild(snowLayer);
+    }
+
+    const topbar = document.querySelector('header.topbar');
+    if (!existingLights && topbar) {
+      const lightsBar = document.createElement('div');
+      lightsBar.id = 'leyecoChristmasLights';
+      lightsBar.className = 'christmas-lights-bar no-print';
+      lightsBar.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 18; i++) {
+        const bulb = document.createElement('span');
+        bulb.className = 'xmas-bulb';
+        lightsBar.appendChild(bulb);
+      }
+      topbar.appendChild(lightsBar);
+    }
+  }
+
+  function getThemeIconSvg(nextTheme) {
+    if (nextTheme === 'christmas') {
+      // Christmas Tree icon for switching to Christmas Theme (December only)
+      return `
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="12 2.5 6.5 10 9.5 10 5 16.5 19 16.5 14.5 10 17.5 10 12 2.5" fill="rgba(22, 163, 74, 0.22)"></polygon>
+          <line x1="12" y1="16.5" x2="12" y2="21.5"></line>
+          <line x1="9" y1="21.5" x2="15" y2="21.5"></line>
+          <circle cx="12" cy="2.6" r="1.15" fill="#fbbf24" stroke="#fbbf24"></circle>
+          <circle cx="10.2" cy="12.6" r="0.95" fill="#ef4444" stroke="none"></circle>
+          <circle cx="14" cy="14.2" r="0.95" fill="#fbbf24" stroke="none"></circle>
+        </svg>`;
+    }
+    if (nextTheme === 'light') {
       // Sun icon for switching to Light Mode
       return `
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -335,27 +475,51 @@
   }
 
   function applyTheme(theme) {
-    const normalized = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', normalized);
-    document.body.setAttribute('data-theme', normalized);
+    const normalized = normalizeThemeChoice(theme);
+    const isChristmas = normalized === 'christmas';
+    const baseMode = isChristmas || normalized === 'dark' ? 'dark' : 'light';
+
+    document.documentElement.setAttribute('data-theme', baseMode);
+    document.body.setAttribute('data-theme', baseMode);
+    if (isChristmas) {
+      document.documentElement.setAttribute('data-seasonal-theme', 'christmas');
+      document.body.setAttribute('data-seasonal-theme', 'christmas');
+    } else {
+      document.documentElement.removeAttribute?.('data-seasonal-theme');
+      document.body.removeAttribute?.('data-seasonal-theme');
+    }
     THEME_KEYS.forEach((k) => localStorage.setItem(k, normalized));
+    syncChristmasDecorations(isChristmas);
 
     const pillBtn = document.getElementById('popoverThemeToggle');
     if (pillBtn) {
-      const targetLabel = normalized === 'dark' ? 'Light Mode' : 'Dark Mode';
-      pillBtn.innerHTML = getThemeIconSvg(normalized);
-      pillBtn.setAttribute('data-theme-icon', normalized === 'dark' ? 'sun' : 'moon');
+      const nextTheme = getNextTheme(normalized);
+      const targetLabel =
+        nextTheme === 'christmas'
+          ? 'Christmas Theme'
+          : nextTheme === 'dark'
+            ? 'Dark Mode'
+            : 'Light Mode';
+      const iconKind =
+        nextTheme === 'christmas' ? 'christmas' : nextTheme === 'dark' ? 'moon' : 'sun';
+      pillBtn.innerHTML = getThemeIconSvg(nextTheme);
+      pillBtn.setAttribute('data-theme-icon', iconKind);
       pillBtn.setAttribute('data-label', targetLabel);
       pillBtn.setAttribute('aria-label', targetLabel);
     }
   }
 
   function toggleTheme() {
+    const seasonal =
+      document.body.getAttribute('data-seasonal-theme') ||
+      document.documentElement.getAttribute('data-seasonal-theme');
     const current =
-      document.body.getAttribute('data-theme') ||
-      document.documentElement.getAttribute('data-theme') ||
-      'light';
-    applyTheme(current === 'dark' ? 'light' : 'dark');
+      seasonal === 'christmas'
+        ? 'christmas'
+        : document.body.getAttribute('data-theme') ||
+          document.documentElement.getAttribute('data-theme') ||
+          'light';
+    applyTheme(getNextTheme(current));
   }
 
   function escapeHtml(val) {
@@ -381,13 +545,11 @@
   function inferGenderFromIdentity(name, role, email) {
     const lowName = String(name || '').toLowerCase();
     const lowRole = String(role || '').toLowerCase();
-    const femaleHints = ['elena', 'clarissa', 'lorna', 'sofia', 'maria', 'ana ', 'kristine'];
+    const femaleHints = ['elena', 'haide', 'lorna', 'sofia', 'maria', 'ana ', 'kristine'];
     if (
       femaleHints.some((h) => lowName.includes(h)) ||
       lowRole === 'budget officer' ||
-      lowRole === 'bac secretary' ||
       lowRole === 'purchaser' ||
-      lowRole === 'bac chairperson' ||
       lowRole === 'approvals queue'
     ) {
       return 'female';
@@ -408,6 +570,8 @@
     let email = '';
     let gender = body.dataset.userGender || '';
     let specimenSignature = null;
+    let registeredAt = null;
+    const cachedUser = readCachedSessionUser();
 
     if (approverRole && global.LeyecoRequisitionStore?.getProfile) {
       const profile = global.LeyecoRequisitionStore.getProfile(approverRole);
@@ -417,27 +581,35 @@
         department = profile.department || department;
         email = profile.email || email;
         gender = profile.gender || gender;
-        specimenSignature = !profile.simulateFirstLogin ? profile.specimenSignature : null;
       }
-    } else {
-      try {
-        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-        if (current) {
-          const currentRole = (current.role || '').toLowerCase();
-          const expectedRole = defaultRole.toLowerCase();
-          if (!defaultRole || currentRole === expectedRole || currentRole === 'requester') {
-            name = current.full_name || current.name || name;
-            department = current.department || department;
-            email = current.email || email;
-            gender = current.gender || gender;
-            if (current.role && currentRole === expectedRole) {
-              role = current.role;
-            }
-          }
+    }
+
+    if (cachedUser) {
+      const currentRole = (cachedUser.role || '').toLowerCase();
+      const expectedRole = defaultRole.toLowerCase();
+      if (!approverRole || currentRole === expectedRole || currentRole === 'requester' || currentRole === 'requestor') {
+        name = cachedUser.full_name || cachedUser.name || name;
+        department = cachedUser.department || department;
+        email = cachedUser.email || email;
+        gender = cachedUser.gender || gender;
+        if (cachedUser.role) {
+          role = cachedUser.role;
         }
-      } catch (e) {
-        // ignore invalid JSON
       }
+    }
+
+    if (global.LeyecoRequisitionStore?.getCurrentUserSignatureState) {
+      const sigState = global.LeyecoRequisitionStore.getCurrentUserSignatureState(approverRole || defaultRole);
+      specimenSignature = sigState.specimenSignature || null;
+      registeredAt = sigState.registeredAt || null;
+      if (!email && sigState.email) email = sigState.email;
+      if (sigState.fullName && (!cachedUser || sigState.email === String(cachedUser.email || '').toLowerCase())) {
+        name = sigState.fullName;
+      }
+    } else if (approverRole && global.LeyecoRequisitionStore?.getProfile) {
+      const profile = global.LeyecoRequisitionStore.getProfile(approverRole);
+      specimenSignature = profile && !profile.simulateFirstLogin ? profile.specimenSignature : null;
+      registeredAt = profile?.registeredAt || null;
     }
 
     if (!gender) {
@@ -477,6 +649,7 @@
       email,
       gender,
       specimenSignature: isAdmin && !approverRole ? null : specimenSignature,
+      registeredAt,
       isApprover: Boolean(approverRole),
       isAdmin,
       isSessionAdmin,
@@ -677,6 +850,13 @@
     }
     localStorage.removeItem(CURRENT_USER_KEY);
     localStorage.removeItem('leyeco_firebase_session_v1');
+    try {
+      sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+      sessionStorage.removeItem('leyeco_session_login_sig_v1');
+      Store?.clearSessionLoginSignature?.();
+    } catch (e) {
+      // ignore
+    }
     window.location.replace('../auth/index.html');
   }
 
@@ -797,6 +977,78 @@
     list.unshift(req);
     localStorage.setItem(CHANGE_REQUESTS_KEY, JSON.stringify(list));
     return req;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Global Floating Toast Enhancer (Portaled to <body> — Zero Card Layout Shift)
+   * ----------------------------------------------------------------------- */
+  const floatingToastTimers = new WeakMap();
+
+  function enhanceFloatingToastElement(el) {
+    if (!el || el.dataset.toastEnhanced) return;
+    el.dataset.toastEnhanced = '1';
+    el.setAttribute('title', 'Click to dismiss');
+    if (document.body && el.parentElement !== document.body) {
+      document.body.appendChild(el);
+    }
+
+    const scheduleAutoDismiss = () => {
+      const prev = floatingToastTimers.get(el);
+      if (prev) clearTimeout(prev);
+      if (el.classList.contains('hidden')) return;
+      const isError = el.classList.contains('error');
+      const delayMs = isError ? 6000 : 4200;
+      const tid = setTimeout(() => {
+        el.classList.add('hidden');
+      }, delayMs);
+      floatingToastTimers.set(el, tid);
+    };
+
+    el.addEventListener('click', () => {
+      const prev = floatingToastTimers.get(el);
+      if (prev) clearTimeout(prev);
+      el.classList.add('hidden');
+    });
+
+    if (typeof MutationObserver === 'function') {
+      const obs = new MutationObserver(() => {
+        if (!el.classList.contains('hidden')) {
+          scheduleAutoDismiss();
+        }
+      });
+      obs.observe(el, {
+        attributes: true,
+        attributeFilter: ['class'],
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+
+    if (!el.classList.contains('hidden')) {
+      scheduleAutoDismiss();
+    }
+  }
+
+  function enhanceAllFloatingToasts() {
+    const toastIds = [
+      'reqBanner',
+      'submittedFormBanner',
+      'approverBanner',
+      'approverReqBanner',
+      'canvassMessage',
+      'poInlineSigBanner',
+      'bacMessage',
+      'bacInlineSigBanner',
+      'adminMessage',
+      'firstLoginMessage',
+      'liveSignMessage',
+      'globalSettingsFeedback',
+      'globalSigChangeBanner',
+      'globalSigSecurityBanner',
+    ];
+    toastIds.forEach((id) => enhanceFloatingToastElement(document.getElementById(id)));
+    document.querySelectorAll('.alert-banner, .auth-message').forEach(enhanceFloatingToastElement);
   }
 
   /* --------------------------------------------------------------------------
@@ -979,9 +1231,71 @@
           </div>
         </div>
       </div>
+
+      <!-- ACCOUNT SECURITY SIGNATURE SETUP & LOGIN VERIFICATION MODAL (MANDATORY) -->
+      <div id="globalSigSecurityModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog sig-security-dialog" style="max-width: 580px;" role="dialog" aria-modal="true" aria-labelledby="globalSigSecurityTitle">
+          <div class="global-settings-head" style="align-items:center;">
+            <h3 id="globalSigSecurityTitle">Signature required</h3>
+          </div>
+
+          <div id="globalSigSecurityBanner" class="alert-banner hidden"></div>
+
+          <div class="req-sig-block">
+            <div class="req-sig-head">
+              <strong id="globalSigSecurityPadLabel">Signature</strong>
+            </div>
+
+            <div class="req-sig-split">
+              <div class="req-sig-pad-card">
+                <canvas id="globalSigSecurityCanvas" class="global-sig-canvas req-sig-canvas"></canvas>
+              </div>
+
+              <div class="req-sig-preview-card">
+                <div class="req-sig-preview-label">Live View</div>
+                <div class="fm-sig-stage">
+                  <div class="fm-sig-ink-slot">
+                    <img id="globalSigSecurityPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
+                  </div>
+                  <div class="fm-sig-name" id="globalSigSecurityPreviewName">STAFF USER</div>
+                  <div class="fm-sig-role" id="globalSigSecurityPreviewRole">Signature Over Printed Name</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sig-modal-footer">
+            <button
+              type="button"
+              id="clearGlobalSigSecurityBtn"
+              class="decision-icon-btn decision-icon-warn"
+              aria-label="Clear Signature"
+              title="Clear Signature"
+            >
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
+                <path d="M6 11l7 7"></path>
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="confirmGlobalSigSecurityBtn"
+              class="decision-icon-btn decision-icon-primary"
+              aria-label="Verify &amp; Unlock"
+              title="Verify &amp; Unlock"
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
     `;
 
     document.body.appendChild(wrapper);
+    enhanceAllFloatingToasts();
 
     const settingsModal = document.getElementById('globalSettingsModal');
     const sigChangeModal = document.getElementById('globalSigChangeModal');
@@ -1229,7 +1543,12 @@
 
     global.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      if (sigChangeModal && !sigChangeModal.classList.contains('hidden')) {
+      const sigSecModal = document.getElementById('globalSigSecurityModal');
+      if (sigSecModal && !sigSecModal.classList.contains('hidden')) {
+        // Mandatory security gate: cannot dismiss via Escape
+        e.preventDefault();
+        return;
+      } else if (sigChangeModal && !sigChangeModal.classList.contains('hidden')) {
         closeSigChangeModal();
       } else if (deleteModal && !deleteModal.classList.contains('hidden')) {
         deleteModal.classList.add('hidden');
@@ -1286,9 +1605,268 @@
       }
 
       localStorage.removeItem(CURRENT_USER_KEY);
+      localStorage.removeItem('leyeco_firebase_session_v1');
+      try {
+        sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+      } catch (e) {
+        // ignore
+      }
       deleteModal?.classList.add('hidden');
       window.location.replace('../auth/index.html');
     });
+  }
+
+  let sigSecurityPad = null;
+  let sigSecurityPendingCallback = null;
+
+  function getSessionSecurityToken(identity) {
+    const cached = readCachedSessionUser();
+    if (cached?.loginSessionId) return String(cached.loginSessionId);
+    if (cached?.email) return `email:${String(cached.email).toLowerCase()}`;
+    if (identity?.email) return `email:${String(identity.email).toLowerCase()}`;
+    return `role:${String(identity?.roleKey || 'staff').toLowerCase()}`;
+  }
+
+  function hasCompletedSignatureSecurity(roleOverride = '') {
+    const Store = global.LeyecoRequisitionStore;
+    const identity = resolveUserIdentity();
+    if (identity.isSessionAdmin || identity.isAdmin) return true;
+    const cached = readCachedSessionUser();
+    if (!cached) return true;
+    if (!Store?.getCurrentUserSignatureState) return true;
+
+    const sigState = Store.getCurrentUserSignatureState(roleOverride || identity.roleKey);
+    if (!sigState.hasSignature) return false;
+
+    const expectedToken = getSessionSecurityToken(identity);
+    try {
+      return sessionStorage.getItem(SESSION_SIG_VERIFIED_KEY) === expectedToken;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function openSignatureSecurityModal({ warningMsg = '', onVerified = null, forceSetup = false } = {}) {
+    ensureSettingsModals();
+    const Store = global.LeyecoRequisitionStore;
+    const identity = resolveUserIdentity();
+    const sigState = Store?.getCurrentUserSignatureState
+      ? Store.getCurrentUserSignatureState(identity.roleKey)
+      : { hasSignature: Boolean(identity.specimenSignature), fullName: identity.name, role: identity.role, department: identity.department, email: identity.email, roleKey: identity.roleKey };
+
+    const isSetupMode = forceSetup || !sigState.hasSignature;
+    const modal = document.getElementById('globalSigSecurityModal');
+    const titleEl = document.getElementById('globalSigSecurityTitle');
+    const padLabelEl = document.getElementById('globalSigSecurityPadLabel');
+    const bannerEl = document.getElementById('globalSigSecurityBanner');
+    const canvasEl = document.getElementById('globalSigSecurityCanvas');
+    const previewImgEl = document.getElementById('globalSigSecurityPreviewImg');
+    const previewNameEl = document.getElementById('globalSigSecurityPreviewName');
+    const previewRoleEl = document.getElementById('globalSigSecurityPreviewRole');
+    const confirmBtn = document.getElementById('confirmGlobalSigSecurityBtn');
+    const clearBtn = document.getElementById('clearGlobalSigSecurityBtn');
+    if (!modal || !canvasEl) return;
+
+    sigSecurityPendingCallback = typeof onVerified === 'function' ? onVerified : null;
+    modal.dataset.securityMode = isSetupMode ? 'setup' : 'verify';
+
+    if (titleEl) {
+      titleEl.textContent = 'Signature required';
+    }
+    if (padLabelEl) {
+      padLabelEl.textContent = 'Signature';
+    }
+    if (previewNameEl) {
+      previewNameEl.textContent = String(sigState.fullName || identity.name || 'STAFF USER').toUpperCase();
+    }
+    if (previewRoleEl) {
+      previewRoleEl.textContent = 'Signature Over Printed Name';
+    }
+    if (confirmBtn) {
+      const actionTitle = isSetupMode ? 'Register & Unlock' : 'Verify & Unlock';
+      confirmBtn.setAttribute('aria-label', actionTitle);
+      confirmBtn.setAttribute('title', actionTitle);
+    }
+
+    if (bannerEl) {
+      if (warningMsg) {
+        bannerEl.textContent = warningMsg;
+        bannerEl.classList.remove('hidden', 'success');
+        bannerEl.classList.add('error');
+      } else {
+        bannerEl.textContent = '';
+        bannerEl.classList.add('hidden');
+        bannerEl.classList.remove('error', 'success');
+      }
+    }
+
+    function updateSecurityLivePreview() {
+      if (!previewImgEl || !sigSecurityPad) return;
+      if (!sigSecurityPad.isEmpty()) {
+        previewImgEl.src = sigSecurityPad.toDataURL();
+        previewImgEl.classList.remove('hidden');
+      } else {
+        previewImgEl.removeAttribute('src');
+        previewImgEl.classList.add('hidden');
+      }
+    }
+
+    if (!modal.dataset.bound) {
+      modal.dataset.bound = '1';
+
+      let secRaf = 0;
+      const scheduleSecPreview = () => {
+        if (secRaf) return;
+        secRaf = requestAnimationFrame(() => {
+          secRaf = 0;
+          updateSecurityLivePreview();
+        });
+      };
+      ['pointerdown', 'pointermove', 'mousedown', 'mousemove', 'touchstart', 'touchmove'].forEach((evt) => {
+        canvasEl.addEventListener(evt, scheduleSecPreview, { passive: true });
+      });
+      ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach((evt) => {
+        canvasEl.addEventListener(evt, () => setTimeout(updateSecurityLivePreview, 12));
+      });
+
+      clearBtn?.addEventListener('click', () => {
+        bannerEl?.classList.add('hidden');
+        sigSecurityPad?.clear();
+        updateSecurityLivePreview();
+      });
+
+      confirmBtn?.addEventListener('click', () => {
+        if (bannerEl) {
+          bannerEl.classList.add('hidden');
+          bannerEl.classList.remove('error', 'success');
+        }
+        if (!sigSecurityPad || sigSecurityPad.isEmpty()) {
+          if (bannerEl) {
+            bannerEl.textContent = 'Please draw your signature on the pad first.';
+            bannerEl.classList.remove('hidden', 'success');
+            bannerEl.classList.add('error');
+          }
+          return;
+        }
+
+        const dataUrl = sigSecurityPad.toDataURL();
+        const curIdentity = resolveUserIdentity();
+        const curState = Store?.getCurrentUserSignatureState
+          ? Store.getCurrentUserSignatureState(curIdentity.roleKey)
+          : curIdentity;
+        const mode = modal.dataset.securityMode || 'verify';
+
+        const proceedUnlock = () => {
+          if (mode === 'setup' && Store?.registerUserInitialSignature) {
+            Store.registerUserInitialSignature({
+              email: curState.email || curIdentity.email,
+              fullName: curState.fullName || curIdentity.name,
+              role: curState.role || curIdentity.role,
+              department: curState.department || curIdentity.department,
+              roleKey: curIdentity.roleKey,
+              signatureDataUrl: dataUrl,
+            });
+          }
+
+          Store?.setSessionLoginSignature?.(dataUrl);
+
+          try {
+            sessionStorage.setItem(SESSION_SIG_VERIFIED_KEY, getSessionSecurityToken(curIdentity));
+            sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+          } catch (e) {
+            // ignore
+          }
+
+          sigGateActiveThisLoad = false;
+          modal.classList.add('hidden');
+          document.body?.classList?.remove('sig-security-locked');
+          sigSecurityPad.clear();
+          refreshTopbarIdentity();
+          try {
+            global.dispatchEvent(new CustomEvent('leyeco:signature-verified', { detail: { mode } }));
+          } catch (e) {
+            // ignore
+          }
+
+          showHeadsUpNotification({
+            title: mode === 'setup' ? 'Signature Registered' : 'Security Check Verified',
+            message:
+              mode === 'setup'
+                ? 'Official signature saved (visible in Admin Approver Signatures). Signing is now unlocked.'
+                : 'Account security verified for this session. Document signing is unlocked.',
+            type: 'signature',
+            playSound: false,
+            notifyDevice: false,
+          });
+
+          global.LeyecoData?.fetch?.('auth/record_login_event', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              full_name: curState.fullName || curIdentity.name || '',
+              email: curState.email || curIdentity.email || '',
+              role: curState.role || curIdentity.role || '',
+              department: curState.department || curIdentity.department || '',
+              method: mode === 'setup' ? 'Initial Signature Setup' : 'Signature Verified',
+              status: 'Verified',
+            }),
+          }).catch(() => {});
+
+          const cb = sigSecurityPendingCallback;
+          sigSecurityPendingCallback = null;
+          if (typeof cb === 'function') {
+            cb();
+          }
+        };
+
+        if (mode !== 'setup' && Store?.runWithSignatureMatchCheck) {
+          Store.runWithSignatureMatchCheck({
+            drawnDataUrl: dataUrl,
+            phase: 'login',
+            roleKey: curIdentity.roleKey,
+            buttonEl: confirmBtn,
+            onMismatch: (res) => {
+              if (bannerEl) {
+                bannerEl.textContent =
+                  res?.message || 'Signature does not match your official registered signature. Access denied.';
+                bannerEl.classList.remove('hidden', 'success');
+                bannerEl.classList.add('error');
+              }
+            },
+            onVerified: proceedUnlock,
+          });
+          return;
+        }
+
+        proceedUnlock();
+      });
+    }
+
+    modal.classList.remove('hidden');
+    document.body?.classList?.add('sig-security-locked');
+    requestAnimationFrame(() => {
+      if (!sigSecurityPad) {
+        sigSecurityPad = createFallbackCanvasPad(canvasEl);
+      } else {
+        sigSecurityPad.clear();
+        sigSecurityPad.resize();
+      }
+      updateSecurityLivePreview();
+    });
+  }
+
+  function requireSignatureSecurity({ actionLabel = 'sign documents', onVerified = null } = {}) {
+    if (hasCompletedSignatureSecurity()) return true;
+    const Store = global.LeyecoRequisitionStore;
+    const identity = resolveUserIdentity();
+    const sigState = Store?.getCurrentUserSignatureState
+      ? Store.getCurrentUserSignatureState(identity.roleKey)
+      : { hasSignature: false };
+    const warningMsg = !sigState.hasSignature
+      ? `Signing is locked: register your official account signature first before you can ${actionLabel}.`
+      : `Security check required: draw and verify your signature for this login session before you can ${actionLabel}.`;
+    openSignatureSecurityModal({ warningMsg, onVerified });
+    return false;
   }
 
   function syncSettingsRoleVisibility() {
@@ -1375,7 +1953,6 @@
     const popoverAvatar = document.getElementById('popoverAvatarCircle');
     const popName = document.getElementById('popoverUserName');
     const popRole = document.getElementById('popoverUserRole');
-    const popSpec = document.getElementById('popoverSpecimenWrap');
 
     const displayRole = formatDisplayRole(identity.role);
     if (pillBtn) {
@@ -1386,19 +1963,6 @@
     if (popoverAvatar) popoverAvatar.innerHTML = renderAvatarInner(identity, 42);
     if (popName) popName.textContent = identity.name;
     if (popRole) popRole.textContent = displayRole;
-    if (popSpec) {
-      if (identity.specimenSignature) {
-        popSpec.innerHTML = `<img src="${identity.specimenSignature}" alt="Signature" />`;
-        popSpec.classList.remove('hidden');
-      } else {
-        popSpec.innerHTML = '';
-        popSpec.classList.add('hidden');
-      }
-    }
-    const switcher = document.getElementById('popoverPortalSwitcher');
-    if (switcher) {
-      switcher.classList.toggle('hidden', !identity.isSessionAdmin);
-    }
   }
 
   const PENDING_NAV_KEY = 'leyeco_pending_nav';
@@ -1472,11 +2036,26 @@
       return { pagePath: 'warehouse/receiving.html', view: 'archive', ref };
     }
 
-    if (type === 'aoc' || title.includes('aoc') || title.includes('canvass')) {
+    if (target === 'canvasing' || target === 'canvassing' || target === 'canvasser' || target === 'bac secretary' || target === 'purchaser') {
       return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
 
-    if (target === 'canvasing' || target === 'canvassing' || target === 'canvasser' || target === 'bac secretary' || target === 'purchaser') {
+    if (
+      target === 'bac' ||
+      target === 'bac member' ||
+      target === 'bac member 2' ||
+      target === 'bac vice-chairperson' ||
+      target === 'bac vice -chairperson' ||
+      target === 'bac chairperson'
+    ) {
+      return { pagePath: 'bac/abstract.html', view: 'form', ref };
+    }
+
+    if (type === 'aoc' || title.includes('aoc') || title.includes('abstract')) {
+      return { pagePath: 'bac/abstract.html', view: 'form', ref };
+    }
+
+    if (title.includes('canvass')) {
       return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
 
@@ -1571,6 +2150,11 @@
 
     const route = resolveNotificationRoute(n);
     if (!route) return;
+
+    const cachedUser = readCachedSessionUser();
+    if (cachedUser && !isRoleAllowedOnPath(cachedUser, '/' + route.pagePath)) {
+      return;
+    }
 
     const currentPath = window.location.pathname.replaceAll('\\', '/').toLowerCase();
     if (currentPath.endsWith('/' + route.pagePath.toLowerCase())) {
@@ -1791,6 +2375,7 @@
     if (!r) return '';
     if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse_head';
     if (r === 'auditor' || r === 'internal auditor') return 'auditor';
+    if (r === 'bac' || r.startsWith('bac member') || r.includes('chairperson')) return 'bac_abstract';
     if (r.includes('bac') || r.includes('canvass') || r.includes('canvas')) return 'bac';
     return r;
   }
@@ -1896,6 +2481,16 @@
         {
           label: 'Open Approver Portal',
           url: `/html/${page}?view=awaiting${refQ}`,
+          variant: 'primary',
+        },
+      ];
+    }
+
+    if (primaryRole === 'bac_abstract') {
+      return [
+        {
+          label: 'Open BAC Abstract of Bids',
+          url: `/html/bac/abstract.html?view=form${refQ}`,
           variant: 'primary',
         },
       ];
@@ -2601,20 +3196,6 @@
 
             <strong id="popoverUserName">${escapeHtml(identity.name)}</strong>
             <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.role))}</span>
-            <div id="popoverSpecimenWrap" class="popover-specimen-box ${identity.specimenSignature ? '' : 'hidden'}">
-              ${identity.specimenSignature ? `<img src="${identity.specimenSignature}" alt="Signature" />` : ''}
-            </div>
-          </div>
-
-          <div class="popover-portal-switcher ${identity.isSessionAdmin ? '' : 'hidden'}" id="popoverPortalSwitcher">
-            <label for="adminPortalSelect">Switch Portal</label>
-            <select id="adminPortalSelect" aria-label="Switch Portal">
-              ${ADMIN_PORTAL_LINKS.map((item) => {
-                const curPath = (window.location.pathname || '').replaceAll('\\', '/').toLowerCase();
-                const sel = curPath.endsWith(item.match) ? 'selected' : '';
-                return `<option value="${item.href}" ${sel}>${escapeHtml(item.label)}</option>`;
-              }).join('')}
-            </select>
           </div>
 
           <div class="popover-actions">
@@ -2867,57 +3448,16 @@
       true
     );
 
-    // Floating Toast Enhancer (Click-to-dismiss + Auto-dismiss without layout jump)
-    function initFloatingWorkspaceToasts() {
-      const toastIds = ['reqBanner', 'approverBanner', 'canvassMessage', 'adminMessage'];
-      const timers = new WeakMap();
-
-      const scheduleAutoDismiss = (el) => {
-        const prev = timers.get(el);
-        if (prev) clearTimeout(prev);
-        if (el.classList.contains('hidden')) return;
-        const isError = el.classList.contains('error');
-        const delayMs = isError ? 6000 : 4200;
-        const tid = setTimeout(() => {
-          el.classList.add('hidden');
-        }, delayMs);
-        timers.set(el, tid);
-      };
-
-      toastIds.forEach((id) => {
-        const el = document.getElementById(id);
-        if (!el || el.dataset.toastEnhanced) return;
-        el.dataset.toastEnhanced = '1';
-        el.setAttribute('title', 'Click to dismiss');
-
-        el.addEventListener('click', () => {
-          const prev = timers.get(el);
-          if (prev) clearTimeout(prev);
-          el.classList.add('hidden');
-        });
-
-        const obs = new MutationObserver(() => {
-          if (!el.classList.contains('hidden')) {
-            scheduleAutoDismiss(el);
-          }
-        });
-        obs.observe(el, {
-          attributes: true,
-          attributeFilter: ['class'],
-          childList: true,
-          characterData: true,
-          subtree: true,
-        });
-
-        if (!el.classList.contains('hidden')) {
-          scheduleAutoDismiss(el);
-        }
-      });
-    }
-
-    initFloatingWorkspaceToasts();
+    // Portal & enhance all page/modal banners into floating pop-up toasts
+    enhanceAllFloatingToasts();
 
     function closeTopmostOpenModal() {
+      const sigSecModal = document.getElementById('globalSigSecurityModal');
+      if (sigSecModal && !sigSecModal.classList.contains('hidden')) {
+        // Mandatory Signature Required lock — block Escape dismissal
+        return true;
+      }
+
       const globalModals = [
         { id: 'globalAvatarViewerModal', closeSel: null },
         { id: 'globalDeleteAccModal', closeSel: '#cancelDeleteAccBtn' },
@@ -2942,9 +3482,6 @@
       for (let i = openBackdrops.length - 1; i >= 0; i--) {
         const modalEl = openBackdrops[i];
         if (modalEl.id === 'firstLoginModal') {
-          const explicitClose = modalEl.querySelector('button[id*="close" i], button[aria-label="Close"]');
-          if (!explicitClose) continue;
-          explicitClose.click();
           return true;
         }
         const closeBtn = modalEl.querySelector(
@@ -2979,12 +3516,6 @@
 
     document.getElementById('popoverThemeToggle')?.addEventListener('click', toggleTheme);
     document.getElementById('popoverLogoutBtn')?.addEventListener('click', logoutUser);
-    document.getElementById('adminPortalSelect')?.addEventListener('change', (e) => {
-      const targetHref = e.target.value;
-      if (targetHref) {
-        window.location.href = targetHref;
-      }
-    });
 
     const avatarCircleBtn = document.getElementById('popoverAvatarCircle');
     const avatarUploadBtn = document.getElementById('avatarUploadBtn');
@@ -3073,7 +3604,28 @@
 
     renderTopbarNotifications();
     applyTheme(getSavedTheme());
+
+    // Enforce mandatory signature gate immediately; unsigned bypasses return to Login page
+    const activeCachedUser = readCachedSessionUser();
+    if (activeCachedUser && isRoleAllowedOnCurrentPortal(activeCachedUser)) {
+      const gateState = evaluateLoginSignatureGate(activeCachedUser);
+      if (gateState === 'reject') {
+        rejectUnsignedToLogin();
+        return;
+      }
+      if (gateState === 'pending') {
+        openSignatureSecurityModal();
+      }
+    }
   }
+
+  window.addEventListener('pageshow', (e) => {
+    if (!e?.persisted) return;
+    const activeCachedUser = readCachedSessionUser();
+    if (activeCachedUser && evaluateLoginSignatureGate(activeCachedUser) === 'reject') {
+      rejectUnsignedToLogin();
+    }
+  });
 
   window.addEventListener('storage', (e) => {
     if (!e.key || THEME_KEYS.includes(e.key)) {
@@ -3131,9 +3683,13 @@
     openNotificationHistoryView,
     closeNotificationHistoryView,
     consumePendingNavigation,
+    isChristmasSeason,
     applyTheme,
     toggleTheme,
     openSettingsModal,
     openSignatureChangeModal,
+    hasCompletedSignatureSecurity,
+    openSignatureSecurityModal,
+    requireSignatureSecurity,
   };
 })(window);

@@ -677,6 +677,14 @@ button.btn-approve {
   color: #818cf8 !important;
 }
 
+#popoverThemeToggle[data-theme-icon="christmas"] {
+  color: #16a34a !important;
+}
+
+[data-theme="dark"] #popoverThemeToggle[data-theme-icon="christmas"] {
+  color: #22c55e !important;
+}
+
 #popoverSettingsBtn,
 .notif-settings-btn {
   color: #0284c7 !important;
@@ -2275,12 +2283,15 @@ body {
   box-shadow: 0 8px 18px -6px rgba(2, 132, 199, 0.38);
 }
 
-.menu-option-card.req-top-tab[data-view="list"] {
+.menu-option-card.req-top-tab[data-view="list"],
+.menu-option-card.req-top-tab[data-view="login-history"] {
   border-color: rgba(99, 102, 241, 0.42);
   background: rgba(99, 102, 241, 0.12);
 }
 .menu-option-card.req-top-tab[data-view="list"].active,
-.menu-option-card.req-top-tab[data-view="list"]:hover {
+.menu-option-card.req-top-tab[data-view="list"]:hover,
+.menu-option-card.req-top-tab[data-view="login-history"].active,
+.menu-option-card.req-top-tab[data-view="login-history"]:hover {
   border-color: #6366f1;
   background: rgba(99, 102, 241, 0.22);
   box-shadow: 0 8px 18px -6px rgba(99, 102, 241, 0.38);
@@ -2333,7 +2344,8 @@ body {
 .menu-option-card.req-top-tab[data-view="form"] .top-tab-icon {
   color: #0284c7;
 }
-.menu-option-card.req-top-tab[data-view="list"] .top-tab-icon {
+.menu-option-card.req-top-tab[data-view="list"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="login-history"] .top-tab-icon {
   color: #4f46e5;
 }
 
@@ -2367,7 +2379,8 @@ body {
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="form"] .top-tab-icon {
   color: #38bdf8;
 }
-[data-theme="dark"] .menu-option-card.req-top-tab[data-view="list"] .top-tab-icon {
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="list"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="login-history"] .top-tab-icon {
   color: #818cf8;
 }
 
@@ -3935,18 +3948,77 @@ body[data-theme="dark"] .bg-orb {
     color: var(--text);
   }
 
-  #globalSigChangeModal .req-sig-split {
+  #globalSigChangeModal .req-sig-split,
+  #globalSigSecurityModal .req-sig-split {
     grid-template-columns: 1fr !important;
     gap: 0.75rem;
   }
 
-  #globalSigChangeModal .global-sig-canvas {
+  #globalSigChangeModal .global-sig-canvas,
+  #globalSigSecurityModal .global-sig-canvas {
     height: 145px;
   }
 
   #globalDeleteAccModal .global-modal-actions.centered button {
     flex: 1 1 120px;
   }
+}
+
+/* Account Security Signature Pop-up (Mandatory Full-Lock Gate) */
+body.sig-security-locked {
+  overflow: hidden;
+}
+
+#globalSigSecurityModal.global-settings-backdrop {
+  z-index: 2500;
+  cursor: default;
+  background: rgba(5, 8, 17, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+#globalSigSecurityModal .sig-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+
+#globalSigSecurityModal .decision-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: transform 0.14s ease, filter 0.15s ease;
+}
+
+#globalSigSecurityModal .decision-icon-btn:hover {
+  transform: scale(1.12);
+}
+
+#globalSigSecurityModal .decision-icon-btn:active {
+  transform: scale(0.95);
+}
+
+#globalSigSecurityModal .decision-icon-primary {
+  color: var(--primary);
+}
+
+#globalSigSecurityModal .decision-icon-warn {
+  color: #d97706;
+}
+
+[data-theme="dark"] #globalSigSecurityModal .decision-icon-warn {
+  color: #fbbf24;
 }
 
 /* Uniform Compact Mobile Card Boxes, Inputs & Controls (matching Login Page CP sizing) */
@@ -4622,13 +4694,16 @@ body[data-theme="dark"] .global-settings-head h3 {
 #viewMyTracker,
 #submittedFormSection,
 #canvassFormView > .panel-card.canvass-sheet-wrap,
+#bacFormView > .panel-card.bac-sheet-wrap,
 #canvassListView,
+#bacListView,
 #pendingUsersView,
 #activeUsersView,
 #requisitionPipelineSection,
 #sigRequestsView,
 #sigSpecimensView,
-#sigHistoryView {
+#sigHistoryView,
+#loginHistoryView {
   --card-accent-rgb: 13, 148, 136;
   --card-bg-end: #f0fdfa;
   --card-bg-dark-start: rgba(18, 42, 44, 0.96);
@@ -4657,13 +4732,16 @@ body[data-theme="dark"] .global-settings-head h3 {
 #viewMyTracker:hover,
 #submittedFormSection:hover,
 #canvassFormView > .panel-card.canvass-sheet-wrap:hover,
+#bacFormView > .panel-card.bac-sheet-wrap:hover,
 #canvassListView:hover,
+#bacListView:hover,
 #pendingUsersView:hover,
 #activeUsersView:hover,
 #requisitionPipelineSection:hover,
 #sigRequestsView:hover,
 #sigSpecimensView:hover,
-#sigHistoryView:hover {
+#sigHistoryView:hover,
+#loginHistoryView:hover {
   transform: translate3d(0, -1px, 0);
   border-color: rgba(var(--card-accent-rgb), 0.54) !important;
   border-bottom-color: rgba(var(--card-accent-rgb), 0.62) !important;
@@ -4683,13 +4761,16 @@ body[data-theme="dark"] .global-settings-head h3 {
 [data-theme="dark"] #viewMyTracker,
 [data-theme="dark"] #submittedFormSection,
 [data-theme="dark"] #canvassFormView > .panel-card.canvass-sheet-wrap,
+[data-theme="dark"] #bacFormView > .panel-card.bac-sheet-wrap,
 [data-theme="dark"] #canvassListView,
+[data-theme="dark"] #bacListView,
 [data-theme="dark"] #pendingUsersView,
 [data-theme="dark"] #activeUsersView,
 [data-theme="dark"] #requisitionPipelineSection,
 [data-theme="dark"] #sigRequestsView,
 [data-theme="dark"] #sigSpecimensView,
-[data-theme="dark"] #sigHistoryView {
+[data-theme="dark"] #sigHistoryView,
+[data-theme="dark"] #loginHistoryView {
   background:
     radial-gradient(circle at 0% 0%, rgba(var(--card-accent-rgb), 0.22) 0%, transparent 52%),
     linear-gradient(180deg, var(--card-bg-dark-start) 0%, rgba(15, 23, 42, 0.98) 100%) !important;
@@ -4711,13 +4792,16 @@ body[data-theme="dark"] .global-settings-head h3 {
 [data-theme="dark"] #viewMyTracker:hover,
 [data-theme="dark"] #submittedFormSection:hover,
 [data-theme="dark"] #canvassFormView > .panel-card.canvass-sheet-wrap:hover,
+[data-theme="dark"] #bacFormView > .panel-card.bac-sheet-wrap:hover,
 [data-theme="dark"] #canvassListView:hover,
+[data-theme="dark"] #bacListView:hover,
 [data-theme="dark"] #pendingUsersView:hover,
 [data-theme="dark"] #activeUsersView:hover,
 [data-theme="dark"] #requisitionPipelineSection:hover,
 [data-theme="dark"] #sigRequestsView:hover,
 [data-theme="dark"] #sigSpecimensView:hover,
-[data-theme="dark"] #sigHistoryView:hover {
+[data-theme="dark"] #sigHistoryView:hover,
+[data-theme="dark"] #loginHistoryView:hover {
   border-color: rgba(var(--card-accent-rgb), 0.56) !important;
   border-bottom-color: rgba(var(--card-accent-rgb), 0.72) !important;
   animation: none !important;
@@ -4737,12 +4821,14 @@ body[data-theme="dark"] .global-settings-head h3 {
 #viewMyTracker .panel-head,
 #submittedFormSection .panel-head,
 #canvassListView .panel-head,
+#bacListView .panel-head,
 #pendingUsersView .panel-head,
 #activeUsersView .panel-head,
 #requisitionPipelineSection .panel-head,
 #sigRequestsView .panel-head,
 #sigSpecimensView .panel-head,
-#sigHistoryView .panel-head {
+#sigHistoryView .panel-head,
+#loginHistoryView .panel-head {
   border-bottom-color: rgba(var(--card-accent-rgb), 0.22);
 }
 
@@ -4755,12 +4841,14 @@ body[data-theme="dark"] .global-settings-head h3 {
 #viewMyTracker .panel-head h2,
 #submittedFormSection .panel-head h2,
 #canvassListView .panel-head h2,
+#bacListView .panel-head h2,
 #pendingUsersView .panel-head h2,
 #activeUsersView .panel-head h2,
 #requisitionPipelineSection .panel-head h2,
 #sigRequestsView .panel-head h2,
 #sigSpecimensView .panel-head h2,
-#sigHistoryView .panel-head h2 {
+#sigHistoryView .panel-head h2,
+#loginHistoryView .panel-head h2 {
   color: var(--card-heading);
 }
 
@@ -4773,12 +4861,14 @@ body[data-theme="dark"] .global-settings-head h3 {
 [data-theme="dark"] #viewMyTracker .panel-head h2,
 [data-theme="dark"] #submittedFormSection .panel-head h2,
 [data-theme="dark"] #canvassListView .panel-head h2,
+[data-theme="dark"] #bacListView .panel-head h2,
 [data-theme="dark"] #pendingUsersView .panel-head h2,
 [data-theme="dark"] #activeUsersView .panel-head h2,
 [data-theme="dark"] #requisitionPipelineSection .panel-head h2,
 [data-theme="dark"] #sigRequestsView .panel-head h2,
 [data-theme="dark"] #sigSpecimensView .panel-head h2,
-[data-theme="dark"] #sigHistoryView .panel-head h2 {
+[data-theme="dark"] #sigHistoryView .panel-head h2,
+[data-theme="dark"] #loginHistoryView .panel-head h2 {
   color: var(--card-heading-dark);
 }
 
@@ -4841,8 +4931,9 @@ body[data-theme="dark"] .global-settings-head h3 {
   --card-heading-dark: #2dd4bf;
 }
 
-/* 6. SKY BLUE — Canvasing Form / Submitted Form (#0284c7) */
+/* 6. SKY BLUE — Canvasing Form / BAC Abstract Form / Submitted Form (#0284c7) */
 #canvassFormView > .panel-card.canvass-sheet-wrap,
+#bacFormView > .panel-card.bac-sheet-wrap,
 #submittedFormSection {
   --card-accent-rgb: 2, 132, 199;
   --card-bg-end: #f0f9ff;
@@ -4851,8 +4942,10 @@ body[data-theme="dark"] .global-settings-head h3 {
   --card-heading-dark: #38bdf8;
 }
 
-/* 7. INDIGO — BAC Requisitions List (#6366f1) */
-#canvassListView {
+/* 7. INDIGO — BAC Requisitions List & Admin Login History (#6366f1) */
+#canvassListView,
+#bacListView,
+#loginHistoryView {
   --card-accent-rgb: 99, 102, 241;
   --card-bg-end: #eef2ff;
   --card-bg-dark-start: rgba(28, 30, 58, 0.95);
@@ -4870,7 +4963,9 @@ body[data-theme="dark"] .global-settings-head h3 {
   #viewMyTracker,
   #submittedFormSection,
   #canvassFormView > .panel-card.canvass-sheet-wrap,
+  #bacFormView > .panel-card.bac-sheet-wrap,
   #canvassListView,
+  #bacListView,
   #pendingUsersView,
   #activeUsersView,
   #requisitionPipelineSection,
@@ -4893,37 +4988,81 @@ body[data-theme="dark"] .global-settings-head h3 {
   }
 }
 
-/* Floating Non-Layout-Shifting Workspace Toast Banners */
-#reqBanner.alert-banner:not(.hidden),
-#approverBanner.alert-banner:not(.hidden),
-#canvassMessage.alert-banner:not(.hidden),
-#adminMessage.alert-banner:not(.hidden) {
-  position: fixed;
+/* Floating Non-Layout-Shifting Pop-Up Toast Notifications (Global — Auth, Portals & Modals) */
+.alert-banner:not(.hidden),
+.auth-message:not(.hidden) {
+  position: fixed !important;
   top: 76px;
   right: 1.15rem;
   left: auto;
-  z-index: 950;
+  z-index: 3000;
   width: auto;
   min-width: 240px;
-  max-width: min(420px, calc(100vw - 2rem));
+  max-width: min(430px, calc(100vw - 2rem));
   margin: 0 !important;
-  padding: 0.72rem 2.15rem 0.72rem 0.95rem;
+  padding: 0.78rem 2.25rem 0.78rem 1rem;
   border-radius: 14px;
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  border: 1.5px solid rgba(2, 132, 199, 0.45);
+  border-left: 4px solid #0284c7;
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.4;
+  box-shadow: 0 18px 40px -8px rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   animation: leyecoToastIn 0.22s ease;
   cursor: pointer;
 }
 
-#reqBanner.alert-banner:not(.hidden)::after,
-#approverBanner.alert-banner:not(.hidden)::after,
-#canvassMessage.alert-banner:not(.hidden)::after,
-#adminMessage.alert-banner:not(.hidden)::after {
+.alert-banner.success:not(.hidden),
+.auth-message.success:not(.hidden) {
+  border-color: rgba(22, 163, 74, 0.45);
+  border-left-color: #16a34a;
+  background: rgba(240, 253, 244, 0.97);
+  color: #14532d;
+}
+
+.alert-banner.error:not(.hidden),
+.auth-message.error:not(.hidden) {
+  border-color: rgba(220, 38, 38, 0.48);
+  border-left-color: #dc2626;
+  background: rgba(254, 242, 242, 0.97);
+  color: #7f1d1d;
+}
+
+[data-theme="dark"] .alert-banner:not(.hidden),
+[data-theme="dark"] .auth-message:not(.hidden) {
+  background: rgba(15, 23, 42, 0.96);
+  color: #f8fafc;
+  border-color: rgba(56, 189, 248, 0.42);
+  border-left-color: #38bdf8;
+  box-shadow: 0 20px 44px -8px rgba(0, 0, 0, 0.65);
+}
+
+[data-theme="dark"] .alert-banner.success:not(.hidden),
+[data-theme="dark"] .auth-message.success:not(.hidden) {
+  background: rgba(12, 36, 26, 0.97);
+  color: #dcfce7;
+  border-color: rgba(74, 222, 128, 0.42);
+  border-left-color: #4ade80;
+}
+
+[data-theme="dark"] .alert-banner.error:not(.hidden),
+[data-theme="dark"] .auth-message.error:not(.hidden) {
+  background: rgba(46, 16, 22, 0.97);
+  color: #fee2e2;
+  border-color: rgba(248, 113, 113, 0.48);
+  border-left-color: #f87171;
+}
+
+.alert-banner:not(.hidden)::after,
+.auth-message:not(.hidden)::after {
   content: "✕";
   position: absolute;
   top: 50%;
-  right: 0.72rem;
+  right: 0.78rem;
   transform: translateY(-50%);
   font-size: 0.78rem;
   font-weight: 800;
@@ -4931,18 +5070,14 @@ body[data-theme="dark"] .global-settings-head h3 {
   pointer-events: none;
 }
 
-#reqBanner.alert-banner:not(.hidden):hover::after,
-#approverBanner.alert-banner:not(.hidden):hover::after,
-#canvassMessage.alert-banner:not(.hidden):hover::after,
-#adminMessage.alert-banner:not(.hidden):hover::after {
+.alert-banner:not(.hidden):hover::after,
+.auth-message:not(.hidden):hover::after {
   opacity: 1;
 }
 
 @media (max-width: 640px) {
-  #reqBanner.alert-banner:not(.hidden),
-  #approverBanner.alert-banner:not(.hidden),
-  #canvassMessage.alert-banner:not(.hidden),
-  #adminMessage.alert-banner:not(.hidden) {
+  .alert-banner:not(.hidden),
+  .auth-message:not(.hidden) {
     top: auto;
     bottom: 1rem;
     right: 0.85rem;
@@ -4952,10 +5087,8 @@ body[data-theme="dark"] .global-settings-head h3 {
 }
 
 @media print {
-  #reqBanner.alert-banner,
-  #approverBanner.alert-banner,
-  #canvassMessage.alert-banner,
-  #adminMessage.alert-banner {
+  .alert-banner,
+  .auth-message {
     display: none !important;
   }
 
@@ -4968,7 +5101,9 @@ body[data-theme="dark"] .global-settings-head h3 {
   #viewMyTracker,
   #submittedFormSection,
   #canvassFormView > .panel-card.canvass-sheet-wrap,
+  #bacFormView > .panel-card.bac-sheet-wrap,
   #canvassListView,
+  #bacListView,
   #pendingUsersView,
   #activeUsersView,
   #requisitionPipelineSection,
@@ -4978,5 +5113,231 @@ body[data-theme="dark"] .global-settings-head h3 {
     background: #ffffff !important;
     border: none !important;
     box-shadow: none !important;
+  }
+
+  #leyecoChristmasSnow,
+  #leyecoChristmasLights,
+  .christmas-snow-layer,
+  .christmas-lights-bar {
+    display: none !important;
+  }
+
+  html[data-seasonal-theme="christmas"],
+  body[data-seasonal-theme="christmas"] {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
+
+/* ============================================================================
+ * DECEMBER-ONLY CHRISTMAS THEME (`data-seasonal-theme="christmas"`)
+ * Winter Evergreen Pine, Cranberry Crimson & Starlight Gold
+ * ========================================================================= */
+[data-seasonal-theme="christmas"] {
+  --bg: #071913;
+  --surface: rgba(13, 36, 28, 0.88);
+  --surface-solid: #0f2920;
+  --text: #f8fafc;
+  --text-muted: #c7ddd4;
+  --border: rgba(251, 191, 36, 0.24);
+  --primary: #dc2626;
+  --primary-2: #10b981;
+  --accent: #fbbf24;
+  --showcase-bg: radial-gradient(circle at top right, #991b1b 0%, #0d2b20 55%, #06130e 100%);
+  --shadow-lg: 0 30px 70px -15px rgba(2, 12, 8, 0.85), 0 0 1px 1px rgba(251, 191, 36, 0.16);
+  --input-bg: #0a2018;
+  --grid-line: rgba(251, 191, 36, 0.11);
+}
+
+body[data-seasonal-theme="christmas"] {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(220, 38, 38, 0.22) 0%, transparent 42%),
+    radial-gradient(circle at 88% 12%, rgba(16, 185, 129, 0.24) 0%, transparent 44%),
+    radial-gradient(circle at 50% 96%, rgba(251, 191, 36, 0.14) 0%, transparent 48%),
+    linear-gradient(160deg, #071913 0%, #0b241c 52%, #190d11 100%) !important;
+  background-attachment: fixed;
+}
+
+@keyframes cardGlowChristmas {
+  0%,
+  100% {
+    box-shadow:
+      0 20px 44px -10px rgba(2, 12, 8, 0.85),
+      0 0 20px rgba(220, 38, 38, 0.28),
+      0 0 12px rgba(251, 191, 36, 0.22),
+      inset 0 1px 0 rgba(251, 191, 36, 0.26);
+  }
+  50% {
+    box-shadow:
+      0 24px 50px -10px rgba(2, 12, 8, 0.9),
+      0 0 30px rgba(16, 185, 129, 0.34),
+      0 0 18px rgba(251, 191, 36, 0.36),
+      inset 0 1px 0 rgba(251, 191, 36, 0.38);
+  }
+}
+
+[data-seasonal-theme="christmas"] .stat-card:hover,
+[data-seasonal-theme="christmas"] .panel-card:hover,
+[data-seasonal-theme="christmas"] .sidebar:hover,
+[data-seasonal-theme="christmas"] .modal-card:hover,
+[data-seasonal-theme="christmas"] .auth-card:hover,
+[data-seasonal-theme="christmas"] .fp-card:hover,
+[data-seasonal-theme="christmas"] .sig-modal-card:hover,
+[data-seasonal-theme="christmas"] .fm-modal-dialog:hover,
+[data-seasonal-theme="christmas"] .global-settings-dialog:hover,
+[data-seasonal-theme="christmas"] .global-settings-card:hover,
+[data-seasonal-theme="christmas"] .settings-card:hover,
+[data-seasonal-theme="christmas"] .profile-card:hover {
+  border-color: rgba(251, 191, 36, 0.55) !important;
+  animation: cardGlowChristmas 2.5s ease-in-out infinite;
+}
+
+[data-seasonal-theme="christmas"] .topbar {
+  background: linear-gradient(90deg, rgba(13, 39, 30, 0.94) 0%, rgba(28, 17, 21, 0.92) 52%, rgba(13, 39, 30, 0.94) 100%) !important;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.32) !important;
+  box-shadow: 0 8px 28px rgba(2, 12, 8, 0.52);
+}
+
+[data-seasonal-theme="christmas"] .req-top-tab.active,
+[data-seasonal-theme="christmas"] .menu-option-card.active {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.28), rgba(16, 185, 129, 0.22)) !important;
+  border-color: rgba(251, 191, 36, 0.6) !important;
+  box-shadow: 0 8px 22px rgba(220, 38, 38, 0.22), inset 0 1px 0 rgba(251, 191, 36, 0.35);
+}
+
+[data-seasonal-theme="christmas"] .primary-3d-btn,
+[data-seasonal-theme="christmas"] .primary-btn {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 60%, #991b1b 100%);
+  border-color: rgba(251, 191, 36, 0.45);
+  box-shadow: 0 8px 20px rgba(185, 28, 28, 0.4), inset 0 1px 0 rgba(254, 240, 138, 0.32);
+}
+
+[data-seasonal-theme="christmas"] .primary-3d-btn:hover,
+[data-seasonal-theme="christmas"] .primary-btn:hover {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 60%, #059669 100%);
+}
+
+[data-seasonal-theme="christmas"] .user-popover-card,
+[data-seasonal-theme="christmas"] .notif-popover-card {
+  background: rgba(12, 34, 26, 0.97) !important;
+  border-color: rgba(251, 191, 36, 0.34) !important;
+}
+
+[data-seasonal-theme="christmas"] .topbar-avatar-circle {
+  background: linear-gradient(135deg, rgba(220, 38, 38, 0.28), rgba(16, 185, 129, 0.28));
+  color: #fde68a;
+}
+
+/* Twinkling Christmas Fairy Lights Bar under Topbar */
+.christmas-lights-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -7px;
+  height: 12px;
+  display: flex;
+  justify-content: space-around;
+  align-items: flex-start;
+  padding: 0 1rem;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+
+.christmas-lights-bar::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.35), rgba(251, 191, 36, 0.45), rgba(220, 38, 38, 0.35));
+}
+
+.xmas-bulb {
+  position: relative;
+  width: 7px;
+  height: 9px;
+  margin-top: 2px;
+  border-radius: 50% 50% 60% 60%;
+  animation: xmasTwinkle 2.2s ease-in-out infinite;
+}
+
+.xmas-bulb:nth-child(4n + 1) {
+  background: #f87171;
+  box-shadow: 0 0 8px 2px rgba(248, 113, 113, 0.78);
+  animation-delay: 0s;
+}
+
+.xmas-bulb:nth-child(4n + 2) {
+  background: #fde047;
+  box-shadow: 0 0 8px 2px rgba(253, 224, 71, 0.82);
+  animation-delay: 0.55s;
+}
+
+.xmas-bulb:nth-child(4n + 3) {
+  background: #34d399;
+  box-shadow: 0 0 8px 2px rgba(52, 211, 153, 0.78);
+  animation-delay: 1.1s;
+}
+
+.xmas-bulb:nth-child(4n) {
+  background: #7dd3fc;
+  box-shadow: 0 0 8px 2px rgba(125, 211, 252, 0.78);
+  animation-delay: 1.65s;
+}
+
+@keyframes xmasTwinkle {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+/* Gentle Falling Snowflakes Overlay (Non-blocking & Print-hidden) */
+.christmas-snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+}
+
+.xmas-flake {
+  position: absolute;
+  top: -24px;
+  color: rgba(248, 250, 252, 0.75);
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+  user-select: none;
+  will-change: transform;
+  animation-name: xmasSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes xmasSnowFall {
+  0% {
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(18px, 52vh, 0) rotate(180deg);
+  }
+  100% {
+    transform: translate3d(-12px, 106vh, 0) rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb,
+  .xmas-flake {
+    animation: none !important;
+  }
+  .christmas-snow-layer {
+    display: none !important;
   }
 }

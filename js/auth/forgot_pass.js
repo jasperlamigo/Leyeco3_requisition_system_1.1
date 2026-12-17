@@ -13,18 +13,37 @@ const themeToggle = document.getElementById('themeToggle');
 
 const OFFLINE_RESET_STORAGE_KEY = 'leyeco_offline_reset_v1';
 let activeEmail = '';
+let fpMessageTimer = null;
+
+if (fpMessage && !fpMessage.dataset.toastBound) {
+  fpMessage.dataset.toastBound = '1';
+  fpMessage.setAttribute('title', 'Click to dismiss');
+  if (document.body && fpMessage.parentElement !== document.body) {
+    document.body.appendChild?.(fpMessage);
+  }
+  fpMessage.addEventListener('click', () => {
+    clearTimeout(fpMessageTimer);
+    fpMessage.classList.add('hidden');
+  });
+}
 
 function showMessage(text, isError = false) {
   if (!fpMessage) return;
-  fpMessage.textContent = text;
-  fpMessage.classList.remove('hidden', 'error');
-  if (isError) {
-    fpMessage.classList.add('error');
+  if (document.body && fpMessage.parentElement !== document.body) {
+    document.body.appendChild?.(fpMessage);
   }
+  fpMessage.textContent = text;
+  fpMessage.classList.remove('hidden', 'error', 'success');
+  fpMessage.classList.add(isError ? 'error' : 'success');
+  clearTimeout(fpMessageTimer);
+  fpMessageTimer = setTimeout(() => {
+    fpMessage.classList.add('hidden');
+  }, isError ? 6000 : 4500);
 }
 
 function hideMessage() {
   if (!fpMessage) return;
+  clearTimeout(fpMessageTimer);
   fpMessage.classList.add('hidden');
 }
 
@@ -48,23 +67,96 @@ document.querySelectorAll('.toggle-pass').forEach((btn) => {
   });
 });
 
+function isChristmasSeason() {
+  return new Date().getMonth() === 11; // December ONLY
+}
+
+function normalizeThemeChoice(theme) {
+  if (theme === 'christmas') {
+    return isChristmasSeason() ? 'christmas' : 'light';
+  }
+  return theme === 'dark' ? 'dark' : 'light';
+}
+
+function getNextTheme(currentTheme) {
+  const cur = normalizeThemeChoice(currentTheme);
+  if (cur === 'light') return 'dark';
+  if (cur === 'dark') return isChristmasSeason() ? 'christmas' : 'light';
+  return 'light';
+}
+
+function syncForgotChristmasDecorations(enabled) {
+  const existingSnow = document.getElementById('leyecoChristmasSnow');
+  const existingLights = document.getElementById('leyecoChristmasLights');
+  if (!enabled) {
+    existingSnow?.remove?.();
+    existingLights?.remove?.();
+    return;
+  }
+  if (!existingSnow && document.body) {
+    const snowLayer = document.createElement('div');
+    snowLayer.id = 'leyecoChristmasSnow';
+    snowLayer.className = 'christmas-snow-layer no-print';
+    snowLayer.setAttribute('aria-hidden', 'true');
+    const glyphs = ['❄', '❅', '•', '❄', '•'];
+    for (let i = 0; i < 20; i++) {
+      const flake = document.createElement('span');
+      flake.className = 'xmas-flake';
+      flake.textContent = glyphs[i % glyphs.length];
+      flake.style.left = `${((i * 4.9 + 1.5) % 97).toFixed(1)}%`;
+      flake.style.fontSize = `${(0.58 + (i % 4) * 0.16).toFixed(2)}rem`;
+      flake.style.opacity = `${(0.24 + (i % 5) * 0.08).toFixed(2)}`;
+      flake.style.animationDuration = `${(10 + (i % 7) * 1.6).toFixed(1)}s`;
+      flake.style.animationDelay = `-${((i * 1.35) % 14).toFixed(2)}s`;
+      snowLayer.appendChild(flake);
+    }
+    document.body.appendChild(snowLayer);
+  }
+  const topbar = document.querySelector('header.topbar');
+  if (!existingLights && topbar) {
+    const lightsBar = document.createElement('div');
+    lightsBar.id = 'leyecoChristmasLights';
+    lightsBar.className = 'christmas-lights-bar no-print';
+    lightsBar.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 18; i++) {
+      const bulb = document.createElement('span');
+      bulb.className = 'xmas-bulb';
+      lightsBar.appendChild(bulb);
+    }
+    topbar.appendChild(lightsBar);
+  }
+}
+
 function getSavedTheme() {
-  return localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+  const raw = localStorage.getItem('leyeco_theme') || localStorage.getItem('theme') || 'light';
+  return normalizeThemeChoice(raw);
 }
 
 function applyTheme(theme) {
-  const normalized = theme === 'dark' ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-theme', normalized);
-  document.body.setAttribute('data-theme', normalized);
-  document.body.classList.toggle('light-mode', normalized === 'light');
-  document.body.classList.toggle('dark-mode', normalized === 'dark');
+  const normalized = normalizeThemeChoice(theme);
+  const isChristmas = normalized === 'christmas';
+  const baseMode = isChristmas || normalized === 'dark' ? 'dark' : 'light';
+
+  document.documentElement.setAttribute('data-theme', baseMode);
+  document.body.setAttribute('data-theme', baseMode);
+  if (isChristmas) {
+    document.documentElement.setAttribute('data-seasonal-theme', 'christmas');
+    document.body.setAttribute('data-seasonal-theme', 'christmas');
+  } else {
+    document.documentElement.removeAttribute?.('data-seasonal-theme');
+    document.body.removeAttribute?.('data-seasonal-theme');
+  }
+  document.body.classList.toggle('light-mode', baseMode === 'light');
+  document.body.classList.toggle('dark-mode', baseMode === 'dark');
 
   localStorage.setItem('leyeco_theme', normalized);
   localStorage.setItem('theme', normalized);
+  syncForgotChristmasDecorations(isChristmas);
 
   if (themeToggle) {
-    themeToggle.textContent = normalized === 'dark' ? '☀️' : '🌙';
-    const label = normalized === 'dark' ? 'Light Mode' : 'Dark Mode';
+    const nextTheme = getNextTheme(normalized);
+    themeToggle.textContent = nextTheme === 'christmas' ? '🎄' : nextTheme === 'dark' ? '🌙' : '☀️';
+    const label = nextTheme === 'christmas' ? 'Christmas Theme' : nextTheme === 'dark' ? 'Dark Mode' : 'Light Mode';
     themeToggle.setAttribute('aria-label', label);
     themeToggle.setAttribute('title', label);
   }
@@ -74,8 +166,11 @@ applyTheme(getSavedTheme());
 
 if (themeToggle) {
   themeToggle.addEventListener('click', () => {
-    const current = document.body.getAttribute('data-theme') || 'light';
-    applyTheme(current === 'light' ? 'dark' : 'light');
+    const current =
+      document.body.getAttribute('data-seasonal-theme') === 'christmas'
+        ? 'christmas'
+        : document.body.getAttribute('data-theme') || 'light';
+    applyTheme(getNextTheme(current));
   });
 }
 

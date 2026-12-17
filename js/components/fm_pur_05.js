@@ -149,38 +149,49 @@
     containerEl.innerHTML = `
       <div class="fm-pur-05-scroll">
         <article class="fm-pur-05-sheet${fmDensityClass}" aria-label="Official Requisition Form FM-PUR-05">
-          <div class="fm-header">
-            <div class="fm-logo-badge" aria-hidden="true">
-              <img src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
-            </div>
-
-            <div class="fm-title-block">
-              <h2 class="fm-coop-name">LEYTE III ELECTRIC COOPERATIVE INC.</h2>
-              <div class="fm-doc-title">REQUISITION FORM</div>
-            </div>
-
-            <div class="fm-meta-right">
-              <div class="fm-meta-line">
-                <span>Date:</span>
-                <strong>${escapeHtml(requisitionObj.date || '-')}</strong>
-              </div>
-              <div class="fm-meta-line">
-                <span>RF Control No.:</span>
-                <strong>${escapeHtml(requisitionObj.rf_control_no || requisitionObj.controlNo || '-')}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="fm-dept-bar">
-            <div class="fm-dept-field">
-              <span>Department:</span>
-              <strong>${escapeHtml(requisitionObj.department || '-')}</strong>
-            </div>
-          </div>
-
           <table class="fm-items-table">
+            <colgroup>
+              <col style="width: 7%;" />
+              <col style="width: 10%;" />
+              <col style="width: 39%;" />
+              <col style="width: 15%;" />
+              <col style="width: 15%;" />
+              <col style="width: 14%;" />
+            </colgroup>
             <thead>
-              <tr>
+              <tr class="fm-repeat-header-row">
+                <th colspan="6" class="fm-repeat-header-cell">
+                  <div class="fm-header">
+                    <div class="fm-logo-badge" aria-hidden="true">
+                      <img src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
+                    </div>
+
+                    <div class="fm-title-block">
+                      <h2 class="fm-coop-name">LEYTE III ELECTRIC COOPERATIVE INC.</h2>
+                      <div class="fm-doc-title">REQUISITION FORM</div>
+                    </div>
+
+                    <div class="fm-meta-right">
+                      <div class="fm-meta-line">
+                        <span>Date:</span>
+                        <strong>${escapeHtml(requisitionObj.date || '-')}</strong>
+                      </div>
+                      <div class="fm-meta-line">
+                        <span>RF Control No.:</span>
+                        <strong>${escapeHtml(requisitionObj.rf_control_no || requisitionObj.controlNo || '-')}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="fm-dept-bar">
+                    <div class="fm-dept-field">
+                      <span>Department:</span>
+                      <strong>${escapeHtml(requisitionObj.department || '-')}</strong>
+                    </div>
+                  </div>
+                </th>
+              </tr>
+              <tr class="fm-col-head-row">
                 <th style="width: 7%;">QTY</th>
                 <th style="width: 10%;">Unit</th>
                 <th style="width: 39%;">Description/Specifications</th>

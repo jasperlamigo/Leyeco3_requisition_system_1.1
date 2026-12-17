@@ -691,16 +691,7 @@ body {
   text-decoration: underline;
 }
 
-.auth-message {
-  padding: 0.8rem 1rem;
-  border-radius: 14px;
-  font-size: 0.84rem;
-  font-weight: 500;
-  margin-bottom: 1rem;
-  background: rgba(29, 78, 216, 0.12);
-  border: 1px solid var(--primary);
-  color: var(--text);
-}
+/* `.auth-message` inherits unified floating pop-up toast styling from css/theme.css */
 
 /* Quick View Accounts Trigger Button & Modal with Hover Login History */
 .quick-view-btn {

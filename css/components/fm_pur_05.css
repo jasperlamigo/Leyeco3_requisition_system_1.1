@@ -145,7 +145,7 @@
   background: #f8fafc;
   border-left: 1px solid #0f172a;
   border-right: 1px solid #0f172a;
-  border-bottom: 1.5px solid #0f172a;
+  border-bottom: none;
   font-size: 0.82rem;
 }
 
@@ -197,17 +197,31 @@
 .fm-items-table {
   width: 100%;
   border-collapse: collapse;
+  table-layout: fixed;
   font-size: 0.8rem;
 }
 
-.fm-items-table th,
-.fm-items-table td {
+.fm-items-table > thead > tr.fm-repeat-header-row > th.fm-repeat-header-cell {
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: normal;
+  vertical-align: top;
+}
+
+.fm-items-table > thead > tr.fm-col-head-row > th,
+.fm-items-table > tbody > tr > td {
   border: 1px solid #0f172a;
   padding: 0.42rem 0.5rem;
   vertical-align: middle;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
-.fm-items-table th {
+.fm-items-table > thead > tr.fm-col-head-row > th {
   background: #e2e8f0;
   color: #0f172a;
   font-size: 0.72rem;
@@ -217,7 +231,7 @@
   letter-spacing: 0.03em;
 }
 
-.fm-items-table td {
+.fm-items-table > tbody > tr > td {
   height: 28px;
   color: #0f172a;
 }
@@ -443,7 +457,7 @@
 
 @page {
   size: auto;
-  margin: 0;
+  margin: 0.28in 0.3in;
   @top-left { content: none; }
   @top-center { content: none; }
   @top-right { content: none; }
@@ -468,7 +482,7 @@
     background: #ffffff !important;
     color: #0f172a !important;
     margin: 0 !important;
-    padding: 0.4in !important;
+    padding: 0 !important;
     box-sizing: border-box !important;
     width: auto !important;
     height: auto !important;
@@ -502,10 +516,10 @@
   body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .req-layout,
   body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
   body:has(.sig-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
-  .req-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .app-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .view-section:not(:has(.fm-pur-05-sheet, .po-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .panel-card:not(:has(.fm-pur-05-sheet, .po-form-sheet, .aoc-print-sheet, .wh-print-paper)) {
+  .req-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .app-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .view-section:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .panel-card:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) {
     display: none !important;
   }
 
@@ -571,6 +585,8 @@
     border-radius: 0 !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    -webkit-box-decoration-break: clone !important;
+    box-decoration-break: clone !important;
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }
@@ -621,19 +637,19 @@
   .fm-pur-05-sheet.fm-compact-print .fm-dept-bar,
   .fm-pur-05-sheet.fm-dense-print .fm-dept-bar {
     padding: 0.25rem 0.45rem !important;
-    margin-bottom: 0.35rem !important;
+    margin-bottom: 0 !important;
     font-size: 0.76rem !important;
   }
 
-  .fm-pur-05-sheet.fm-compact-print .fm-items-table th,
-  .fm-pur-05-sheet.fm-compact-print .fm-items-table td {
+  .fm-pur-05-sheet.fm-compact-print .fm-items-table > thead > tr.fm-col-head-row > th,
+  .fm-pur-05-sheet.fm-compact-print .fm-items-table > tbody > tr > td {
     padding: 0.18rem 0.28rem !important;
     font-size: 0.72rem !important;
     line-height: 1.18 !important;
   }
 
-  .fm-pur-05-sheet.fm-dense-print .fm-items-table th,
-  .fm-pur-05-sheet.fm-dense-print .fm-items-table td {
+  .fm-pur-05-sheet.fm-dense-print .fm-items-table > thead > tr.fm-col-head-row > th,
+  .fm-pur-05-sheet.fm-dense-print .fm-items-table > tbody > tr > td {
     padding: 0.12rem 0.24rem !important;
     font-size: 0.67rem !important;
     line-height: 1.14 !important;

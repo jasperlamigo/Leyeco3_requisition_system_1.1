@@ -1,0 +1,1469 @@
+/* ==========================================================================
+ * BAC Abstract of Quotations / Bids Portal Logic
+ * Standalone workspace synced live with Requisitions & Canvasing PO store
+ * ========================================================================== */
+
+(function () {
+  const Store = window.LeyecoRequisitionStore;
+  const renderBacForm = window.renderBacAbstractForm;
+  const renderFmForm = window.renderFmPur05Form;
+  if (!Store || !renderBacForm) return;
+
+  Store.ensureAllBacAbstractNumbers?.();
+
+  const bacMessage = document.getElementById('bacMessage');
+  const bacFormView = document.getElementById('bacFormView');
+  const bacListView = document.getElementById('bacListView');
+  const viewCreateRequisition = document.getElementById('viewCreateRequisition');
+  const viewMyTracker = document.getElementById('viewMyTracker');
+  const viewLiveTracker = document.getElementById('viewLiveTracker');
+  const liveTrackerMount = document.getElementById('liveTrackerMount');
+  const bacReqCountBadge = document.getElementById('bacReqCountBadge');
+
+  const bacReqSelect = document.getElementById('bacReqSelect');
+  const bacSaveStatus = document.getElementById('bacSaveStatus');
+  const bacRemoveSupplierBtn = document.getElementById('bacRemoveSupplierBtn');
+  const bacAddSupplierBtn = document.getElementById('bacAddSupplierBtn');
+  const bacAutoLowestBtn = document.getElementById('bacAutoLowestBtn');
+  const openBacSignBtn = document.getElementById('openBacSignBtn');
+  const viewFmPur05Btn = document.getElementById('viewFmPur05Btn');
+  const printBacBtn = document.getElementById('printBacBtn');
+  const bacFormPreviewContainer = document.getElementById('bacFormPreviewContainer');
+
+  // Inline Bottom Signature Card (Same Flow as Approver)
+  const bacBottomSigSection = document.getElementById('bacBottomSigSection');
+  const bacInlineSigBanner = document.getElementById('bacInlineSigBanner');
+  const bacInlineSignCanvas = document.getElementById('bacInlineSignCanvas');
+  const bacInlineSignPreviewImg = document.getElementById('bacInlineSignPreviewImg');
+  const bacInlineSignPreviewName = document.getElementById('bacInlineSignPreviewName');
+  const bacInlineSignPreviewRole = document.getElementById('bacInlineSignPreviewRole');
+  const clearBacInlineSignBtn = document.getElementById('clearBacInlineSignBtn');
+  const submitBacInlineSignBtn = document.getElementById('submitBacInlineSignBtn');
+
+  const bacListSearch = document.getElementById('bacListSearch');
+  const bacReqTableBody = document.getElementById('bacReqTableBody');
+
+  // Create Requisition (BAC Self-Service)
+  const approverReqBanner = document.getElementById('approverReqBanner');
+  const approverReqForm = document.getElementById('approverReqForm');
+  const createReqFormTitle = document.getElementById('createReqFormTitle');
+  const approverReqName = document.getElementById('approverReqName');
+  const approverReqDept = document.getElementById('approverReqDept');
+  const approverReqPurpose = document.getElementById('approverReqPurpose');
+  const approverItemsBody = document.getElementById('approverItemsBody');
+  const approverAddItemBtn = document.getElementById('approverAddItemBtn');
+  const approverReqGrandTotal = document.getElementById('approverReqGrandTotal');
+  const approverReqSigCanvas = document.getElementById('approverReqSigCanvas');
+  const approverLiveReqSigPreviewImg = document.getElementById('approverLiveReqSigPreviewImg');
+  const approverLiveReqSigPreviewName = document.getElementById('approverLiveReqSigPreviewName');
+  const approverClearReqSigBtn = document.getElementById('approverClearReqSigBtn');
+  const approverResetFormBtn = document.getElementById('approverResetFormBtn');
+
+  // Own Requisitions Tracker (hidden until user creates a requisition)
+  const myPendingBadge = document.getElementById('myPendingBadge');
+  const myReturnedBadge = document.getElementById('myReturnedBadge');
+  const myApprovedBadge = document.getElementById('myApprovedBadge');
+  const reqHistoryBadge = document.getElementById('reqHistoryBadge');
+  const myTrackerTitle = document.getElementById('myTrackerTitle');
+  const reqHistorySearch = document.getElementById('reqHistorySearch');
+  const reqHistoryFilter = document.getElementById('reqHistoryFilter');
+  const reqHistoryTableBody = document.getElementById('reqHistoryTableBody');
+
+  // Signatory Live Signature Modal
+  const liveSignModal = document.getElementById('liveSignModal');
+  const liveSignMessage = document.getElementById('liveSignMessage');
+  const bacSignSlotSelect = document.getElementById('bacSignSlotSelect');
+  const liveSignCanvas = document.getElementById('liveSignCanvas');
+  const liveSignPreviewImg = document.getElementById('liveSignPreviewImg');
+  const liveSignPreviewName = document.getElementById('liveSignPreviewName');
+  const liveSignPreviewRole = document.getElementById('liveSignPreviewRole');
+  const clearLiveSigBtn = document.getElementById('clearLiveSigBtn');
+  const cancelLiveSigBtn = document.getElementById('cancelLiveSigBtn');
+  const confirmLiveSigBtn = document.getElementById('confirmLiveSigBtn');
+
+  // FM-PUR-05 Preview Modal
+  const fmPreviewModal = document.getElementById('fmPreviewModal');
+  const fmPreviewContainer = document.getElementById('fmPreviewContainer');
+  const printFmPreviewBtn = document.getElementById('printFmPreviewBtn');
+  const closeFmPreviewBtn = document.getElementById('closeFmPreviewBtn');
+
+  let activeView = 'form';
+  let selectedReqNo = null;
+  let activeFmReqId = null;
+  let editingOwnReqId = null;
+  let approverReqSigPad = null;
+  let bacInlineSignPad = null;
+  let liveSignPad = null;
+  let knownMaxReqId = 0;
+  let saveTimer = null;
+  let saveStatusTimer = null;
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatPeso(num) {
+    return (
+      '₱' +
+      Number(num || 0).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    );
+  }
+
+  function showBanner(el, msg, isError = false) {
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('hidden', 'success', 'error');
+    el.classList.add(isError ? 'error' : 'success');
+  }
+
+  function hideBanner(el) {
+    if (!el) return;
+    el.classList.add('hidden');
+  }
+
+  function setSaveStatus(state) {
+    if (!bacSaveStatus) return;
+    clearTimeout(saveStatusTimer);
+    if (state === 'saving') {
+      bacSaveStatus.classList.add('is-saving');
+      bacSaveStatus.setAttribute('aria-label', 'Saving...');
+      bacSaveStatus.setAttribute('title', 'Saving...');
+      bacSaveStatus.innerHTML =
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>';
+    } else {
+      bacSaveStatus.classList.remove('is-saving');
+      bacSaveStatus.setAttribute('aria-label', 'Saved');
+      bacSaveStatus.setAttribute('title', 'Saved');
+      bacSaveStatus.innerHTML =
+        '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>';
+    }
+  }
+
+  function bindSafeBackdropClose(backdropEl, onClose) {
+    if (!backdropEl) return;
+    let pointerDownOnBackdrop = false;
+    backdropEl.addEventListener('pointerdown', (e) => {
+      pointerDownOnBackdrop = e.target === backdropEl;
+    });
+    backdropEl.addEventListener('click', (e) => {
+      if (e.target === backdropEl && pointerDownOnBackdrop) {
+        onClose();
+      }
+      pointerDownOnBackdrop = false;
+    });
+  }
+
+  function isBacInlineFocused() {
+    const active = document.activeElement;
+    return Boolean(
+      active &&
+        bacFormPreviewContainer &&
+        bacFormPreviewContainer.contains(active) &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')
+    );
+  }
+
+  function getSelectedRequisition(reqsList) {
+    const reqs = reqsList || Store.getRequisitions();
+    if (!reqs.length) return null;
+    if (selectedReqNo) {
+      const found = reqs.find((r) => r.rf_control_no === selectedReqNo);
+      if (found) return found;
+    }
+    selectedReqNo = reqs[0].rf_control_no;
+    return reqs[0];
+  }
+
+  function renderRequisitionSelector(reqs) {
+    if (!bacReqSelect) return;
+    bacReqCountBadge.textContent = reqs.length;
+
+    if (!reqs.length) {
+      bacReqSelect.innerHTML = '<option value="">No requisitions found</option>';
+      return;
+    }
+
+    const currentVal = selectedReqNo || reqs[0].rf_control_no;
+    bacReqSelect.innerHTML = reqs
+      .map((r) => {
+        const merged = Store.buildMergedBacAbstract(r);
+        const absLabel = merged?.abstractNo ? ` [${merged.abstractNo}]` : '';
+        return `<option value="${escapeHtml(r.rf_control_no)}">${escapeHtml(r.rf_control_no)}${escapeHtml(absLabel)} — ${escapeHtml(r.requestor)} (${escapeHtml(r.status)})</option>`;
+      })
+      .join('');
+    bacReqSelect.value = currentVal;
+  }
+
+  function updateInlineTotalsInDom(abstractObj) {
+    if (!bacFormPreviewContainer || !abstractObj) return;
+    const fmt = (n) =>
+      Number(n || 0).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+
+    (abstractObj.items || []).forEach((it, i) => {
+      (it.quotes || []).forEach((q, sIdx) => {
+        const amtBtn = bacFormPreviewContainer.querySelector(
+          `[data-bac-amt-cell="${i}-${sIdx}"] [data-bac-win-item]`
+        );
+        if (amtBtn) {
+          amtBtn.textContent = q.amount > 0 ? `${fmt(q.amount)}${q.isWinner ? ' *' : ''}` : '—';
+        }
+        const td = bacFormPreviewContainer.querySelector(`[data-bac-amt-cell="${i}-${sIdx}"]`);
+        if (td) {
+          td.classList.toggle('is-winner-cell', Boolean(q.isWinner));
+        }
+      });
+    });
+
+    (abstractObj.grandTotals || []).forEach((gt, sIdx) => {
+      const gtCell = bacFormPreviewContainer.querySelector(`[data-bac-gt-sup="${sIdx}"]`);
+      if (gtCell) {
+        gtCell.textContent = gt > 0 ? fmt(gt) : '';
+      }
+    });
+  }
+
+  function computeAwardedTotal(abstractObj) {
+    if (!abstractObj) return 0;
+    let total = 0;
+    (abstractObj.items || []).forEach((it) => {
+      const winner = (it.quotes || []).find((q) => q && q.isWinner && Number(q.amount) > 0);
+      if (winner) total += Number(winner.amount || 0);
+    });
+    return Math.round(total * 100) / 100;
+  }
+
+  function renderRequisitionsTable(reqs) {
+    if (!bacReqTableBody) return;
+    const q = (bacListSearch?.value || '').trim().toLowerCase();
+
+    const filtered = reqs.filter((r) => {
+      if (!q) return true;
+      const merged = Store.buildMergedBacAbstract(r);
+      return `${r.rf_control_no} ${r.requestor} ${r.department} ${r.purpose} ${r.current_stage} ${r.status} ${merged?.abstractNo || ''} ${merged?.canvassProposalNo || ''} ${merged?.fundSource || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    if (!filtered.length) {
+      bacReqTableBody.innerHTML =
+        '<tr><td colspan="6" class="empty-cell">No requisitions match your search.</td></tr>';
+      return;
+    }
+
+    bacReqTableBody.innerHTML = filtered
+      .map((r) => {
+        const merged = Store.buildMergedBacAbstract(r);
+        const absDisplay = escapeHtml(merged?.abstractNo || 'Pending');
+        const cpDisplay = escapeHtml(merged?.canvassProposalNo || '');
+        const awardedTotal = computeAwardedTotal(merged);
+        const estTotal = Store.computeRequisitionTotal(r);
+        const amountDisplay = awardedTotal > 0 ? awardedTotal : estTotal;
+        const amountLabel = awardedTotal > 0 ? 'Awarded' : 'Est.';
+        const badgeCls =
+          r.status === 'Approved'
+            ? 'success'
+            : r.status === 'Disapproved' || r.status === 'Returned' || r.status === 'Cancelled'
+              ? 'danger'
+              : 'warn';
+
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(r.rf_control_no)}</strong>
+              <div><small style="color:var(--text-muted);">${escapeHtml(r.date || '')}</small></div>
+            </td>
+            <td>
+              <div>${escapeHtml(r.requestor)} <small style="color:var(--text-muted);">(${escapeHtml(r.department)})</small></div>
+              <small style="color:var(--text-muted);">${escapeHtml(r.purpose || '')}</small>
+            </td>
+            <td>
+              <span class="stage-pill">${escapeHtml(r.current_stage || '')}</span>
+              <div><span class="role-pill-badge ${badgeCls}" style="margin-top:0.2rem;">${escapeHtml(r.status)}</span></div>
+            </td>
+            <td>
+              <strong>${absDisplay}</strong>
+              <div><small style="color:var(--text-muted);">Canvass # ${cpDisplay}</small></div>
+            </td>
+            <td>
+              <strong>${escapeHtml(formatPeso(amountDisplay))}</strong>
+              <div><small style="color:var(--text-muted);">${amountLabel}</small></div>
+            </td>
+            <td>
+              <div class="action-group">
+                <button
+                  type="button"
+                  class="decision-icon-btn bac-icon-emerald"
+                  data-open-bac-req="${escapeHtml(r.rf_control_no)}"
+                  aria-label="Open in BAC Abstract"
+                  title="Open in BAC Abstract"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  function updateToolbarSupplierButtons(abstractObj) {
+    const supCount = abstractObj?.suppliers?.length || 0;
+    if (bacRemoveSupplierBtn) {
+      bacRemoveSupplierBtn.classList.toggle('hidden', supCount <= 3);
+    }
+    if (bacAddSupplierBtn) {
+      bacAddSupplierBtn.disabled = supCount >= 6;
+    }
+  }
+
+  function renderWorkspace({ checkNewArrival = false, preserveInlineFocus = false } = {}) {
+    const reqs = Store.getRequisitions();
+    const maxId = reqs.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0);
+
+    if (checkNewArrival && knownMaxReqId > 0 && maxId > knownMaxReqId && !isBacInlineFocused()) {
+      const newest = reqs.find((r) => Number(r.id || 0) === maxId);
+      if (newest) {
+        selectedReqNo = newest.rf_control_no;
+      }
+    }
+    if (maxId > knownMaxReqId) knownMaxReqId = maxId;
+
+    const req = getSelectedRequisition(reqs);
+    const mergedAbstract = req ? Store.buildMergedBacAbstract(req) : null;
+
+    renderRequisitionSelector(reqs);
+    if (preserveInlineFocus && isBacInlineFocused()) {
+      updateInlineTotalsInDom(mergedAbstract);
+    } else {
+      renderBacForm(bacFormPreviewContainer, mergedAbstract, { editable: true });
+    }
+    updateToolbarSupplierButtons(mergedAbstract);
+    updateBacInlineSigPreview();
+    ensureBacInlineSignPad();
+    renderRequisitionsTable(reqs);
+    renderOwnRequisitionTracker(reqs);
+
+    if (!fmPreviewModal?.classList.contains('hidden') && renderFmForm) {
+      const targetFmReq = activeFmReqId ? Store.getRequisitionById(activeFmReqId) : req;
+      if (targetFmReq) renderFmForm(fmPreviewContainer, targetFmReq);
+    }
+  }
+
+  function resolveCurrentUserObj() {
+    try {
+      const u = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
+      if (u && typeof u === 'object') return u;
+    } catch (e) {
+      // ignore
+    }
+    return {
+      full_name: document.body?.dataset?.userName || 'ABDON B. BRIT JR., MPM',
+      role: document.body?.dataset?.userRole || 'BAC Member',
+      department: document.body?.dataset?.userDept || 'BAC',
+    };
+  }
+
+  // Own Requisition Submission & Self-Service Tracker
+  function isOwnSubmission(req) {
+    const u = resolveCurrentUserObj();
+    const currentEmail = String(u.email || '').trim().toLowerCase();
+    const currentName = String(u.full_name || '').trim().toLowerCase();
+    const reqEmail = String(req?.requestor_email || '').trim().toLowerCase();
+    const reqName = String(req?.requestor || '').trim().toLowerCase();
+    if (currentEmail && reqEmail) return currentEmail === reqEmail;
+    return Boolean(currentName && reqName && currentName === reqName);
+  }
+
+  function classifyOwnBucket(req) {
+    if (!req) return 'pending';
+    if (req.status === 'Approved') return 'approved';
+    if (req.status === 'Returned' || req.status === 'Disapproved' || req.status === 'Cancelled') {
+      return 'returned';
+    }
+    return 'pending';
+  }
+
+  function createApproverItemRowElement() {
+    const tr = document.createElement('tr');
+    tr.className = 'item-row';
+    tr.innerHTML = `
+      <td><textarea class="item-desc" rows="1" placeholder="e.g., Bond Paper A4 / Conductor Wire" required></textarea></td>
+      <td><input type="text" class="item-unit" placeholder="ream / pc / box" required /></td>
+      <td><input type="number" class="item-qty" min="1" value="1" required /></td>
+      <td><input type="number" class="item-cost" min="0" step="0.01" value="0.00" required /></td>
+      <td><textarea class="item-remarks" rows="1" placeholder="Optional note"></textarea></td>
+      <td class="item-subtotal">₱0.00</td>
+      <td><button type="button" class="btn-remove-row" title="Remove row">&times;</button></td>
+    `;
+    return tr;
+  }
+
+  function recalcApproverTotals() {
+    if (!approverItemsBody) return;
+    let total = 0;
+    approverItemsBody.querySelectorAll('.item-row').forEach((row) => {
+      const qty = Number(row.querySelector('.item-qty')?.value || 0);
+      const cost = Number(row.querySelector('.item-cost')?.value || 0);
+      const sub = Math.max(0, qty) * Math.max(0, cost);
+      total += sub;
+      const cell = row.querySelector('.item-subtotal');
+      if (cell) cell.textContent = formatPeso(sub);
+    });
+    if (approverReqGrandTotal) approverReqGrandTotal.textContent = formatPeso(total);
+  }
+
+  const approverAutoItemRows =
+    approverItemsBody && Store.attachAutoAddItemRows
+      ? Store.attachAutoAddItemRows(approverItemsBody, createApproverItemRowElement, recalcApproverTotals)
+      : null;
+
+  function updateCreateLiveSigPreview() {
+    const typedName = (approverReqName?.value || resolveCurrentUserObj().full_name || 'STAFF REQUESTOR').trim();
+    if (approverLiveReqSigPreviewName) {
+      approverLiveReqSigPreviewName.textContent = typedName.toUpperCase();
+    }
+    if (approverLiveReqSigPreviewImg && approverReqSigPad) {
+      const url = approverReqSigPad.toDataURL();
+      if (url && !approverReqSigPad.isEmpty()) {
+        approverLiveReqSigPreviewImg.src = url;
+        approverLiveReqSigPreviewImg.classList.remove('hidden');
+      } else {
+        approverLiveReqSigPreviewImg.removeAttribute('src');
+        approverLiveReqSigPreviewImg.classList.add('hidden');
+      }
+    }
+  }
+
+  function createLivePad(canvasEl, onUpdate) {
+    const pad = Store.createSignaturePad(canvasEl, () => onUpdate?.());
+    let raf = 0;
+    const schedule = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        onUpdate?.();
+      });
+    };
+    ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'touchend'].forEach((evt) => {
+      canvasEl.addEventListener(evt, schedule, { passive: true });
+    });
+    return pad;
+  }
+
+  function ensureCreateSigPad() {
+    if (!approverReqSigCanvas || approverReqSigPad) return;
+    approverReqSigPad = createLivePad(approverReqSigCanvas, updateCreateLiveSigPreview);
+    updateCreateLiveSigPreview();
+  }
+
+  function loadCreateIdentityFields() {
+    const u = resolveCurrentUserObj();
+    if (approverReqName && !approverReqName.value.trim()) {
+      approverReqName.value = u.full_name || 'Engr. Thomas John C. Bureres';
+    }
+    if (approverReqDept && !approverReqDept.value && u.department) {
+      const opts = Array.from(approverReqDept.options || []);
+      const match = opts.find((o) => o.value === u.department || o.value.startsWith(u.department));
+      if (match) approverReqDept.value = match.value;
+    }
+    updateCreateLiveSigPreview();
+  }
+
+  function resetApproverReqForm() {
+    editingOwnReqId = null;
+    if (approverReqForm) approverReqForm.reset();
+    if (approverItemsBody) {
+      approverItemsBody.innerHTML = '';
+      approverItemsBody.appendChild(createApproverItemRowElement());
+      approverAutoItemRows?.syncRowRequiredAttrs();
+    }
+    recalcApproverTotals();
+    approverReqSigPad?.clear();
+    loadCreateIdentityFields();
+    if (createReqFormTitle) createReqFormTitle.textContent = 'Create Requisition Form';
+    const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
+    if (submitBtn) {
+      submitBtn.setAttribute('aria-label', 'Submit');
+      submitBtn.setAttribute('title', 'Submit');
+    }
+  }
+
+  function startOwnEditReq(reqId) {
+    const req = Store.getRequisitionById(reqId);
+    if (!req) return;
+    editingOwnReqId = req.id;
+    if (approverReqName) approverReqName.value = req.requestor || '';
+    if (approverReqDept) {
+      const opts = Array.from(approverReqDept.options || []);
+      const match = opts.find((o) => o.value === req.department || o.value.startsWith(req.department || ''));
+      approverReqDept.value = match ? match.value : '';
+    }
+    if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
+    if (approverItemsBody) {
+      approverItemsBody.innerHTML = '';
+      const items = Array.isArray(req.items) && req.items.length ? req.items : [{}];
+      items.forEach((it) => {
+        const tr = createApproverItemRowElement();
+        tr.querySelector('.item-desc').value = it.description || '';
+        tr.querySelector('.item-unit').value = it.unit || '';
+        tr.querySelector('.item-qty').value = it.qty ?? 1;
+        tr.querySelector('.item-cost').value = Number(it.est_unit_cost || 0).toFixed(2);
+        tr.querySelector('.item-remarks').value = it.remarks || '';
+        approverItemsBody.appendChild(tr);
+      });
+      approverAutoItemRows?.syncRowRequiredAttrs();
+    }
+    recalcApproverTotals();
+    approverReqSigPad?.clear();
+    updateCreateLiveSigPreview();
+    switchView('create');
+    if (createReqFormTitle) {
+      createReqFormTitle.textContent = `Revise & Resubmit ${req.rf_control_no}`;
+    }
+    showBanner(
+      approverReqBanner,
+      `Editing ${req.rf_control_no} (${req.status}). Review items and affix your live e-signature to resubmit.`
+    );
+  }
+
+  function renderOwnRequisitionTracker(reqsList) {
+    const reqs = reqsList || Store.getRequisitions();
+    const allOwn = reqs.filter(isOwnSubmission);
+    const pendingList = allOwn.filter((r) => classifyOwnBucket(r) === 'pending');
+    const returnedList = allOwn.filter((r) => classifyOwnBucket(r) === 'returned');
+    const approvedList = allOwn.filter((r) => classifyOwnBucket(r) === 'approved');
+
+    if (myPendingBadge) myPendingBadge.textContent = pendingList.length;
+    if (myReturnedBadge) myReturnedBadge.textContent = returnedList.length;
+    if (myApprovedBadge) myApprovedBadge.textContent = approvedList.length;
+    if (reqHistoryBadge) reqHistoryBadge.textContent = allOwn.length;
+
+    const hasOwnReqs = allOwn.length > 0;
+    const ownViews = ['my-pending', 'my-returned', 'my-approved', 'req-history'];
+    ownViews.forEach((v) => {
+      document.querySelectorAll(`.req-top-tab[data-view="${v}"]`).forEach((tab) => {
+        tab.classList.toggle('hidden', !hasOwnReqs);
+      });
+    });
+
+    const topTrackerBtn = document.getElementById('openTopTrackerBtn');
+    const topTrackerCount = document.getElementById('topTrackerCount');
+    if (topTrackerCount) topTrackerCount.textContent = allOwn.length;
+    if (topTrackerBtn) {
+      topTrackerBtn.classList.toggle('hidden', !hasOwnReqs);
+    }
+
+    if (!hasOwnReqs && [...ownViews, 'live-tracker'].includes(activeView)) {
+      switchView('form');
+    } else if (activeView === 'live-tracker') {
+      window.LeyecoReqTracker?.refreshInline?.();
+    }
+
+    if (!reqHistoryTableBody) return;
+
+    const filterVal = reqHistoryFilter?.value || 'all';
+    const q = (reqHistorySearch?.value || '').trim().toLowerCase();
+    const bucketList =
+      filterVal === 'pending'
+        ? pendingList
+        : filterVal === 'returned'
+          ? returnedList
+          : filterVal === 'approved'
+            ? approvedList
+            : allOwn;
+
+    const filtered = bucketList.filter((r) => {
+      if (!q) return true;
+      return `${r.rf_control_no} ${r.requestor} ${r.department} ${r.purpose} ${r.current_stage} ${r.status}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    if (!filtered.length) {
+      reqHistoryTableBody.innerHTML =
+        '<tr><td colspan="6" class="empty-cell">No submitted requisitions found under this view.</td></tr>';
+      return;
+    }
+
+    reqHistoryTableBody.innerHTML = filtered
+      .map((req) => {
+        const sigs = Object.values(req.signatories || {}).filter((s) => s && s.signature_data_url).length;
+        const bucket = classifyOwnBucket(req);
+        const badgeCls = bucket === 'approved' ? 'success' : bucket === 'returned' ? 'danger' : 'warn';
+        const canResubmit = req.status === 'Returned' || req.status === 'Disapproved' || req.status === 'Cancelled';
+        const canCancel = req.status === 'Pending Approval' || req.status === 'Returned' || req.status === 'Disapproved';
+
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(req.rf_control_no)}</strong>
+              <div><small style="color:var(--text-muted);">${escapeHtml(req.date || '')}</small></div>
+            </td>
+            <td>
+              <div>${escapeHtml(req.purpose || '')}</div>
+              <small style="color:var(--text-muted);">${escapeHtml(req.department || '')}</small>
+            </td>
+            <td><span class="stage-pill">${escapeHtml(req.current_stage || '')}</span></td>
+            <td><strong>${escapeHtml(formatPeso(Store.computeRequisitionTotal(req)))}</strong></td>
+            <td>
+              <span class="role-pill-badge ${badgeCls}">${escapeHtml(req.status)}</span>
+              <div><small style="color:var(--text-muted);">${sigs} / 6 Signatures</small></div>
+            </td>
+            <td>
+              <div class="action-group">
+                <button
+                  type="button"
+                  class="decision-icon-btn btn-view-icon bac-icon-sky"
+                  data-preview-fm-id="${req.id}"
+                  aria-label="Inspect FM-PUR-05"
+                  title="Inspect FM-PUR-05"
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
+                ${
+                  canResubmit
+                    ? `<button type="button" class="decision-icon-btn bac-icon-emerald" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
+                    : ''
+                }
+                ${
+                  canCancel
+                    ? `<button type="button" class="decision-icon-btn decision-icon-danger" data-cancel-own-req-id="${req.id}" aria-label="Withdraw Request" title="Withdraw Request"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></button>`
+                    : ''
+                }
+              </div>
+            </td>
+          </tr>`;
+      })
+      .join('');
+  }
+
+  function switchView(nextView) {
+    const aliasMap = {
+      form: 'form',
+      abstract: 'form',
+      list: 'list',
+      approvals: 'list',
+      create: 'create',
+      'my-pending': 'my-pending',
+      pending: 'my-pending',
+      'my-returned': 'my-returned',
+      returned: 'my-returned',
+      'my-approved': 'my-approved',
+      approved: 'my-approved',
+      'req-history': 'req-history',
+      history: 'req-history',
+      'live-tracker': 'live-tracker',
+      tracker: 'live-tracker',
+    };
+    const normalized = aliasMap[nextView] || 'form';
+    activeView = normalized;
+
+    const isTracker = ['my-pending', 'my-returned', 'my-approved', 'req-history'].includes(normalized);
+    bacFormView?.classList.toggle('hidden', normalized !== 'form');
+    bacListView?.classList.toggle('hidden', normalized !== 'list');
+    viewCreateRequisition?.classList.toggle('hidden', normalized !== 'create');
+    viewMyTracker?.classList.toggle('hidden', !isTracker);
+    viewLiveTracker?.classList.toggle('hidden', normalized !== 'live-tracker');
+
+    document.querySelectorAll('.req-top-tab[data-view]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.view === normalized);
+    });
+
+    if (normalized === 'create') {
+      loadCreateIdentityFields();
+      recalcApproverTotals();
+      ensureCreateSigPad();
+    } else if (normalized === 'form') {
+      requestAnimationFrame(() => ensureBacInlineSignPad());
+    } else if (normalized === 'live-tracker') {
+      window.LeyecoReqTracker?.mountInline?.(
+        liveTrackerMount,
+        () => Store.getRequisitions().filter(isOwnSubmission),
+        {
+          onInspect: (reqId) => {
+            const target = Store.getRequisitionById(reqId);
+            if (target && renderFmForm && fmPreviewContainer) {
+              activeFmReqId = target.id;
+              renderFmForm(fmPreviewContainer, target);
+              fmPreviewModal?.classList.remove('hidden');
+            }
+          },
+          onCreateNew: () => switchView('create'),
+        }
+      );
+    } else if (isTracker) {
+      if (viewMyTracker) viewMyTracker.dataset.cardTone = normalized;
+      const titleMap = {
+        'my-pending': 'Pending Approval',
+        'my-returned': 'Returned',
+        'my-approved': 'Approved',
+        'req-history': 'Requisition History',
+      };
+      const filterMap = {
+        'my-pending': 'pending',
+        'my-returned': 'returned',
+        'my-approved': 'approved',
+        'req-history': 'all',
+      };
+      if (myTrackerTitle) myTrackerTitle.textContent = titleMap[normalized] || 'Requisition History';
+      if (reqHistoryFilter) reqHistoryFilter.value = filterMap[normalized] || 'all';
+      renderOwnRequisitionTracker();
+    }
+  }
+
+  document.querySelectorAll('.req-top-tab[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchView(btn.dataset.view);
+    });
+  });
+
+  bacReqSelect?.addEventListener('change', () => {
+    selectedReqNo = bacReqSelect.value || null;
+    hideBanner(bacMessage);
+    renderWorkspace();
+  });
+
+  bacListSearch?.addEventListener('input', () => {
+    renderRequisitionsTable(Store.getRequisitions());
+  });
+
+  bacReqTableBody?.addEventListener('click', (e) => {
+    const openBtn = e.target.closest('[data-open-bac-req]');
+    if (!openBtn) return;
+    selectedReqNo = openBtn.getAttribute('data-open-bac-req');
+    hideBanner(bacMessage);
+    switchView('form');
+    renderWorkspace();
+  });
+
+  // Collect inline form patch from current BAC Abstract DOM inputs
+  function collectBacInlinePatch() {
+    if (!bacFormPreviewContainer) return null;
+    const req = getSelectedRequisition();
+    const currentAbstract = req ? Store.buildMergedBacAbstract(req) : null;
+    if (!currentAbstract) return null;
+
+    const getMeta = (field) =>
+      bacFormPreviewContainer.querySelector(`[data-bac-meta="${field}"]`)?.value ?? '';
+
+    const supCols = currentAbstract.suppliers || [];
+    const abstractSuppliers = supCols.map((sup, sIdx) => {
+      const nameInp = bacFormPreviewContainer.querySelector(
+        `[data-bac-sup-idx="${sIdx}"][data-bac-sup-field="name"]`
+      );
+      const addrInp = bacFormPreviewContainer.querySelector(
+        `[data-bac-sup-idx="${sIdx}"][data-bac-sup-field="address"]`
+      );
+      return {
+        name: nameInp ? nameInp.value : sup.name || '',
+        address: addrInp ? addrInp.value : sup.address || '',
+      };
+    });
+
+    const quoteMatrix = (currentAbstract.items || []).map((it, itemIdx) =>
+      abstractSuppliers.map((_, sIdx) => {
+        const prevQuote = it.quotes?.[sIdx] || {};
+        const upInp = bacFormPreviewContainer.querySelector(
+          `[data-bac-item-idx="${itemIdx}"][data-bac-sup-idx="${sIdx}"][data-bac-quote-field="unitPrice"]`
+        );
+        const brInp = bacFormPreviewContainer.querySelector(
+          `[data-bac-item-idx="${itemIdx}"][data-bac-sup-idx="${sIdx}"][data-bac-quote-field="brand"]`
+        );
+        return {
+          unitPrice: upInp ? upInp.value : prevQuote.unitPrice ?? '',
+          brand: brInp ? brInp.value : prevQuote.brand ?? '',
+          isWinner: Boolean(prevQuote.isWinner),
+        };
+      })
+    );
+
+    return {
+      canvassProposalNo: getMeta('canvassProposalNo'),
+      abstractNo: getMeta('abstractNo'),
+      fundSource: getMeta('fundSource'),
+      venue: getMeta('venue'),
+      dateOpening: getMeta('dateOpening'),
+      remarks: getMeta('remarks'),
+      abstractSuppliers,
+      quoteMatrix,
+    };
+  }
+
+  // Recompute Amount & Grand Totals live while typing inside Unit Price
+  function recomputeDomQuoteTotalsFromInputs() {
+    const req = getSelectedRequisition();
+    if (!req || !bacFormPreviewContainer) return;
+    const current = Store.buildMergedBacAbstract(req);
+    if (!current) return;
+
+    const fmt = (n) =>
+      Number(n || 0).toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+
+    const supCount = (current.suppliers || []).length;
+    const grandTotals = Array.from({ length: supCount }, () => 0);
+
+    (current.items || []).forEach((it, itemIdx) => {
+      const qty = Number(it.qty || 0);
+      for (let sIdx = 0; sIdx < supCount; sIdx++) {
+        const upInp = bacFormPreviewContainer.querySelector(
+          `[data-bac-item-idx="${itemIdx}"][data-bac-sup-idx="${sIdx}"][data-bac-quote-field="unitPrice"]`
+        );
+        const up = Number(upInp ? upInp.value : it.quotes?.[sIdx]?.unitPrice || 0);
+        const validUp = Number.isFinite(up) && up > 0 ? up : 0;
+        const amt = Math.round(qty * validUp * 100) / 100;
+        grandTotals[sIdx] += amt;
+
+        const amtBtn = bacFormPreviewContainer.querySelector(
+          `[data-bac-amt-cell="${itemIdx}-${sIdx}"] [data-bac-win-item]`
+        );
+        if (amtBtn) {
+          const wasWinner = Boolean(it.quotes?.[sIdx]?.isWinner);
+          amtBtn.textContent = amt > 0 ? `${fmt(amt)}${wasWinner ? ' *' : ''}` : '—';
+        }
+      }
+    });
+
+    grandTotals.forEach((gt, sIdx) => {
+      const gtCell = bacFormPreviewContainer.querySelector(`[data-bac-gt-sup="${sIdx}"]`);
+      if (gtCell) {
+        gtCell.textContent = gt > 0 ? fmt(gt) : '';
+      }
+    });
+  }
+
+  function scheduleBacInlineSave(immediate = false) {
+    const req = getSelectedRequisition();
+    if (!req) return;
+    setSaveStatus('saving');
+    clearTimeout(saveTimer);
+    const runSave = () => {
+      const patch = collectBacInlinePatch();
+      if (!patch) return;
+      Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+      setSaveStatus('saved');
+      renderRequisitionsTable(Store.getRequisitions());
+    };
+    if (immediate) {
+      runSave();
+    } else {
+      saveTimer = setTimeout(runSave, 260);
+    }
+  }
+
+  bacFormPreviewContainer?.addEventListener('input', (e) => {
+    const target = e.target;
+    if (
+      target.matches(
+        '[data-bac-meta], [data-bac-sup-idx], [data-bac-item-idx][data-bac-quote-field]'
+      )
+    ) {
+      if (target.matches('[data-bac-quote-field="unitPrice"]')) {
+        recomputeDomQuoteTotalsFromInputs();
+      }
+      scheduleBacInlineSave(false);
+    }
+  });
+
+  bacFormPreviewContainer?.addEventListener('change', (e) => {
+    const target = e.target;
+    if (
+      target.matches(
+        '[data-bac-meta], [data-bac-sup-idx], [data-bac-item-idx][data-bac-quote-field]'
+      )
+    ) {
+      scheduleBacInlineSave(true);
+    }
+  });
+
+  // Toggle winning supplier cell click & signatory box click
+  bacFormPreviewContainer?.addEventListener('click', (e) => {
+    const winBtn = e.target.closest('[data-bac-win-item][data-bac-win-sup]');
+    if (winBtn) {
+      const req = getSelectedRequisition();
+      if (!req) return;
+      // Flush pending inline edits before toggling winner
+      const patch = collectBacInlinePatch();
+      if (patch) Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+
+      const itemIdx = Number(winBtn.getAttribute('data-bac-win-item'));
+      const supIdx = Number(winBtn.getAttribute('data-bac-win-sup'));
+      Store.toggleBacAbstractWinner?.(req.rf_control_no, itemIdx, supIdx);
+      renderWorkspace();
+      setSaveStatus('saved');
+      return;
+    }
+
+    const sigBox = e.target.closest('[data-bac-sig-key]');
+    if (sigBox) {
+      openBacSignModal(sigBox.getAttribute('data-bac-sig-key'));
+    }
+  });
+
+  // Add / Remove supplier column buttons
+  bacAddSupplierBtn?.addEventListener('click', () => {
+    const req = getSelectedRequisition();
+    if (!req) return;
+    const patch = collectBacInlinePatch();
+    if (patch) Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    Store.addBacAbstractSupplier?.(req.rf_control_no);
+    renderWorkspace();
+    setSaveStatus('saved');
+  });
+
+  bacRemoveSupplierBtn?.addEventListener('click', () => {
+    const req = getSelectedRequisition();
+    if (!req) return;
+    const patch = collectBacInlinePatch();
+    if (patch) Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    Store.removeBacAbstractSupplier?.(req.rf_control_no);
+    renderWorkspace();
+    setSaveStatus('saved');
+  });
+
+  bacAutoLowestBtn?.addEventListener('click', () => {
+    const req = getSelectedRequisition();
+    if (!req) return;
+    hideBanner(bacMessage);
+    const patch = collectBacInlinePatch();
+    if (patch) Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    const updated = Store.autoSelectLowestBidsForAbstract?.(req.rf_control_no);
+    renderWorkspace();
+    setSaveStatus('saved');
+    if (updated) {
+      const targetRef = updated.reqNo || req.rf_control_no;
+      const hasAnyWinner = (updated.items || []).some((it) =>
+        (it.quotes || []).some((q) => q && q.isWinner)
+      );
+      if (hasAnyWinner) {
+        showBanner(
+          bacMessage,
+          `Lowest responsive bids highlighted in green and synced with ${targetRef}.`
+        );
+      } else {
+        showBanner(
+          bacMessage,
+          `No supplier unit prices encoded yet for ${targetRef}. Enter prices first to auto-select the lowest bid.`,
+          true
+        );
+      }
+    }
+  });
+
+  printBacBtn?.addEventListener('click', () => {
+    scheduleBacInlineSave(true);
+    document.body.classList.remove('printing-fm-modal');
+    window.print();
+  });
+
+  // Self-service Requisition Form events
+  approverAddItemBtn?.addEventListener('click', () => {
+    approverAutoItemRows?.addBlankRow(true);
+  });
+
+  approverItemsBody?.addEventListener('input', recalcApproverTotals);
+  approverReqName?.addEventListener('input', updateCreateLiveSigPreview);
+
+  approverItemsBody?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.btn-remove-row');
+    if (!btn) return;
+    const rows = approverItemsBody.querySelectorAll('.item-row');
+    if (rows.length > 1) {
+      btn.closest('.item-row')?.remove();
+    } else {
+      rows[0].querySelectorAll('input, textarea').forEach((inp) => {
+        if (inp.classList.contains('item-qty')) inp.value = '1';
+        else if (inp.classList.contains('item-cost')) inp.value = '0.00';
+        else inp.value = '';
+      });
+    }
+    approverAutoItemRows?.syncRowRequiredAttrs();
+    recalcApproverTotals();
+  });
+
+  approverClearReqSigBtn?.addEventListener('click', () => {
+    hideBanner(approverReqBanner);
+    approverReqSigPad?.clear();
+    updateCreateLiveSigPreview();
+  });
+
+  approverResetFormBtn?.addEventListener('click', () => {
+    hideBanner(approverReqBanner);
+    resetApproverReqForm();
+  });
+
+  approverReqForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideBanner(approverReqBanner);
+
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit this requisition' })
+    ) {
+      return;
+    }
+
+    const u = resolveCurrentUserObj();
+    const requestorName = (approverReqName?.value || u.full_name || '').trim();
+    const department = (approverReqDept?.value || u.department || '').trim();
+    const purpose = (approverReqPurpose?.value || '').trim();
+
+    if (!requestorName || !department || !purpose) {
+      showBanner(approverReqBanner, 'Please fill in Name, Department, and Purpose.', true);
+      return;
+    }
+
+    const rows = Array.from(approverItemsBody?.querySelectorAll('.item-row') || []);
+    const items = rows
+      .map((row) => ({
+        description: (row.querySelector('.item-desc')?.value || '').trim(),
+        unit: (row.querySelector('.item-unit')?.value || '').trim() || 'pc',
+        qty: Number(row.querySelector('.item-qty')?.value || 0),
+        est_unit_cost: Number(row.querySelector('.item-cost')?.value || 0),
+        remarks: (row.querySelector('.item-remarks')?.value || '').trim(),
+      }))
+      .filter((it) => it.description && it.qty > 0);
+
+    if (!items.length) {
+      showBanner(approverReqBanner, 'Please enter at least one valid requisition item.', true);
+      return;
+    }
+
+    if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
+      showBanner(approverReqBanner, 'Please affix your live e-signature before submitting.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
+        lockKey: 'bac_own_req_submit',
+        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
+        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
+      }))
+    ) {
+      return;
+    }
+
+    if (editingOwnReqId && Store.resubmitRequisition) {
+      const updated = Store.resubmitRequisition({
+        reqId: editingOwnReqId,
+        requestorName,
+        department,
+        purpose,
+        items,
+        signatureDataUrl: approverReqSigPad.toDataURL(),
+      });
+      resetApproverReqForm();
+      if (updated) {
+        selectedReqNo = updated.rf_control_no;
+        activeFmReqId = updated.id;
+        renderWorkspace();
+        if (renderFmForm && fmPreviewContainer) {
+          renderFmForm(fmPreviewContainer, updated);
+          fmPreviewModal?.classList.remove('hidden');
+        }
+        showBanner(
+          approverReqBanner,
+          `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
+        );
+      }
+      return;
+    }
+
+    const created = Store.createRequisition({
+      requestorName,
+      department,
+      purpose,
+      items,
+      signatureDataUrl: approverReqSigPad.toDataURL(),
+      submittedByRole: u.role || 'BAC Secretary',
+    });
+
+    resetApproverReqForm();
+    if (created) {
+      selectedReqNo = created.rf_control_no;
+      activeFmReqId = created.id;
+      renderWorkspace();
+      if (renderFmForm && fmPreviewContainer) {
+        renderFmForm(fmPreviewContainer, created);
+        fmPreviewModal?.classList.remove('hidden');
+      }
+      showBanner(
+        approverReqBanner,
+        `${created.rf_control_no} submitted! It is now auto-filled in BAC Abstract and tracked in Requisition History.`
+      );
+    }
+  });
+
+  reqHistorySearch?.addEventListener('input', () => renderOwnRequisitionTracker());
+  reqHistoryFilter?.addEventListener('change', () => renderOwnRequisitionTracker());
+
+  reqHistoryTableBody?.addEventListener('click', (e) => {
+    const previewBtn = e.target.closest('[data-preview-fm-id]');
+    if (previewBtn) {
+      const req = Store.getRequisitionById(Number(previewBtn.getAttribute('data-preview-fm-id')));
+      if (req && renderFmForm && fmPreviewContainer) {
+        activeFmReqId = req.id;
+        renderFmForm(fmPreviewContainer, req);
+        fmPreviewModal?.classList.remove('hidden');
+      }
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-own-req-id]');
+    if (editBtn) {
+      startOwnEditReq(Number(editBtn.getAttribute('data-edit-own-req-id')));
+      return;
+    }
+
+    const cancelBtn = e.target.closest('[data-cancel-own-req-id]');
+    if (cancelBtn) {
+      const targetId = Number(cancelBtn.getAttribute('data-cancel-own-req-id'));
+      const cancelled = Store.cancelRequisition?.({
+        reqId: targetId,
+        remarks: 'Withdrawn / cancelled by requestor via BAC Abstract Portal.',
+      });
+      if (cancelled) {
+        renderWorkspace();
+      }
+    }
+  });
+
+  window.addEventListener('leyeco:user-updated', () => {
+    loadCreateIdentityFields();
+    renderOwnRequisitionTracker();
+  });
+
+  // Inspect FM-PUR-05 Modal
+  function closeFmModal() {
+    fmPreviewModal?.classList.add('hidden');
+    activeFmReqId = null;
+    document.body.classList.remove('printing-fm-modal');
+  }
+
+  viewFmPur05Btn?.addEventListener('click', () => {
+    const req = getSelectedRequisition();
+    if (!req || !renderFmForm || !fmPreviewContainer) return;
+    activeFmReqId = req.id;
+    renderFmForm(fmPreviewContainer, req);
+    fmPreviewModal?.classList.remove('hidden');
+  });
+
+  closeFmPreviewBtn?.addEventListener('click', closeFmModal);
+  bindSafeBackdropClose(fmPreviewModal, closeFmModal);
+
+  printFmPreviewBtn?.addEventListener('click', () => {
+    document.body.classList.add('printing-fm-modal');
+    window.addEventListener(
+      'afterprint',
+      () => {
+        document.body.classList.remove('printing-fm-modal');
+      },
+      { once: true }
+    );
+    window.print();
+  });
+
+  // BAC Committee Signatory Slots & Live Signature Pads (Inline Card + Modal)
+  function getDefaultSlotKeyForCurrentUser() {
+    const u = resolveCurrentUserObj();
+    const curName = String(u.full_name || '').trim().toUpperCase();
+    const curRole = String(u.role || '').trim().toLowerCase();
+    if (curName.includes('ABDON') || curName.includes('BRIT')) return 'bac_member_1';
+    if (curName.includes('FILOMENO') || curName.includes('TABADA')) return 'bac_member_2';
+    if (curName.includes('HAIDE') || curName.includes('MORANTE')) return 'bac_member_3';
+    if (curName.includes('EDUARDO') || curName.includes('QUILAQUIL') || curRole.includes('vice')) return 'bac_vice_chair';
+    if (curName.includes('GASPANG') || curRole.includes('chair')) return 'bac_chair';
+    if (curRole.includes('member')) return 'bac_member_1';
+    return 'bac_member_1';
+  }
+
+  function getBacSignatorySlots() {
+    return (
+      Store.BAC_ABSTRACT_SIGNATORIES || [
+        { key: 'prepared_by', caption: 'Prepared by:', defaultName: 'ENGR. THOMAS JOHN C. BURERES', defaultRole: 'BAC Secretary' },
+        { key: 'bac_member_1', caption: 'Certified Correct:', defaultName: 'ABDON B. BRIT JR., MPM', defaultRole: 'BAC Member' },
+        { key: 'bac_member_2', caption: '', defaultName: 'FILOMENO TABADA JR.', defaultRole: 'BAC Member' },
+        { key: 'bac_member_3', caption: '', defaultName: 'HAIDE M. MORANTE, CPA', defaultRole: 'BAC Member' },
+        { key: 'bac_vice_chair', caption: '', defaultName: 'EDUARDO QUILAQUIL', defaultRole: 'BAC Vice -Chairperson' },
+        { key: 'bac_chair', caption: '', defaultName: 'ENGR. DENNIS J. GASPANG', defaultRole: 'BAC Chairperson' },
+      ]
+    );
+  }
+
+  function buildSignSlotOptionsHtml(merged) {
+    const slots = getBacSignatorySlots();
+    return slots
+      .map((slot) => {
+        const sig = merged?.signatories?.[slot.key];
+        const signedMark = sig?.signature_data_url ? ' ✓' : '';
+        return `<option value="${escapeHtml(slot.key)}">${escapeHtml(slot.defaultName)} — ${escapeHtml(slot.defaultRole)}${signedMark}</option>`;
+      })
+      .join('');
+  }
+
+  function resolveSignatoryMetaForKey(slotKey) {
+    const key = slotKey || getDefaultSlotKeyForCurrentUser();
+    const slots = getBacSignatorySlots();
+    const slot = slots.find((s) => s.key === key) || slots[0];
+    const req = getSelectedRequisition();
+    const merged = req ? Store.buildMergedBacAbstract(req) : null;
+    const existing = merged?.signatories?.[key];
+    return {
+      key,
+      name: existing?.name || slot?.defaultName || 'ENGR. THOMAS JOHN C. BURERES',
+      roleLabel: existing?.roleLabel || slot?.defaultRole || 'BAC Secretary',
+    };
+  }
+
+  function updateBacInlineSigPreview() {
+    const meta = resolveSignatoryMetaForKey(getDefaultSlotKeyForCurrentUser());
+    if (bacInlineSignPreviewName) {
+      bacInlineSignPreviewName.textContent = String(meta.name || '').toUpperCase();
+    }
+    if (bacInlineSignPreviewRole) {
+      bacInlineSignPreviewRole.textContent = meta.roleLabel || 'Signature Over Printed Name';
+    }
+    if (bacInlineSignPreviewImg && bacInlineSignPad) {
+      const url = bacInlineSignPad.toDataURL();
+      if (url && !bacInlineSignPad.isEmpty()) {
+        bacInlineSignPreviewImg.src = url;
+        bacInlineSignPreviewImg.classList.remove('hidden');
+      } else {
+        bacInlineSignPreviewImg.removeAttribute('src');
+        bacInlineSignPreviewImg.classList.add('hidden');
+      }
+    }
+  }
+
+  function ensureBacInlineSignPad() {
+    if (!bacInlineSignCanvas || !bacBottomSigSection) return;
+    if (!bacInlineSignPad) {
+      bacInlineSignPad = createLivePad(bacInlineSignCanvas, updateBacInlineSigPreview);
+    } else {
+      bacInlineSignPad.resize();
+    }
+    updateBacInlineSigPreview();
+  }
+
+  window.addEventListener('resize', () => {
+    bacInlineSignPad?.resize();
+    approverReqSigPad?.resize();
+  });
+
+  clearBacInlineSignBtn?.addEventListener('click', () => {
+    hideBanner(bacInlineSigBanner);
+    bacInlineSignPad?.clear();
+    updateBacInlineSigPreview();
+  });
+
+  submitBacInlineSignBtn?.addEventListener('click', async () => {
+    hideBanner(bacInlineSigBanner);
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the BAC Abstract' })
+    ) {
+      return;
+    }
+    const req = getSelectedRequisition();
+    if (!req) return;
+    if (!bacInlineSignPad || bacInlineSignPad.isEmpty()) {
+      showBanner(bacInlineSigBanner, 'Please draw your signature first before submitting.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(bacInlineSignPad, {
+        lockKey: 'bac_inline_sign',
+        buttonEl: submitBacInlineSignBtn,
+        onMismatch: (msg) => showBanner(bacInlineSigBanner, msg, true),
+      }))
+    ) {
+      return;
+    }
+
+    const patch = collectBacInlinePatch() || {};
+    const meta = resolveSignatoryMetaForKey(getDefaultSlotKeyForCurrentUser());
+    const signatureDataUrl = bacInlineSignPad.toDataURL();
+    const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
+
+    patch.abstractSignatories = {
+      [meta.key]: {
+        key: meta.key,
+        name: meta.name,
+        roleLabel: meta.roleLabel,
+        signature_data_url: signatureDataUrl,
+        signed_at: nowLabel,
+      },
+    };
+
+    Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    bacInlineSignPad.clear();
+    renderWorkspace();
+    showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
+  });
+
+  function populateSignSlotOptions(preferredKey) {
+    if (!bacSignSlotSelect) return;
+    const req = getSelectedRequisition();
+    const merged = req ? Store.buildMergedBacAbstract(req) : null;
+    const slots = getBacSignatorySlots();
+    bacSignSlotSelect.innerHTML = buildSignSlotOptionsHtml(merged);
+
+    if (preferredKey && slots.some((s) => s.key === preferredKey)) {
+      bacSignSlotSelect.value = preferredKey;
+    } else {
+      bacSignSlotSelect.value = getDefaultSlotKeyForCurrentUser();
+    }
+  }
+
+  function resolveSelectedSignatoryMeta() {
+    return resolveSignatoryMetaForKey(bacSignSlotSelect?.value);
+  }
+
+  function updateLiveSigPreview() {
+    const meta = resolveSelectedSignatoryMeta();
+    if (liveSignPreviewName) {
+      liveSignPreviewName.textContent = String(meta.name || '').toUpperCase();
+    }
+    if (liveSignPreviewRole) {
+      liveSignPreviewRole.textContent = meta.roleLabel || 'Signature Over Printed Name';
+    }
+    if (liveSignPreviewImg && liveSignPad) {
+      const url = liveSignPad.toDataURL();
+      if (url && !liveSignPad.isEmpty()) {
+        liveSignPreviewImg.src = url;
+        liveSignPreviewImg.classList.remove('hidden');
+      } else {
+        liveSignPreviewImg.removeAttribute('src');
+        liveSignPreviewImg.classList.add('hidden');
+      }
+    }
+  }
+
+  function ensureLiveSignPad() {
+    if (!liveSignCanvas) return;
+    if (!liveSignPad) {
+      liveSignPad = createLivePad(liveSignCanvas, updateLiveSigPreview);
+    }
+    liveSignPad.clear();
+    updateLiveSigPreview();
+  }
+
+  function closeLiveSignModal() {
+    liveSignModal?.classList.add('hidden');
+    hideBanner(liveSignMessage);
+  }
+
+  function openBacSignModal(preferredKey) {
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the BAC Abstract' })
+    ) {
+      return;
+    }
+    const req = getSelectedRequisition();
+    if (!req) return;
+    hideBanner(liveSignMessage);
+    populateSignSlotOptions(preferredKey);
+    liveSignModal?.classList.remove('hidden');
+    requestAnimationFrame(() => ensureLiveSignPad());
+  }
+
+  openBacSignBtn?.addEventListener('click', () => openBacSignModal('prepared_by'));
+
+  bacSignSlotSelect?.addEventListener('change', () => {
+    liveSignPad?.clear();
+    updateLiveSigPreview();
+  });
+
+  clearLiveSigBtn?.addEventListener('click', () => {
+    hideBanner(liveSignMessage);
+    liveSignPad?.clear();
+    updateLiveSigPreview();
+  });
+
+  cancelLiveSigBtn?.addEventListener('click', closeLiveSignModal);
+  bindSafeBackdropClose(liveSignModal, closeLiveSignModal);
+
+  confirmLiveSigBtn?.addEventListener('click', async () => {
+    const req = getSelectedRequisition();
+    if (!req) return;
+    if (!liveSignPad || liveSignPad.isEmpty()) {
+      showBanner(liveSignMessage, 'Please draw a signature first before confirming.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+      !(await Store.verifyPadSignatureMatch(liveSignPad, {
+        lockKey: 'bac_modal_sign',
+        buttonEl: confirmLiveSigBtn,
+        onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
+      }))
+    ) {
+      return;
+    }
+
+    const patch = collectBacInlinePatch() || {};
+    const meta = resolveSelectedSignatoryMeta();
+    const signatureDataUrl = liveSignPad.toDataURL();
+    const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
+
+    patch.abstractSignatories = {
+      [meta.key]: {
+        key: meta.key,
+        name: meta.name,
+        roleLabel: meta.roleLabel,
+        signature_data_url: signatureDataUrl,
+        signed_at: nowLabel,
+      },
+    };
+
+    Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    closeLiveSignModal();
+    renderWorkspace();
+    showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);
+  });
+
+  // Live Cross-Tab & Same-Tab Store Sync
+  Store.subscribeToStorage?.(() => {
+    renderWorkspace({ checkNewArrival: true, preserveInlineFocus: true });
+  });
+
+  // Initial URL deep-link support
+  const urlParams = new URLSearchParams(window.location.search || '');
+  const refParam = urlParams.get('ref');
+  const viewParam = urlParams.get('view');
+  if (refParam) {
+    selectedReqNo = refParam;
+  }
+
+  renderWorkspace();
+  if (viewParam) {
+    switchView(viewParam);
+  } else {
+    switchView('form');
+  }
+})();

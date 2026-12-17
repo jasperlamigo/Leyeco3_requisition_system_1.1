@@ -19,26 +19,105 @@ function getLocalAccounts() {
   }
 }
 
+function isChristmasSeason() {
+  return new Date().getMonth() === 11; // December ONLY
+}
+
+function normalizeThemeChoice(theme) {
+  if (theme === "christmas") {
+    return isChristmasSeason() ? "christmas" : "light";
+  }
+  return theme === "dark" ? "dark" : "light";
+}
+
+function getNextTheme(currentTheme) {
+  const cur = normalizeThemeChoice(currentTheme);
+  if (cur === "light") return "dark";
+  if (cur === "dark") return isChristmasSeason() ? "christmas" : "light";
+  return "light";
+}
+
+function syncAuthChristmasDecorations(enabled) {
+  const existingSnow = document.getElementById("leyecoChristmasSnow");
+  const existingLights = document.getElementById("leyecoChristmasLights");
+  if (!enabled) {
+    existingSnow?.remove?.();
+    existingLights?.remove?.();
+    return;
+  }
+  if (!existingSnow && document.body) {
+    const snowLayer = document.createElement("div");
+    snowLayer.id = "leyecoChristmasSnow";
+    snowLayer.className = "christmas-snow-layer no-print";
+    snowLayer.setAttribute("aria-hidden", "true");
+    const glyphs = ["❄", "❅", "•", "❄", "•"];
+    for (let i = 0; i < 20; i++) {
+      const flake = document.createElement("span");
+      flake.className = "xmas-flake";
+      flake.textContent = glyphs[i % glyphs.length];
+      flake.style.left = `${((i * 4.9 + 1.5) % 97).toFixed(1)}%`;
+      flake.style.fontSize = `${(0.58 + (i % 4) * 0.16).toFixed(2)}rem`;
+      flake.style.opacity = `${(0.24 + (i % 5) * 0.08).toFixed(2)}`;
+      flake.style.animationDuration = `${(10 + (i % 7) * 1.6).toFixed(1)}s`;
+      flake.style.animationDelay = `-${((i * 1.35) % 14).toFixed(2)}s`;
+      snowLayer.appendChild(flake);
+    }
+    document.body.appendChild(snowLayer);
+  }
+  const topbar = document.querySelector("header.topbar");
+  if (!existingLights && topbar) {
+    const lightsBar = document.createElement("div");
+    lightsBar.id = "leyecoChristmasLights";
+    lightsBar.className = "christmas-lights-bar no-print";
+    lightsBar.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 18; i++) {
+      const bulb = document.createElement("span");
+      bulb.className = "xmas-bulb";
+      lightsBar.appendChild(bulb);
+    }
+    topbar.appendChild(lightsBar);
+  }
+}
+
 function applyTheme(theme) {
-  htmlEl.setAttribute("data-theme", theme);
-  localStorage.setItem("leyeco_theme", theme);
+  const normalized = normalizeThemeChoice(theme);
+  const isChristmas = normalized === "christmas";
+  const baseMode = isChristmas || normalized === "dark" ? "dark" : "light";
+
+  htmlEl.setAttribute("data-theme", baseMode);
+  document.body?.setAttribute("data-theme", baseMode);
+  if (isChristmas) {
+    htmlEl.setAttribute("data-seasonal-theme", "christmas");
+    document.body?.setAttribute("data-seasonal-theme", "christmas");
+  } else {
+    htmlEl.removeAttribute?.("data-seasonal-theme");
+    document.body?.removeAttribute?.("data-seasonal-theme");
+  }
+  localStorage.setItem("leyeco_theme", normalized);
+  localStorage.setItem("theme", normalized);
+  syncAuthChristmasDecorations(isChristmas);
+
+  const nextTheme = getNextTheme(normalized);
   if (themeIcon) {
-    themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
+    themeIcon.textContent = nextTheme === "christmas" ? "🎄" : nextTheme === "dark" ? "🌙" : "☀️";
   }
   if (themeToggleBtn) {
-    const label = theme === "dark" ? "Light Mode" : "Dark Mode";
+    const label = nextTheme === "christmas" ? "Christmas Theme" : nextTheme === "dark" ? "Dark Mode" : "Light Mode";
     themeToggleBtn.setAttribute("aria-label", label);
     themeToggleBtn.setAttribute("title", label);
   }
 }
 
-applyTheme(localStorage.getItem("leyeco_theme") || "light");
+applyTheme(localStorage.getItem("leyeco_theme") || localStorage.getItem("theme") || "light");
 
 if (themeToggleBtn && !themeToggleBtn.dataset.bound) {
   themeToggleBtn.dataset.bound = "1";
   themeToggleBtn.addEventListener("click", () => {
-    const current = htmlEl.getAttribute("data-theme");
-    applyTheme(current === "light" ? "dark" : "light");
+    const current =
+      htmlEl.getAttribute("data-seasonal-theme") === "christmas"
+        ? "christmas"
+        : htmlEl.getAttribute("data-theme") || "light";
+    applyTheme(getNextTheme(current));
   });
 }
 
@@ -71,15 +150,40 @@ document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () =>
 });
 
 const authMessage = document.getElementById("authMessage");
+let authMessageTimer = null;
+
+if (authMessage && !authMessage.dataset.toastBound) {
+  authMessage.dataset.toastBound = "1";
+  authMessage.setAttribute("title", "Click to dismiss");
+  if (document.body && authMessage.parentElement !== document.body) {
+    document.body.appendChild?.(authMessage);
+  }
+  authMessage.addEventListener("click", () => {
+    clearTimeout(authMessageTimer);
+    authMessage.classList.add("hidden");
+  });
+}
+
+function hideAuthMessage() {
+  if (!authMessage) return;
+  clearTimeout(authMessageTimer);
+  authMessage.classList.add("hidden");
+  authMessage.classList.remove("error", "success");
+  authMessage.textContent = "";
+}
 
 function showAuthMessage(text, isError = false) {
   if (!authMessage) return;
+  if (document.body && authMessage.parentElement !== document.body) {
+    document.body.appendChild?.(authMessage);
+  }
   authMessage.textContent = text;
-  authMessage.style.borderColor = isError ? "#ef4444" : "var(--primary)";
-  authMessage.style.background = isError
-    ? "rgba(239, 68, 68, 0.14)"
-    : "rgba(29, 78, 216, 0.12)";
-  authMessage.classList.remove("hidden");
+  authMessage.classList.remove("hidden", "error", "success");
+  authMessage.classList.add(isError ? "error" : "success");
+  clearTimeout(authMessageTimer);
+  authMessageTimer = setTimeout(() => {
+    authMessage.classList.add("hidden");
+  }, isError ? 6000 : 4200);
 }
 
 function getRedirectForRole(role) {
@@ -103,12 +207,20 @@ function getRedirectForRole(role) {
     return "../approvals/general_manager.html";
   }
   if (
+    normalized === "bac" ||
+    normalized === "bac member" ||
+    normalized === "bac member 2" ||
+    normalized === "bac vice-chairperson" ||
+    normalized === "bac vice -chairperson" ||
+    normalized === "bac chairperson"
+  ) {
+    return "../bac/abstract.html";
+  }
+  if (
     normalized === "canvasing" ||
     normalized === "canvassing" ||
     normalized === "canvasser" ||
     normalized === "bac secretary" ||
-    normalized === "bac member" ||
-    normalized === "bac chairperson" ||
     normalized === "purchaser"
   ) {
     return "../bac/canvassing.html";
@@ -164,30 +276,85 @@ function recordLoginHistory(user) {
 
 function completeLogin(user) {
   recordLoginHistory(user);
+  if (user && (user.provider === "Google" || user.authSource === "local_offline" || !user.dbBacked)) {
+    window.LeyecoData?.fetch?.("auth/record_login_event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        full_name: user.full_name || user.name || "",
+        email: user.email || "",
+        role: user.role || "",
+        department: user.department || "",
+        method: user.provider || "Credentials",
+        status: "Success",
+      }),
+    }).catch(() => {});
+  }
+  const loginSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const sessionUser = Object.assign({}, user, { loginSessionId });
+  try {
+    sessionStorage.removeItem("leyeco_sig_verified_session");
+    sessionStorage.removeItem("leyeco_session_login_sig_v1");
+    sessionStorage.setItem("leyeco_sig_gate_pending", loginSessionId);
+  } catch (e) {
+    // ignore
+  }
   try {
     const avMap = JSON.parse(localStorage.getItem("leyeco_avatars_v1") || "{}");
-    const emailKey = user.email ? `email:${user.email.toLowerCase()}` : null;
-    if (user.avatarDataUrl) {
+    const emailKey = sessionUser.email ? `email:${sessionUser.email.toLowerCase()}` : null;
+    if (sessionUser.avatarDataUrl) {
       if (emailKey) {
-        avMap[emailKey] = user.avatarDataUrl;
-      } else if (user.role) {
-        avMap[`role:${user.role.toLowerCase()}`] = user.avatarDataUrl;
+        avMap[emailKey] = sessionUser.avatarDataUrl;
+      } else if (sessionUser.role) {
+        avMap[`role:${sessionUser.role.toLowerCase()}`] = sessionUser.avatarDataUrl;
       }
       localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
-    } else if (user.avatarDataUrl === null && emailKey && avMap[emailKey]) {
+    } else if (sessionUser.avatarDataUrl === null && emailKey && avMap[emailKey]) {
       delete avMap[emailKey];
       localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
     }
   } catch (e) {
     // ignore
   }
-  localStorage.setItem("leyeco_current_user", JSON.stringify(user));
-  localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(user));
-  const displayName = user.full_name || user.name || user.email;
-  showAuthMessage(`Welcome, ${displayName} (${user.role}). Redirecting...`);
+  localStorage.setItem("leyeco_current_user", JSON.stringify(sessionUser));
+  localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(sessionUser));
+  const displayName = sessionUser.full_name || sessionUser.name || sessionUser.email;
+  const targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
+  const emailPortalUrl = `/html/${String(targetRedirect || "").replace(/^\.\.\//, "")}`;
+  hideAuthMessage();
+
+  if (sessionUser.email && typeof fetch === "function") {
+    try {
+      fetch("/api/notifications/email", {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "LeyecoApp",
+        },
+        body: JSON.stringify({
+          to: [sessionUser.email],
+          title: `Welcome, ${displayName}!`,
+          message: `Welcome back to the LEYECO III Requisition System, ${displayName} (${sessionUser.role}). You have successfully signed in${sessionUser.provider ? ` using ${sessionUser.provider}` : ""}.`,
+          ref: sessionUser.email,
+          stage: `${sessionUser.role} Portal`,
+          actions: [
+            {
+              label: "Open Portal",
+              url: emailPortalUrl,
+              variant: "primary",
+            },
+          ],
+        }),
+      }).catch(() => {});
+    } catch (e) {
+      // ignore offline email dispatch errors
+    }
+  }
+
   setTimeout(() => {
-    window.location.href = user.redirect || getRedirectForRole(user.role);
-  }, 450);
+    window.location.href = targetRedirect;
+  }, 150);
 }
 
 // Show redirect prompt if redirected by Session Guard
@@ -197,6 +364,8 @@ function completeLogin(user) {
     const authReason = params.get("auth");
     if (authReason === "required") {
       showAuthMessage("Please sign in with an authorized account to access that portal.", true);
+    } else if (authReason === "sig_required") {
+      showAuthMessage("Signature required. Please sign in and draw your signature to enter your portal.", true);
     } else if (authReason === "expired") {
       showAuthMessage("Your session expired or ended. Please sign in again.", true);
     }
@@ -295,16 +464,17 @@ async function renderQuickViewAccounts() {
     "approver",
     "warehouse head",
     "warehouse section head",
-    "warehousecheck",
     "budget officer",
     "budget",
     "auditor",
     "internal auditor",
     "general manager",
     "gm",
-    "canvasing",
-    "canvassing",
-    "canvasser",
+    "bac secretary",
+    "bac member",
+    "bac vice-chairperson",
+    "bac vice -chairperson",
+    "bac chairperson",
   ]);
 
   const filteredAccounts = activeAccounts.filter((acc) =>
@@ -389,7 +559,6 @@ demoAccountsGrid?.addEventListener("click", (e) => {
   }
   quickViewModal?.classList.add("hidden");
   document.getElementById("loginPassword")?.focus();
-  showAuthMessage(`Filled email ${pill.dataset.fillEmail} — enter your password to sign in.`);
 });
 
 const loginForm = document.getElementById("loginForm");
@@ -457,6 +626,7 @@ if (loginEmailInput && forgotPasswordLink) {
 if (loginForm) {
   loginForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    hideAuthMessage();
     const email = document.getElementById("loginEmail").value.trim();
     const password = document.getElementById("loginPassword").value;
     const submitBtn = loginForm.querySelector('button[type="submit"]');
@@ -493,7 +663,7 @@ if (loginForm) {
             return;
           }
         }
-        showAuthMessage(data.error || "Sign in failed.", true);
+        hideAuthMessage();
         return;
       }
 
@@ -502,14 +672,14 @@ if (loginForm) {
       if (localAttempt.ok) {
         completeLogin(Object.assign({}, localAttempt.user, { authSource: "local_offline" }));
       } else {
-        showAuthMessage(localAttempt.error, true);
+        hideAuthMessage();
       }
     } catch (err) {
       const localAttempt = tryLocalLogin(email, password);
       if (localAttempt.ok) {
         completeLogin(Object.assign({}, localAttempt.user, { authSource: "local_offline" }));
       } else {
-        showAuthMessage(localAttempt.error, true);
+        hideAuthMessage();
       }
     } finally {
       if (submitBtn) {
@@ -598,7 +768,7 @@ async function handleGoogleAccessToken(accessToken) {
         return;
       }
       if (res.status < 500) {
-        showAuthMessage(data.error || "Google sign-in failed.", true);
+        hideAuthMessage();
         return;
       }
     }
@@ -608,7 +778,7 @@ async function handleGoogleAccessToken(accessToken) {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (!gRes.ok) {
-      showAuthMessage("Unable to verify your Google / Gmail account.", true);
+      hideAuthMessage();
       return;
     }
     const profile = await gRes.json();
@@ -616,10 +786,10 @@ async function handleGoogleAccessToken(accessToken) {
     if (offlineAttempt.ok) {
       completeLogin(offlineAttempt.user);
     } else {
-      showAuthMessage(offlineAttempt.error, true);
+      hideAuthMessage();
     }
   } catch (err) {
-    showAuthMessage("Google sign-in failed. Please check your connection and try again.", true);
+    hideAuthMessage();
   } finally {
     setGoogleButtonBusy(activeGoogleBtn, false);
     activeGoogleBtn = null;
@@ -635,9 +805,9 @@ document.addEventListener("keydown", (e) => {
 const googleSignInBtn = document.getElementById("googleSignInBtn");
 if (googleSignInBtn) {
   googleSignInBtn.addEventListener("click", async () => {
+    hideAuthMessage();
     const sdk = window.LeyecoFirebaseSDK;
     if (!sdk || typeof sdk.signInWithGoogle !== "function") {
-      showAuthMessage("Firebase Google Sign-In is still initializing. Please try again in a moment.", true);
       return;
     }
     setGoogleButtonBusy(googleSignInBtn, true);
@@ -651,18 +821,13 @@ if (googleSignInBtn) {
             redirect: res.redirect,
           })
         );
+      } else if (res?.isNewPending && res?.error) {
+        showAuthMessage(res.error, false);
       } else {
-        showAuthMessage(res?.error || "Google sign-in failed.", !res?.isNewPending);
+        hideAuthMessage();
       }
     } catch (err) {
-      const code = err?.code || "";
-      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        // User closed popup intentionally
-      } else if (code === "auth/popup-blocked") {
-        showAuthMessage("Popup was blocked by your browser. Please allow popups and try again.", true);
-      } else {
-        showAuthMessage(err?.message || "Google sign-in failed. Please try again.", true);
-      }
+      hideAuthMessage();
     } finally {
       setGoogleButtonBusy(googleSignInBtn, false);
     }

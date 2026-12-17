@@ -51,6 +51,10 @@ const ROLE_TO_PROFILE_SLUG = Object.freeze({
   Canvasing: 'bac_secretary',
   Canvassing: 'bac_secretary',
   Canvasser: 'bac_secretary',
+  'BAC Member': 'bac_member',
+  'BAC Vice-Chairperson': 'bac_vice_chairperson',
+  'BAC Vice -Chairperson': 'bac_vice_chairperson',
+  'BAC Chairperson': 'bac_chairperson',
   'BAC Secretary': 'bac_secretary',
 });
 
@@ -65,6 +69,10 @@ const CANONICAL_ROLE_KEY = Object.freeze({
   Canvasing: 'BAC Secretary',
   Canvassing: 'BAC Secretary',
   Canvasser: 'BAC Secretary',
+  'BAC Member': 'BAC Member',
+  'BAC Vice-Chairperson': 'BAC Vice-Chairperson',
+  'BAC Vice -Chairperson': 'BAC Vice-Chairperson',
+  'BAC Chairperson': 'BAC Chairperson',
   'BAC Secretary': 'BAC Secretary',
 });
 
@@ -90,6 +98,10 @@ const VALID_ROLES = new Set([
   'Canvasing',
   'Canvassing',
   'Canvasser',
+  'BAC Member',
+  'BAC Vice-Chairperson',
+  'BAC Vice -Chairperson',
+  'BAC Chairperson',
   'BAC Secretary',
   'Admin',
 ]);
@@ -107,6 +119,10 @@ const VALID_SECONDARY_ROLES = new Set([
   'Canvasing',
   'Canvassing',
   'Canvasser',
+  'BAC Member',
+  'BAC Vice-Chairperson',
+  'BAC Vice -Chairperson',
+  'BAC Chairperson',
   'BAC Secretary',
 ]);
 
@@ -182,6 +198,10 @@ function isApproverRoleName(roleVal) {
     'Canvasing',
     'Canvassing',
     'Canvasser',
+    'BAC Member',
+    'BAC Vice-Chairperson',
+    'BAC Vice -Chairperson',
+    'BAC Chairperson',
     'BAC Secretary',
     'Admin',
   ].includes(r);
@@ -312,12 +332,20 @@ function getRoleRedirect(role) {
   if (norm === 'internal auditor' || norm === 'auditor') return '../approvals/auditor.html';
   if (norm === 'general manager' || norm === 'gm') return '../approvals/general_manager.html';
   if (
+    norm === 'bac' ||
+    norm === 'bac member' ||
+    norm === 'bac member 2' ||
+    norm === 'bac vice-chairperson' ||
+    norm === 'bac vice -chairperson' ||
+    norm === 'bac chairperson'
+  ) {
+    return '../bac/abstract.html';
+  }
+  if (
     norm === 'canvasing' ||
     norm === 'canvassing' ||
     norm === 'canvasser' ||
     norm === 'bac secretary' ||
-    norm === 'bac member' ||
-    norm === 'bac chairperson' ||
     norm === 'purchaser'
   ) {
     return '../bac/canvassing.html';
@@ -538,6 +566,7 @@ async function signInWithGoogle() {
         handleFirestoreError(err, OperationType.CREATE, adminPath);
       }
     }
+    markCloudAdminExists().catch(() => {});
 
     if (!userSnap.exists()) {
       const adminUserDoc = {
@@ -757,6 +786,7 @@ async function adminUpdateUser(uid, patch) {
           createdAt: serverTimestamp(),
         });
       }
+      await markCloudAdminExists();
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, adminPath);
     }
@@ -1340,6 +1370,300 @@ async function savePurchaseOrder(po) {
   return false;
 }
 
+const VALID_BAC_ABSTRACT_STATUS_LIST = [
+  'Abstract Draft',
+  'In Canvassing',
+  'Awarded',
+  'Completed',
+];
+
+const VALID_BAC_SIGNATORY_KEYS = [
+  'prepared_by',
+  'bac_member_1',
+  'bac_member_2',
+  'bac_member_3',
+  'bac_vice_chair',
+  'bac_chair',
+];
+
+function buildBacAbstractDocId(reqNo, fallbackId = null) {
+  const clean = String(reqNo || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (clean) return `aoc_${clean}`.slice(0, 120);
+  return `aoc_${Math.max(1, Number(fallbackId) || Date.now())}`;
+}
+
+function normalizeBacAbstractStatus(status) {
+  const raw = String(status || '').trim();
+  if (VALID_BAC_ABSTRACT_STATUS_LIST.includes(raw)) return raw;
+  return 'Abstract Draft';
+}
+
+function sanitizeBacSuppliers(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 6).map((s) => {
+    const src = s && typeof s === 'object' ? s : {};
+    return {
+      name: safeStr(src.name || '', 160),
+      address: safeStr(src.address || '', 240),
+    };
+  });
+}
+
+function sanitizeBacQuoteMatrix(matrix) {
+  const out = {};
+  if (!matrix || typeof matrix !== 'object') return out;
+  Object.keys(matrix).slice(0, 60).forEach((itemKey) => {
+    const cleanRowKey = String(itemKey).replace(/[^0-9a-zA-Z_-]/g, '').slice(0, 20);
+    const rowSrc = matrix[itemKey];
+    if (!cleanRowKey || !rowSrc || typeof rowSrc !== 'object') return;
+    const rowOut = {};
+    Object.keys(rowSrc).slice(0, 8).forEach((supKey) => {
+      const cleanSupKey = String(supKey).replace(/[^0-9a-zA-Z_-]/g, '').slice(0, 12);
+      const cell = rowSrc[supKey];
+      if (!cleanSupKey || !cell || typeof cell !== 'object') return;
+      const rawPrice = cell.unitPrice;
+      let priceVal = '';
+      if (rawPrice !== '' && rawPrice !== undefined && rawPrice !== null) {
+        const n = Number(rawPrice);
+        priceVal = Number.isFinite(n) ? n : '';
+      }
+      rowOut[cleanSupKey] = {
+        unitPrice: priceVal,
+        brand: safeStr(cell.brand || '', 120),
+        isWinner: Boolean(cell.isWinner),
+      };
+    });
+    out[cleanRowKey] = rowOut;
+  });
+  return out;
+}
+
+function sanitizeBacSignatories(sigs) {
+  const out = {};
+  if (!sigs || typeof sigs !== 'object') return out;
+  VALID_BAC_SIGNATORY_KEYS.forEach((slotKey) => {
+    const src = sigs[slotKey];
+    if (!src || typeof src !== 'object') return;
+    const sigUrl = src.signature_data_url ? safeStr(src.signature_data_url, 250000) : '';
+    const name = safeStr(src.name || '', 120);
+    const roleLabel = safeStr(src.roleLabel || '', 80);
+    const signedAt = src.signed_at ? safeStr(src.signed_at, 64) : '';
+    if (!sigUrl && !name && !roleLabel && !signedAt) return;
+    out[slotKey] = {
+      name,
+      roleLabel,
+      signature_data_url: sigUrl,
+      signed_at: signedAt,
+    };
+  });
+  return out;
+}
+
+function sanitizeBacQuotations(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 20).map((q) => {
+    const src = q && typeof q === 'object' ? q : {};
+    const total = Number(src.totalAmount);
+    return {
+      supplier: safeStr(src.supplier || '', 160),
+      brand: safeStr(src.brand || '', 120),
+      totalAmount: Number.isFinite(total) ? total : 0,
+      isWinner: Boolean(src.isWinner),
+    };
+  });
+}
+
+function mapBacAbstractDocToApp(d) {
+  const rawSigs = d.abstractSignatories && typeof d.abstractSignatories === 'object' ? d.abstractSignatories : {};
+  const mappedSigs = {};
+  VALID_BAC_SIGNATORY_KEYS.forEach((k) => {
+    const s = rawSigs[k];
+    if (!s || typeof s !== 'object') return;
+    mappedSigs[k] = {
+      name: s.name || '',
+      roleLabel: s.roleLabel || '',
+      signature_data_url: s.signature_data_url || null,
+      signed_at: s.signed_at || null,
+    };
+  });
+  return {
+    id: Number(d.numericId) || Date.now(),
+    abstractId: d.abstractId || '',
+    reqNo: d.reqNo || '',
+    reqId: Number(d.reqId) || 0,
+    ownerUid: d.ownerUid || '',
+    reqOwnerUid: d.reqOwnerUid || '',
+    abstractNo: d.abstractNo || '',
+    canvassProposalNo: d.canvassProposalNo || '',
+    rfDate: d.rfDate || '',
+    venue: d.venue || 'LEYECO III MAIN OFFICE',
+    dateOpening: d.dateOpening || '',
+    fundSource: d.fundSource || '',
+    department: d.department || '',
+    purpose: d.purpose || '',
+    status: d.status || 'Abstract Draft',
+    remarks: d.remarks || '',
+    abstractSuppliers: Array.isArray(d.abstractSuppliers) ? d.abstractSuppliers : [],
+    quoteMatrix: d.quoteMatrix && typeof d.quoteMatrix === 'object' ? d.quoteMatrix : {},
+    abstractSignatories: mappedSigs,
+    quotations: Array.isArray(d.quotations) ? d.quotations : [],
+    updatedAt: d.updatedAt?.toDate
+      ? d.updatedAt.toDate().toLocaleString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '',
+  };
+}
+
+async function saveBacAbstract(aoc) {
+  await readyPromise;
+  if (!isSignedInVerified() || !aoc || !aoc.reqNo) return false;
+
+  const numericId = Math.max(1, Number(aoc.id) || Date.now());
+  const abstractId = buildBacAbstractDocId(aoc.reqNo, numericId);
+  const path = `bac_abstracts/${abstractId}`;
+  const docRef = doc(db, 'bac_abstracts', abstractId);
+
+  let existingSnap = null;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    existingSnap = null;
+  }
+
+  const cleanReqOwnerUid = sanitizeOptionalUid(aoc.reqOwnerUid);
+  const cleanFields = {
+    abstractNo: safeStr(aoc.abstractNo || '', 40),
+    canvassProposalNo: safeStr(aoc.canvassProposalNo || '', 40),
+    rfDate: safeStr(aoc.rfDate || '', 40),
+    venue: safeStr(aoc.venue || 'LEYECO III MAIN OFFICE', 200),
+    dateOpening: safeStr(aoc.dateOpening || '', 40),
+    fundSource: safeStr(aoc.fundSource || '', 120),
+    department: safeStr(aoc.department || '', 120),
+    purpose: safeStr(aoc.purpose || '', 1000),
+    status: normalizeBacAbstractStatus(aoc.status),
+    remarks: safeStr(aoc.remarks || '', 2000),
+    abstractSuppliers: sanitizeBacSuppliers(aoc.abstractSuppliers),
+    quoteMatrix: sanitizeBacQuoteMatrix(aoc.quoteMatrix),
+    abstractSignatories: sanitizeBacSignatories(aoc.abstractSignatories),
+    quotations: sanitizeBacQuotations(aoc.quotations),
+  };
+
+  if (!existingSnap || !existingSnap.exists()) {
+    const createPayload = {
+      abstractId,
+      numericId,
+      reqNo: capStr(aoc.reqNo, 40, `RF-${numericId}`),
+      reqId: Math.max(0, Number(aoc.reqId) || 0),
+      ownerUid: auth.currentUser.uid,
+      reqOwnerUid: cleanReqOwnerUid,
+      ...cleanFields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(docRef, createPayload);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    return false;
+  }
+
+  const existingData = existingSnap.data() || {};
+  const updatePayload = {
+    ...cleanFields,
+    updatedAt: serverTimestamp(),
+  };
+  if (!existingData.reqOwnerUid && cleanReqOwnerUid) {
+    updatePayload.reqOwnerUid = cleanReqOwnerUid;
+  }
+
+  try {
+    await updateDoc(docRef, updatePayload);
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return false;
+}
+
+function mapUserSignatureDocToApp(d) {
+  const normEmail = String(d.email || '').trim().toLowerCase();
+  return {
+    uid: d.uid || '',
+    email: normEmail,
+    fullName: d.fullName || '',
+    role: d.role || '',
+    roleKey: d.roleKey || '',
+    department: d.department || '',
+    specimenSignature: d.specimenSignature || null,
+    registeredAt: d.registeredAt || '',
+  };
+}
+
+async function saveUserSignature(sigRecord, { targetUid = null } = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !sigRecord || !sigRecord.specimenSignature) return false;
+
+  const uid = sanitizeOptionalUid(targetUid || sigRecord.uid) || auth.currentUser.uid;
+  if (!uid) return false;
+  const path = `user_signatures/${uid}`;
+  const docRef = doc(db, 'user_signatures', uid);
+
+  let existingSnap = null;
+  try {
+    existingSnap = await getDoc(docRef);
+  } catch (err) {
+    existingSnap = null;
+  }
+
+  const rawEmail = String(sigRecord.email || auth.currentUser.email || '').trim().toLowerCase();
+  const cleanFields = {
+    email: capStr(rawEmail, 200, 'user@leyeco.com'),
+    fullName: capStr(sigRecord.fullName || sigRecord.approverName || 'LEYECO Staff', 120, 'LEYECO Staff'),
+    role: capStr(sigRecord.role || sigRecord.roleKey || 'Requestor', 60, 'Requestor'),
+    roleKey: safeStr(sigRecord.roleKey || sigRecord.role || '', 60),
+    department: safeStr(sigRecord.department || '', 120),
+    specimenSignature: safeStr(sigRecord.specimenSignature, 250000),
+    registeredAt: safeStr(sigRecord.registeredAt || '', 64),
+  };
+  if (!cleanFields.specimenSignature) return false;
+
+  if (!existingSnap || !existingSnap.exists()) {
+    const createPayload = {
+      uid,
+      ...cleanFields,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await setDoc(docRef, createPayload);
+      return true;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    return false;
+  }
+
+  try {
+    await updateDoc(docRef, {
+      ...cleanFields,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return false;
+}
+
 async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
   const colRef = collection(db, 'notifications');
   if (isAdmin) {
@@ -1480,14 +1804,49 @@ async function fetchCloudState(activeUser) {
     handleFirestoreError(err, OperationType.LIST, 'purchase_orders');
   }
 
-  // 6. Notifications
+  // 6. BAC Abstracts / AOC (Role-scoped QAP)
+  let aocs = [];
+  try {
+    const aocQuery = isAdmin
+      ? query(collection(db, 'bac_abstracts'), limit(60))
+      : isApprover
+        ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(60))
+        : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(60));
+    const aocSnap = await getDocs(aocQuery);
+    aocs = aocSnap.docs
+      .map((d) => mapBacAbstractDocToApp(d.data()))
+      .sort((a, b) => Number(b.id) - Number(a.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'bac_abstracts');
+  }
+
+  // 7. Per-User Registered Signatures (Strict PII isolation: Admin gets all, Staff gets own only)
+  const userSignatures = {};
+  try {
+    const uSigQuery = isAdmin
+      ? query(collection(db, 'user_signatures'), limit(100))
+      : query(collection(db, 'user_signatures'), where('uid', '==', uid), limit(5));
+    const uSigSnap = await getDocs(uSigQuery);
+    uSigSnap.docs.forEach((d) => {
+      const mapped = mapUserSignatureDocToApp(d.data());
+      if (mapped.email) {
+        userSignatures[mapped.email] = mapped;
+      }
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'user_signatures');
+  }
+
+  // 8. Notifications
   const notifications = await fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin);
 
   return {
     success: true,
     driver: 'firebase-cloud',
     profiles: Object.keys(profilesMap).length ? profilesMap : null,
+    userSignatures: Object.keys(userSignatures).length ? userSignatures : null,
     requisitions,
+    aocs,
     purchaseOrders,
     changeRequests,
     sigHistory,
@@ -1560,6 +1919,49 @@ function startLiveSync(activeUser, onUpdate) {
     }
   );
   activeUnsubscribers.push(unsubPos);
+
+  const aocQuery = isAdmin
+    ? query(collection(db, 'bac_abstracts'), limit(60))
+    : isApprover
+      ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(60))
+      : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(60));
+
+  const unsubAocs = onSnapshot(
+    aocQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapBacAbstractDocToApp(d.data()))
+        .sort((a, b) => Number(b.id) - Number(a.id));
+      onUpdate({ aocs: list });
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'bac_abstracts');
+    }
+  );
+  activeUnsubscribers.push(unsubAocs);
+
+  const uSigQuery = isAdmin
+    ? query(collection(db, 'user_signatures'), limit(100))
+    : query(collection(db, 'user_signatures'), where('uid', '==', uid), limit(5));
+
+  const unsubUserSigs = onSnapshot(
+    uSigQuery,
+    (snap) => {
+      if (snap.empty) return;
+      const sigMap = {};
+      snap.docs.forEach((d) => {
+        const mapped = mapUserSignatureDocToApp(d.data());
+        if (mapped.email) sigMap[mapped.email] = mapped;
+      });
+      if (Object.keys(sigMap).length) {
+        onUpdate({ userSignatures: sigMap });
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'user_signatures');
+    }
+  );
+  activeUnsubscribers.push(unsubUserSigs);
 
   const profQuery = query(
     collection(db, 'approver_profiles'),
@@ -1678,6 +2080,35 @@ function startLiveSync(activeUser, onUpdate) {
   return stopLiveSync;
 }
 
+async function getAdminBootstrapStatus() {
+  try {
+    await readyPromise;
+    if (!db) return { known: false, adminExists: false };
+    const snap = await getDocFromServer(doc(db, 'system_meta', 'admin_status'));
+    if (!snap.exists()) {
+      return { known: true, adminExists: false };
+    }
+    const data = snap.data();
+    return { known: true, adminExists: Boolean(data && data.adminExists === true) };
+  } catch (err) {
+    return { known: false, adminExists: false };
+  }
+}
+
+async function markCloudAdminExists() {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified()) return false;
+    await setDoc(doc(db, 'system_meta', 'admin_status'), {
+      adminExists: true,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
 const readyPromise = initFirebaseSdk().catch((err) => {
   console.error('Firebase SDK initialization error:', err);
   authReady = true;
@@ -1699,7 +2130,9 @@ window.LeyecoFirebaseSDK = {
   updateOwnProfile,
   deleteOwnUser,
   upsertApproverProfile,
+  saveUserSignature,
   saveRequisition,
+  saveBacAbstract,
   savePurchaseOrder,
   createSignatureChangeRequest,
   reviewSignatureChangeRequest,
@@ -1710,4 +2143,6 @@ window.LeyecoFirebaseSDK = {
   fetchCloudState,
   startLiveSync,
   stopLiveSync,
+  getAdminBootstrapStatus,
+  markCloudAdminExists,
 };

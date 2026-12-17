@@ -7,6 +7,11 @@
   max-width: 1120px;
 }
 
+a.bac-cross-nav-tab {
+  text-decoration: none;
+  color: inherit;
+}
+
 .canvass-main {
   max-width: 1080px;
   margin: 0 auto;
@@ -80,15 +85,13 @@
 .po-save-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  color: #15803d;
-  background: rgba(22, 163, 74, 0.12);
-  border: 1px solid rgba(22, 163, 74, 0.24);
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: #16a34a;
   opacity: 0;
   transform: translateY(2px);
   pointer-events: none;
@@ -103,8 +106,6 @@
 
 [data-theme="dark"] .po-save-pill {
   color: #4ade80;
-  background: rgba(74, 222, 128, 0.14);
-  border-color: rgba(74, 222, 128, 0.3);
 }
 
 .canvass-icon-amber {
@@ -189,9 +190,54 @@
 }
 
 /* Clean Print Mode */
+.bac-inline-sig-panel {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.bac-inline-sig-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.po-signer-chip {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+
+.bac-inline-sig-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.bac-inline-submit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 0.48rem 0.85rem;
+  border-radius: 12px;
+}
+
 @page {
   size: auto;
-  margin: 0;
+  margin: 0.28in 0.3in;
   @top-left { content: none; }
   @top-center { content: none; }
   @top-right { content: none; }
@@ -205,11 +251,7 @@
   body {
     background: #ffffff !important;
     margin: 0 !important;
-  }
-
-  body {
-    padding: 0.35in !important;
-    box-sizing: border-box !important;
+    padding: 0 !important;
   }
 
   .bg-orb,

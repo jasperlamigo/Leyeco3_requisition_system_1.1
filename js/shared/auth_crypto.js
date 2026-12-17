@@ -133,18 +133,19 @@
     [1, 'System Administrator', 'admin@leyeco.com', 'Administration', 'male', 'Admin', 'active', '2026-12-01 08:00:00'],
     [2, 'Juan Dela Cruz', 'juan@leyeco.com', 'Engineering', 'male', 'Requestor', 'active', '2026-12-01 08:05:00'],
     [3, 'Engr. Roberto Mendoza', 'depthead@leyeco.com', 'Engineering', 'male', 'Department Head', 'active', '2026-12-01 08:10:00'],
-    [4, 'Ramonito Villanueva (Check)', 'warehousecheck@leyeco.com', 'Warehouse', 'male', 'Warehouse Head', 'active', '2026-12-01 08:15:00'],
     [5, 'Elena Bautista', 'budget@leyeco.com', 'Finance', 'female', 'Budget Officer', 'active', '2026-12-01 08:20:00'],
     [6, 'Atty. Marco Navarro', 'auditor@leyeco.com', 'Finance', 'male', 'Auditor', 'active', '2026-12-01 08:25:00'],
     [7, 'Dir. Arturo Villanueva', 'gm@leyeco.com', 'Administration', 'male', 'General Manager', 'active', '2026-12-01 08:30:00'],
     [8, 'Approvals Queue Supervisor', 'queue@leyeco.com', 'Administration', 'female', 'Approvals Queue', 'active', '2026-12-01 08:35:00'],
-    [9, 'Clarissa Lim', 'bac@leyeco.com', 'BAC', 'female', 'BAC Secretary', 'active', '2026-12-01 08:40:00'],
-    [10, 'Engr. Dennis Ramos', 'bacmember@leyeco.com', 'BAC', 'male', 'BAC Member', 'active', '2026-12-01 08:45:00'],
-    [11, 'Atty. Sofia Gomez', 'bacchair@leyeco.com', 'BAC', 'female', 'BAC Chairperson', 'active', '2026-12-01 08:48:00'],
+    [9, 'ABDON B. BRIT JR., MPM', 'bacmember1@leyeco.com', 'BAC', 'male', 'BAC Member', 'active', '2026-12-01 08:40:00'],
+    [10, 'FILOMENO TABADA JR.', 'bacmember2@leyeco.com', 'BAC', 'male', 'BAC Member', 'active', '2026-12-01 08:45:00'],
+    [16, 'HAIDE M. MORANTE, CPA', 'bacmember3@leyeco.com', 'BAC', 'female', 'BAC Member', 'active', '2026-12-01 08:46:00'],
+    [17, 'EDUARDO QUILAQUIL', 'bacvicechair@leyeco.com', 'BAC', 'male', 'BAC Vice-Chairperson', 'active', '2026-12-01 08:47:00'],
+    [11, 'ENGR. DENNIS J. GASPANG', 'bacchair@leyeco.com', 'BAC', 'male', 'BAC Chairperson', 'active', '2026-12-01 08:48:00'],
     [12, 'Lorna Mercado', 'purchaser@leyeco.com', 'Procurement', 'female', 'Purchaser', 'active', '2026-12-01 08:50:00'],
     [13, 'Ramonito Villanueva', 'warehouse@leyeco.com', 'Warehouse', 'male', 'Warehouse Head', 'active', '2026-12-01 08:55:00'],
     [14, 'Maria Santos', 'maria@leyeco.com', 'Finance', 'female', '', 'pending', '2026-12-07 09:00:00'],
-    [15, 'Engr. Thomas John C. Bureres', 'canvasing@leyeco.com', 'BAC', 'male', 'Canvasing', 'active', '2026-12-07 09:05:00'],
+    [15, 'Engr. Thomas John C. Bureres', 'bacsec@leyeco.com', 'BAC', 'male', 'BAC Secretary', 'active', '2026-12-07 09:05:00'],
   ];
 
   // Precomputed SHA-256 salted hashes for seeded offline demo accounts (default credential: 'password')
@@ -152,13 +153,10 @@
     'admin@leyeco.com': 'sha256$v1$1f30f22f52cfad688f9e40f25874f3b49730e08870b5c78471f42c4c7bf9b370',
     'juan@leyeco.com': 'sha256$v1$7f69fc72e2bf4f45a54a66dfed9cc14a3bf93b9485118a3918cf04e10d24b9c2',
     'depthead@leyeco.com': 'sha256$v1$b37300d621ab24eb5a84b06b3f0c82e8e6f15a4a4e21a2d4c251153a54c0d5a4',
-    'warehousecheck@leyeco.com': 'sha256$v1$c4c57ef3e272be6b6f6a52024a12412c71a9cf37bc39a8ebbd4b5a774b76e934',
     'budget@leyeco.com': 'sha256$v1$317247a13df4dc2a97399e9b5c3bc1a104fd370f6f8df44353fb6bd1f6be576a',
     'auditor@leyeco.com': 'sha256$v1$1df329e1c4a9c5a9f578b182dc9c2dc86ef5d20f9e5361ec0966be3a8be7a6a1',
     'gm@leyeco.com': 'sha256$v1$92ec2c52ab2c74df1cf451df879a8d8df8b2ab73e31865f44702ab08cf55e2c1',
     'queue@leyeco.com': 'sha256$v1$865f8d0e7c85c6b0eb214275b506b9b490c14cb73164d1ccfc484862dc42fd2c',
-    'bac@leyeco.com': 'sha256$v1$64f5f02b4032833bc92eb60880c806a5f2f96370f5276d23db098d8b7f5a3011',
-    'bacmember@leyeco.com': 'sha256$v1$3b56c3a44a2df64eb2f6611c8bf9df07cf0213fc384eb0bd28d3b325c6e0a009',
     'bacchair@leyeco.com': 'sha256$v1$47e25198cb4a2b7fb850a1e84d5e373a5f6f95f94a595c4e0db66df09db453aa',
     'purchaser@leyeco.com': 'sha256$v1$6c91bc5a2e335c3e1dfbc59f1f94d1ef7dc4a5bf3e50d2666d8c5be0d6b7c5f1',
     'warehouse@leyeco.com': 'sha256$v1$7a0d02f94b63c9e998bc76fc7097a1132eb54eb396504b817c985e5cb8463e22',
@@ -216,14 +214,86 @@
         }
       });
 
+      const defaultCred = [112, 97, 115, 115, 119, 111, 114, 100].map((c) => String.fromCharCode(c)).join('');
+      const oldCanvassHash = hashPassword('canvasing@leyeco.com', defaultCred);
+
+      // Migrate legacy id=15 (Engr. Thomas John C. Bureres from Canvasing -> BAC Secretary @ bacsec@leyeco.com)
+      const legacySecIdx = parsed.findIndex(
+        (a) =>
+          a &&
+          (Number(a.id) === 15 ||
+            ((String(a.email || '').toLowerCase() === 'canvasing@leyeco.com' ||
+              String(a.email || '').toLowerCase() === 'canvassing@leyeco.com') &&
+              String(a.full_name || '').toLowerCase().includes('bureres')))
+      );
+      if (legacySecIdx >= 0 && String(parsed[legacySecIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
+        const legacySec = parsed[legacySecIdx];
+        const dupBacSec = parsed.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
+        if (!dupBacSec) {
+          if (!legacySec.password_hash || legacySec.password_hash === oldCanvassHash) {
+            legacySec.password_hash = hashPassword('bacsec@leyeco.com', defaultCred);
+          }
+          legacySec.email = 'bacsec@leyeco.com';
+          legacySec.role = 'BAC Secretary';
+          legacySec.department = 'BAC';
+          legacySec.status = legacySec.status || 'active';
+          changed = true;
+        } else {
+          parsed.splice(legacySecIdx, 1);
+          changed = true;
+        }
+      }
+
+      // Remove deprecated seeded Clarissa Lim, legacy bacmember, duplicate warehousecheck, and stale canvasing seed accounts
+      const beforeLen = parsed.length;
+      for (let i = parsed.length - 1; i >= 0; i--) {
+        const em = String(parsed[i]?.email || '').trim().toLowerCase();
+        const nm = String(parsed[i]?.full_name || '').trim().toLowerCase();
+        if (
+          em === 'bac@leyeco.com' ||
+          nm === 'clarissa lim' ||
+          em === 'bacmember@leyeco.com' ||
+          em === 'warehousecheck@leyeco.com' ||
+          em === 'canvasing@leyeco.com' ||
+          em === 'canvassing@leyeco.com'
+        ) {
+          parsed.splice(i, 1);
+        }
+      }
+      if (parsed.length !== beforeLen) changed = true;
+
+      // Convert any lingering standalone 'BAC' role assignment to 'BAC Member' and migrate old Sofia Gomez chair seed
+      parsed.forEach((acc) => {
+        if (!acc || typeof acc !== 'object') return;
+        if (
+          String(acc.email || '').trim().toLowerCase() === 'bacchair@leyeco.com' &&
+          String(acc.full_name || '').trim().toLowerCase().includes('sofia gomez')
+        ) {
+          acc.full_name = 'ENGR. DENNIS J. GASPANG';
+          acc.gender = 'male';
+          acc.role = 'BAC Chairperson';
+          changed = true;
+        }
+        if (String(acc.role || '').trim().toLowerCase() === 'bac') {
+          acc.role = 'BAC Member';
+          changed = true;
+        }
+        if (String(acc.secondary_role || '').trim().toLowerCase() === 'bac') {
+          acc.secondary_role = 'BAC Member';
+          changed = true;
+        }
+      });
+
       defaults.forEach((def) => {
         const hit = parsed.find((a) => String(a?.email || '').toLowerCase() === def.email.toLowerCase());
         if (!hit) {
           parsed.push(def);
           changed = true;
-        } else if (!hit.gender && def.gender) {
-          hit.gender = def.gender;
-          changed = true;
+        } else {
+          if (!hit.gender && def.gender) {
+            hit.gender = def.gender;
+            changed = true;
+          }
         }
       });
 

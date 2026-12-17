@@ -101,6 +101,16 @@
                   <span class="pill-count" id="menuSigHistoryCount">0</span>
                 </div>
               </button>
+
+              <button type="button" class="menu-option-card req-top-tab" data-view="login-history">
+                <div class="menu-option-top">
+                  <span class="top-tab-label">
+                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+                    <strong>Login History</strong>
+                  </span>
+                  <span class="pill-count" id="menuLoginHistoryCount">0</span>
+                </div>
+              </button>
       </div>
 
       <div id="adminMessage" class="alert-banner hidden"></div>
@@ -284,6 +294,38 @@
               </tr>
             </thead>
             <tbody id="sigHistoryBody"></tbody>
+          </table>
+        </div>
+      </section>
+      <!-- VIEW 7: LOGIN HISTORY (Attendance & Verification Logs) -->
+      <section id="loginHistoryView" class="panel-card tab-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Login History</h2>
+          </div>
+          <input
+            type="text"
+            id="loginHistorySearch"
+            class="mini-search"
+            placeholder="Search name, email, role, or method..."
+          />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date &amp; Time</th>
+                <th>User</th>
+                <th>Role &amp; Department</th>
+                <th>Method</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="loginHistoryBody">
+              <tr>
+                <td colspan="5" class="empty-cell">No login records yet.</td>
+              </tr>
+            </tbody>
           </table>
         </div>
       </section>

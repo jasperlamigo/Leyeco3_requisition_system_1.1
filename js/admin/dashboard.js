@@ -6,6 +6,10 @@ const ROLES = [
   'Internal Auditor',
   'General Manager',
   'Canvasing',
+  'BAC Member',
+  'BAC Vice-Chairperson',
+  'BAC Chairperson',
+  'BAC Secretary',
   'Admin'
 ];
 
@@ -16,7 +20,11 @@ const SECONDARY_ROLES = [
   'Budget Officer',
   'Internal Auditor',
   'General Manager',
-  'Canvasing'
+  'Canvasing',
+  'BAC Member',
+  'BAC Vice-Chairperson',
+  'BAC Chairperson',
+  'BAC Secretary'
 ];
 
 const ACCOUNTS_STORAGE_KEY = 'leyeco_accounts_v1';
@@ -25,18 +33,19 @@ const DEFAULT_LOCAL_ACCOUNTS = [
   { id: 1, full_name: 'System Administrator', email: 'admin@leyeco.com', department: 'Administration', gender: 'male', role: 'Admin', status: 'active', created_at: '2026-12-01 08:00:00' },
   { id: 2, full_name: 'Juan Dela Cruz', email: 'juan@leyeco.com', department: 'Engineering', gender: 'male', role: 'Requestor', status: 'active', created_at: '2026-12-01 08:05:00' },
   { id: 3, full_name: 'Engr. Roberto Mendoza', email: 'depthead@leyeco.com', department: 'Engineering', gender: 'male', role: 'Department Head', status: 'active', created_at: '2026-12-01 08:10:00' },
-  { id: 4, full_name: 'Ramonito Villanueva (Check)', email: 'warehousecheck@leyeco.com', department: 'Warehouse', gender: 'male', role: 'Warehouse Head', status: 'active', created_at: '2026-12-01 08:15:00' },
   { id: 5, full_name: 'Elena Bautista', email: 'budget@leyeco.com', department: 'Finance', gender: 'female', role: 'Budget Officer', status: 'active', created_at: '2026-12-01 08:20:00' },
   { id: 6, full_name: 'Atty. Marco Navarro', email: 'auditor@leyeco.com', department: 'Finance', gender: 'male', role: 'Auditor', status: 'active', created_at: '2026-12-01 08:25:00' },
   { id: 7, full_name: 'Dir. Arturo Villanueva', email: 'gm@leyeco.com', department: 'Administration', gender: 'male', role: 'General Manager', status: 'active', created_at: '2026-12-01 08:30:00' },
   { id: 8, full_name: 'Approvals Queue Supervisor', email: 'queue@leyeco.com', department: 'Administration', gender: 'female', role: 'Approvals Queue', status: 'active', created_at: '2026-12-01 08:35:00' },
-  { id: 9, full_name: 'Clarissa Lim', email: 'bac@leyeco.com', department: 'BAC', gender: 'female', role: 'BAC Secretary', status: 'active', created_at: '2026-12-01 08:40:00' },
-  { id: 10, full_name: 'Engr. Dennis Ramos', email: 'bacmember@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:45:00' },
-  { id: 11, full_name: 'Atty. Sofia Gomez', email: 'bacchair@leyeco.com', department: 'BAC', gender: 'female', role: 'BAC Chairperson', status: 'active', created_at: '2026-12-01 08:48:00' },
+  { id: 9, full_name: 'ABDON B. BRIT JR., MPM', email: 'bacmember1@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:40:00' },
+  { id: 10, full_name: 'FILOMENO TABADA JR.', email: 'bacmember2@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:45:00' },
+  { id: 16, full_name: 'HAIDE M. MORANTE, CPA', email: 'bacmember3@leyeco.com', department: 'BAC', gender: 'female', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:46:00' },
+  { id: 11, full_name: 'ENGR. DENNIS J. GASPANG', email: 'bacchair@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Chairperson', status: 'active', created_at: '2026-12-01 08:48:00' },
   { id: 12, full_name: 'Lorna Mercado', email: 'purchaser@leyeco.com', department: 'Procurement', gender: 'female', role: 'Purchaser', status: 'active', created_at: '2026-12-01 08:50:00' },
   { id: 13, full_name: 'Ramonito Villanueva', email: 'warehouse@leyeco.com', department: 'Warehouse', gender: 'male', role: 'Warehouse Head', status: 'active', created_at: '2026-12-01 08:55:00' },
   { id: 14, full_name: 'Maria Santos', email: 'maria@leyeco.com', department: 'Finance', gender: 'female', role: '', status: 'pending', created_at: '2026-12-07 09:00:00' },
-  { id: 15, full_name: 'Engr. Thomas John C. Bureres', email: 'canvasing@leyeco.com', department: 'BAC', gender: 'male', role: 'Canvasing', status: 'active', created_at: '2026-12-07 09:05:00' }
+  { id: 15, full_name: 'Engr. Thomas John C. Bureres', email: 'bacsec@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Secretary', status: 'active', created_at: '2026-12-07 09:05:00' },
+  { id: 17, full_name: 'EDUARDO QUILAQUIL', email: 'bacvicechair@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Vice-Chairperson', status: 'active', created_at: '2026-12-01 08:47:00' }
 ];
 
 function getLocalAccountDirectory() {
@@ -54,6 +63,54 @@ function getLocalAccountDirectory() {
         changed = true;
       }
     });
+    const legacySecIdx = parsed.findIndex(
+      (a) =>
+        a &&
+        (Number(a.id) === 15 ||
+          ((String(a.email || '').toLowerCase() === 'canvasing@leyeco.com' ||
+            String(a.email || '').toLowerCase() === 'canvassing@leyeco.com') &&
+            String(a.full_name || '').toLowerCase().includes('bureres')))
+    );
+    if (legacySecIdx >= 0 && String(parsed[legacySecIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
+      const legacySec = parsed[legacySecIdx];
+      const dup = parsed.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
+      if (!dup) {
+        legacySec.email = 'bacsec@leyeco.com';
+        legacySec.role = 'BAC Secretary';
+        legacySec.department = 'BAC';
+        legacySec.status = legacySec.status || 'active';
+        changed = true;
+      } else {
+        parsed.splice(legacySecIdx, 1);
+        changed = true;
+      }
+    }
+    for (let i = parsed.length - 1; i >= 0; i--) {
+      const em = String(parsed[i]?.email || '').toLowerCase();
+      const nm = String(parsed[i]?.full_name || '').toLowerCase();
+      if (
+        em === 'bac@leyeco.com' ||
+        nm === 'clarissa lim' ||
+        em === 'bacmember@leyeco.com' ||
+        em === 'warehousecheck@leyeco.com' ||
+        em === 'canvasing@leyeco.com' ||
+        em === 'canvassing@leyeco.com'
+      ) {
+        parsed.splice(i, 1);
+        changed = true;
+      } else {
+        if (em === 'bacchair@leyeco.com' && nm.includes('sofia gomez')) {
+          parsed[i].full_name = 'ENGR. DENNIS J. GASPANG';
+          parsed[i].gender = 'male';
+          parsed[i].role = 'BAC Chairperson';
+          changed = true;
+        }
+        if (String(parsed[i]?.role || '').trim().toLowerCase() === 'bac') {
+          parsed[i].role = 'BAC Member';
+          changed = true;
+        }
+      }
+    }
     DEFAULT_LOCAL_ACCOUNTS.forEach((def) => {
       const hit = parsed.find((a) => (a.email || '').toLowerCase() === def.email.toLowerCase());
       if (!hit) {
@@ -431,6 +488,10 @@ const requisitionPipelineSection = document.getElementById('requisitionPipelineS
 const sigRequestsView = document.getElementById('sigRequestsView');
 const sigSpecimensView = document.getElementById('sigSpecimensView');
 const sigHistoryView = document.getElementById('sigHistoryView');
+const loginHistoryView = document.getElementById('loginHistoryView');
+const loginHistoryBody = document.getElementById('loginHistoryBody');
+const loginHistorySearch = document.getElementById('loginHistorySearch');
+const menuLoginHistoryCount = document.getElementById('menuLoginHistoryCount');
 
 const pendingSigRequestsContainer = document.getElementById('pendingSigRequestsContainer');
 const activeRegistryBody = document.getElementById('activeRegistryBody');
@@ -454,7 +515,9 @@ function updateSignatureRegistryStats() {
 
   const requests = Store.getChangeRequests();
   const pendingReqs = requests.filter((r) => r.status === 'pending');
-  const profiles = Object.values(Store.getProfiles());
+  const profiles = Store.getAllRegisteredUserSignatures
+    ? Store.getAllRegisteredUserSignatures()
+    : Object.values(Store.getProfiles());
   const activeSpecimens = profiles.filter((p) => Boolean(p.specimenSignature) && !p.simulateFirstLogin);
   const history = Store.getSigHistory();
 
@@ -677,6 +740,11 @@ const ADMIN_VIEW_META = {
     title: 'History',
     sub: 'Inspect immutable approver signature history records.',
   },
+  'login-history': {
+    eyebrow: 'Administrator Access • Attendance',
+    title: 'Login History',
+    sub: '',
+  },
 };
 
 const ADMIN_VIEWS = {
@@ -686,7 +754,87 @@ const ADMIN_VIEWS = {
   'sig-requests': sigRequestsView,
   'sig-specimens': sigSpecimensView,
   'sig-history': sigHistoryView,
+  'login-history': loginHistoryView,
 };
+
+let allLoginHistory = [];
+
+function getFallbackLoginHistory() {
+  try {
+    const mirror = JSON.parse(localStorage.getItem('leyeco_firebase_mirror_v1') || 'null');
+    if (Array.isArray(mirror?.login_history) && mirror.login_history.length) {
+      return mirror.login_history;
+    }
+  } catch (e) {
+    // ignore
+  }
+  return [];
+}
+
+function renderLoginHistory() {
+  const list = Array.isArray(allLoginHistory) ? allLoginHistory : [];
+  if (menuLoginHistoryCount) menuLoginHistoryCount.textContent = list.length;
+  if (!loginHistoryBody) return;
+
+  const q = (loginHistorySearch?.value || '').trim().toLowerCase();
+  const filtered = list.filter(
+    (item) =>
+      !q ||
+      (item.full_name || '').toLowerCase().includes(q) ||
+      (item.email || '').toLowerCase().includes(q) ||
+      (item.role || '').toLowerCase().includes(q) ||
+      (item.department || '').toLowerCase().includes(q) ||
+      (item.method || '').toLowerCase().includes(q) ||
+      (item.status || '').toLowerCase().includes(q)
+  );
+
+  if (!filtered.length) {
+    loginHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No login records found.</td></tr>`;
+    return;
+  }
+
+  loginHistoryBody.innerHTML = filtered
+    .map((item) => {
+      const stLower = String(item.status || 'Success').toLowerCase();
+      const badgeCls = stLower === 'verified' || stLower === 'success' ? 'status-active' : 'status-pending';
+      return `
+        <tr>
+          <td>${escapeHtml(item.timestamp || item.created_at || '-')}</td>
+          <td class="user-meta">
+            <strong>${escapeHtml(item.full_name || item.email || 'Staff User')}</strong>
+            <small>${escapeHtml(item.email || '')}</small>
+          </td>
+          <td>${escapeHtml(formatAdminDisplayRole(item.role || 'Staff'))}${item.department ? ` • ${escapeHtml(formatAdminDisplayDepartment(item.department))}` : ''}</td>
+          <td>${escapeHtml(item.method || 'Credentials')}</td>
+          <td><span class="status-badge ${badgeCls}">${escapeHtml(item.status || 'Success')}</span></td>
+        </tr>`;
+    })
+    .join('');
+}
+
+async function loadLoginHistory() {
+  try {
+    const res = await window.LeyecoData.fetch('admin/login_history', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    const ct = res.headers?.get?.('content-type') || '';
+    if (res.ok && ct.includes('application/json')) {
+      const data = await res.json();
+      if (data?.success && Array.isArray(data.history)) {
+        allLoginHistory = data.history;
+        renderLoginHistory();
+        return;
+      }
+    }
+  } catch (err) {
+    // fallback below
+  }
+  allLoginHistory = getFallbackLoginHistory();
+  renderLoginHistory();
+}
+
+loginHistorySearch?.addEventListener('input', renderLoginHistory);
 
 let currentAdminView = 'approvals';
 let lastAdminWorkspaceView = 'approvals';
@@ -755,6 +903,8 @@ function switchAdminView(viewKey) {
 
   if (resolvedView === 'requisitions') {
     renderAdminPipeline();
+  } else if (resolvedView === 'login-history') {
+    loadLoginHistory();
   } else if (resolvedView === 'sig-requests' || resolvedView === 'sig-specimens' || resolvedView === 'sig-history') {
     renderSignatureRegistry();
   } else {
@@ -764,6 +914,7 @@ function switchAdminView(viewKey) {
 
 refreshAdminViewBtn?.addEventListener('click', async () => {
   await loadUsers();
+  await loadLoginHistory();
   renderSignatureRegistry();
   renderAdminPipeline();
   showBanner('Admin workspace data refreshed.');
@@ -788,6 +939,7 @@ window.addEventListener('leyeco:navigate', (e) => applyAdminNotificationRoute(e.
 loadUsers().then(() => {
   handleAdminEmailActionDeepLink();
 });
+loadLoginHistory();
 
 async function handleAdminEmailActionDeepLink() {
   try {
@@ -867,6 +1019,8 @@ async function silentRefreshUsers() {
     allUsers = data.users || [];
     if (currentAdminView === 'approvals' || currentAdminView === 'active-users') {
       renderTables();
+    } else if (currentAdminView === 'login-history') {
+      await loadLoginHistory();
     } else {
       renderStats(allUsers);
     }

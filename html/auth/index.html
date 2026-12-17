@@ -36,8 +36,6 @@
           </h2>
         </div>
 
-        <div id="authMessage" class="auth-message hidden"></div>
-
         <form id="loginForm">
           <div class="input-group">
             <label for="loginEmail">Email</label>
@@ -90,8 +88,6 @@
           <h2>Create Account</h2>
         </div>
 
-        <div id="regAuthMessage" class="auth-message hidden"></div>
-
         <form id="createAccForm">
           <div class="input-group">
             <label for="regName">Full Name</label>
@@ -131,7 +127,14 @@
                 <option value="Budget Officer">Budget Officer</option>
                 <option value="Internal Auditor">Internal Auditor</option>
                 <option value="General Manager">General Manager</option>
+                <option value="Canvasing">Canvasing</option>
+                <option value="BAC Member">BAC Member</option>
+                <option value="BAC Vice-Chairperson">BAC Vice-Chairperson</option>
+                <option value="BAC Chairperson">BAC Chairperson</option>
+                <option value="BAC Secretary">BAC Secretary</option>
+                <option value="Admin" data-admin-role-option="true">Admin</option>
               </select>
+              <small id="regAdminSetupHint" class="hidden" style="display:block;margin-top:0.28rem;font-size:0.73rem;color:var(--accent);font-weight:600;"></small>
             </div>
 
             <div class="input-group">
@@ -144,7 +147,14 @@
                 <option value="Budget Officer">Budget Officer</option>
                 <option value="Internal Auditor">Internal Auditor</option>
                 <option value="General Manager">General Manager</option>
+                <option value="Canvasing">Canvasing</option>
+                <option value="BAC Member">BAC Member</option>
+                <option value="BAC Vice-Chairperson">BAC Vice-Chairperson</option>
+                <option value="BAC Chairperson">BAC Chairperson</option>
+                <option value="BAC Secretary">BAC Secretary</option>
+                <option value="Admin" data-admin-role-option="true">Admin</option>
               </select>
+              <small id="regAdminSetupHint" class="hidden" style="display:block;margin-top:0.28rem;font-size:0.73rem;color:var(--accent);font-weight:600;"></small>
             </div>
           </div>
 
@@ -190,6 +200,10 @@
       </div>
     </section>
   </main>
+
+  <!-- Floating Pop-up Toast Notifications (Outside Auth Cards) -->
+  <div id="authMessage" class="auth-message hidden" role="status" aria-live="polite"></div>
+  <div id="regAuthMessage" class="auth-message hidden" role="status" aria-live="polite"></div>
 
   <!-- Quick View Accounts Modal with Hover Login History -->
   <div id="quickViewModal" class="modal-backdrop hidden">

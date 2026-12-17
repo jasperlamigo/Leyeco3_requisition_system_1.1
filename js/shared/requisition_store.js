@@ -7,6 +7,7 @@
     CHANGE_REQUESTS: 'leyeco_sig_change_requests_v1',
     SIG_HISTORY: 'leyeco_sig_history_v1',
     CURRENT_USER: 'leyeco_current_user',
+    USER_SIGNATURES: 'leyeco_user_signatures_v1',
     AOCS: 'leyeco_aocs_v1',
     PURCHASE_ORDERS: 'leyeco_pos_v1',
     ARCHIVE: 'leyeco_archive_v1',
@@ -124,10 +125,10 @@
   };
 
   const BAC_COMMITTEE_SLOTS = [
-    { key: 'BAC Secretary', label: 'BAC Secretary / TWG', defaultName: 'Clarissa Lim' },
-    { key: 'BAC Member', label: 'BAC Committee Member 1', defaultName: 'Engr. Dennis Ramos' },
-    { key: 'BAC Member 2', label: 'BAC Committee Member 2', defaultName: 'Engr. Raul Santos' },
-    { key: 'BAC Chairperson', label: 'BAC Chairperson', defaultName: 'Atty. Sofia Gomez' },
+    { key: 'BAC Secretary', label: 'BAC Secretary / TWG', defaultName: 'Engr. Thomas John C. Bureres' },
+    { key: 'BAC Member', label: 'BAC Committee Member 1', defaultName: 'ABDON B. BRIT JR., MPM' },
+    { key: 'BAC Member 2', label: 'BAC Committee Member 2', defaultName: 'FILOMENO TABADA JR.' },
+    { key: 'BAC Chairperson', label: 'BAC Chairperson', defaultName: 'ENGR. DENNIS J. GASPANG' },
   ];
 
   function formatNow() {
@@ -267,47 +268,71 @@
       },
       'BAC Secretary': {
         key: 'BAC Secretary',
-        fullName: 'Clarissa Lim',
+        fullName: 'Engr. Thomas John C. Bureres',
         role: 'BAC Secretary',
         roleLabel: 'BAC Secretary / TWG',
         department: 'BAC',
-        gender: 'female',
-        email: 'bac@leyeco.com',
+        gender: 'male',
+        email: 'bacsec@leyeco.com',
         specimenSignature: SAMPLE_SIGS.bacSec,
-        registeredAt: 'Nov 14, 2026, 08:40 AM',
+        registeredAt: 'Dec 07, 2026, 09:05 AM',
         simulateFirstLogin: false,
       },
       'BAC Member': {
         key: 'BAC Member',
-        fullName: 'Engr. Dennis Ramos',
+        fullName: 'ABDON B. BRIT JR., MPM',
         role: 'BAC Member',
         roleLabel: 'BAC Committee Member 1',
         department: 'BAC',
         gender: 'male',
-        email: 'bacmember@leyeco.com',
+        email: 'bacmember1@leyeco.com',
         specimenSignature: SAMPLE_SIGS.bacMem1,
-        registeredAt: 'Nov 14, 2026, 08:45 AM',
+        registeredAt: 'Nov 14, 2026, 08:40 AM',
         simulateFirstLogin: false,
       },
       'BAC Member 2': {
         key: 'BAC Member 2',
-        fullName: 'Engr. Raul Santos',
-        role: 'BAC Member 2',
+        fullName: 'FILOMENO TABADA JR.',
+        role: 'BAC Member',
         roleLabel: 'BAC Committee Member 2',
         department: 'BAC',
         gender: 'male',
         email: 'bacmember2@leyeco.com',
         specimenSignature: SAMPLE_SIGS.bacMem2,
-        registeredAt: 'Nov 14, 2026, 08:50 AM',
+        registeredAt: 'Nov 14, 2026, 08:45 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Member 3': {
+        key: 'BAC Member 3',
+        fullName: 'HAIDE M. MORANTE, CPA',
+        role: 'BAC Member',
+        roleLabel: 'BAC Committee Member 3',
+        department: 'BAC',
+        gender: 'female',
+        email: 'bacmember3@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacMem1,
+        registeredAt: 'Nov 14, 2026, 08:46 AM',
+        simulateFirstLogin: false,
+      },
+      'BAC Vice-Chairperson': {
+        key: 'BAC Vice-Chairperson',
+        fullName: 'EDUARDO QUILAQUIL',
+        role: 'BAC Vice-Chairperson',
+        roleLabel: 'BAC Vice -Chairperson',
+        department: 'BAC',
+        gender: 'male',
+        email: 'bacvicechair@leyeco.com',
+        specimenSignature: SAMPLE_SIGS.bacMem2,
+        registeredAt: 'Nov 14, 2026, 08:47 AM',
         simulateFirstLogin: false,
       },
       'BAC Chairperson': {
         key: 'BAC Chairperson',
-        fullName: 'Atty. Sofia Gomez',
+        fullName: 'ENGR. DENNIS J. GASPANG',
         role: 'BAC Chairperson',
         roleLabel: 'BAC Chairperson',
         department: 'BAC',
-        gender: 'female',
+        gender: 'male',
         email: 'bacchair@leyeco.com',
         specimenSignature: SAMPLE_SIGS.bacChair,
         registeredAt: 'Nov 14, 2026, 08:55 AM',
@@ -1017,6 +1042,11 @@
       writeJson(STORAGE_KEYS.USERS_SIGNATURES, data.profiles);
       touched = true;
     }
+    if (data.userSignatures && typeof data.userSignatures === 'object') {
+      const mergedUserSigs = Object.assign({}, getUserSignatures(), data.userSignatures);
+      writeJson(STORAGE_KEYS.USER_SIGNATURES, mergedUserSigs);
+      touched = true;
+    }
     if (Array.isArray(data.requisitions)) {
       writeJson(STORAGE_KEYS.REQUISITIONS, sortRequisitionsNewestFirst(data.requisitions));
       touched = true;
@@ -1149,8 +1179,17 @@
       if (partial.profiles && Object.keys(partial.profiles).length) {
         merged.profiles = Object.assign({}, getProfiles(), partial.profiles);
       }
+      if (partial.userSignatures && Object.keys(partial.userSignatures).length) {
+        merged.userSignatures = Object.assign({}, getUserSignatures(), partial.userSignatures);
+      }
       if (Array.isArray(partial.requisitions) && partial.requisitions.length) {
         merged.requisitions = partial.requisitions;
+      }
+      if (Array.isArray(partial.aocs) && partial.aocs.length) {
+        merged.aocs = mergeAocsWithCloud(
+          readJson(STORAGE_KEYS.AOCS, defaultAocs),
+          partial.aocs
+        );
       }
       if (Array.isArray(partial.purchaseOrders) && partial.purchaseOrders.length) {
         merged.purchaseOrders = mergePurchaseOrdersWithCloud(
@@ -1189,13 +1228,320 @@
       if (!stored[k]) {
         stored[k] = defaults[k];
         changed = true;
-      } else if (!stored[k].gender && defaults[k].gender) {
-        stored[k].gender = defaults[k].gender;
-        changed = true;
+      } else {
+        if (!stored[k].gender && defaults[k].gender) {
+          stored[k].gender = defaults[k].gender;
+          changed = true;
+        }
+        if (
+          (k === 'BAC Secretary' &&
+            !stored[k].nameOverridden &&
+            (String(stored[k].email || '').toLowerCase() === 'bac@leyeco.com' ||
+              String(stored[k].fullName || '').trim().toLowerCase() === 'clarissa lim')) ||
+          (k === 'BAC Member' &&
+            !stored[k].nameOverridden &&
+            String(stored[k].email || '').toLowerCase() === 'bacmember@leyeco.com') ||
+          (k === 'BAC Member 2' &&
+            !stored[k].nameOverridden &&
+            String(stored[k].fullName || '').trim().toLowerCase() === 'engr. raul santos') ||
+          (k === 'BAC Chairperson' &&
+            !stored[k].nameOverridden &&
+            String(stored[k].fullName || '').trim().toLowerCase().includes('sofia gomez'))
+        ) {
+          stored[k].fullName = defaults[k].fullName;
+          stored[k].email = defaults[k].email;
+          stored[k].role = defaults[k].role;
+          stored[k].gender = defaults[k].gender;
+          changed = true;
+        }
       }
     });
     if (changed) writeJson(STORAGE_KEYS.USERS_SIGNATURES, stored);
     return stored;
+  }
+
+  function buildDefaultUserSignatures() {
+    const map = {};
+    const profiles = defaultUsersSignatures();
+    Object.values(profiles).forEach((p) => {
+      const em = String(p?.email || '').trim().toLowerCase();
+      if (em && p.specimenSignature) {
+        map[em] = {
+          email: em,
+          fullName: p.fullName,
+          role: p.role,
+          department: p.department,
+          specimenSignature: p.specimenSignature,
+          registeredAt: p.registeredAt || 'Dec 01, 2026, 08:00 AM',
+          updatedAt: p.registeredAt || 'Dec 01, 2026, 08:00 AM',
+        };
+      }
+    });
+    map['juan@leyeco.com'] = {
+      email: 'juan@leyeco.com',
+      fullName: 'Juan Dela Cruz',
+      role: 'Requestor',
+      department: 'Engineering',
+      specimenSignature: SAMPLE_SIGS.requestor,
+      registeredAt: 'Dec 01, 2026, 08:05 AM',
+      updatedAt: 'Dec 01, 2026, 08:05 AM',
+    };
+    return map;
+  }
+
+  function getUserSignatures() {
+    const map = readJson(STORAGE_KEYS.USER_SIGNATURES, buildDefaultUserSignatures);
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+      const defaults = buildDefaultUserSignatures();
+      writeJson(STORAGE_KEYS.USER_SIGNATURES, defaults);
+      return defaults;
+    }
+    let changed = false;
+    [
+      'bac@leyeco.com',
+      'bacmember@leyeco.com',
+      'warehousecheck@leyeco.com',
+      'canvasing@leyeco.com',
+      'canvassing@leyeco.com',
+    ].forEach((deprecated) => {
+      if (Object.prototype.hasOwnProperty.call(map, deprecated)) {
+        delete map[deprecated];
+        changed = true;
+      }
+    });
+    const defaults = buildDefaultUserSignatures();
+    ['bacmember1@leyeco.com', 'bacmember2@leyeco.com', 'bacmember3@leyeco.com', 'bacvicechair@leyeco.com', 'bacchair@leyeco.com', 'bacsec@leyeco.com'].forEach((em) => {
+      if (!map[em] && defaults[em]) {
+        map[em] = defaults[em];
+        changed = true;
+      } else if (
+        em === 'bacchair@leyeco.com' &&
+        map[em] &&
+        String(map[em].fullName || '').toLowerCase().includes('sofia gomez')
+      ) {
+        map[em] = defaults[em];
+        changed = true;
+      }
+    });
+    if (changed) writeJson(STORAGE_KEYS.USER_SIGNATURES, map);
+    return map;
+  }
+
+  function saveUserSignatures(map) {
+    writeJson(STORAGE_KEYS.USER_SIGNATURES, map || {});
+    return map || {};
+  }
+
+  function resolveSessionUserObj() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
+      return raw && typeof raw === 'object' ? raw : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function getCurrentUserSignatureState(roleKeyOverride = '') {
+    const cur = resolveSessionUserObj();
+    const email = String(cur?.email || '').trim().toLowerCase();
+    const role = cur?.role || roleKeyOverride || '';
+    const roleKey = roleKeyOverride || role || '';
+    const profiles = getProfiles();
+    const roleProfile = roleKey && profiles[roleKey] ? profiles[roleKey] : null;
+    const userSigs = getUserSignatures();
+    const userRec = email ? userSigs[email] : null;
+
+    let specimenSignature = null;
+    let registeredAt = null;
+
+    if (email) {
+      if (userRec && Object.prototype.hasOwnProperty.call(userRec, 'specimenSignature')) {
+        specimenSignature = userRec.specimenSignature || null;
+        registeredAt = userRec.registeredAt || null;
+      } else if (
+        roleProfile &&
+        roleProfile.email &&
+        String(roleProfile.email).trim().toLowerCase() === email &&
+        !Object.prototype.hasOwnProperty.call(userSigs, email)
+      ) {
+        specimenSignature = roleProfile.specimenSignature || null;
+        registeredAt = roleProfile.registeredAt || null;
+      }
+      if (
+        roleProfile?.simulateFirstLogin &&
+        (!roleProfile.email || String(roleProfile.email).trim().toLowerCase() === email)
+      ) {
+        specimenSignature = null;
+      }
+    } else if (roleProfile) {
+      specimenSignature = !roleProfile.simulateFirstLogin ? roleProfile.specimenSignature || null : null;
+      registeredAt = roleProfile.registeredAt || null;
+    }
+
+    return {
+      email,
+      fullName: userRec?.fullName || cur?.full_name || roleProfile?.fullName || role || 'Staff User',
+      role: userRec?.role || role || roleProfile?.role || 'Staff',
+      department: userRec?.department || cur?.department || roleProfile?.department || 'LEYECO III',
+      roleKey,
+      specimenSignature,
+      hasSignature: Boolean(specimenSignature),
+      registeredAt,
+    };
+  }
+
+  function registerUserInitialSignature({
+    email = '',
+    fullName = '',
+    role = '',
+    department = '',
+    roleKey = '',
+    signatureDataUrl = '',
+  } = {}) {
+    if (!signatureDataUrl) return null;
+    const normEmail = String(email || '').trim().toLowerCase();
+    const resolvedRoleKey = roleKey || role || '';
+    const resolvedName = fullName || resolvedRoleKey || 'Staff User';
+    const resolvedRole = role || resolvedRoleKey || 'Staff';
+    const resolvedDept = department || 'LEYECO III';
+    const nowLabel = formatNow();
+
+    const curSession = resolveSessionUserObj();
+    const userSigRecord = {
+      uid: curSession?.uid || '',
+      email: normEmail || String(curSession?.email || '').trim().toLowerCase(),
+      fullName: resolvedName,
+      role: resolvedRole,
+      roleKey: resolvedRoleKey || resolvedRole,
+      department: resolvedDept,
+      specimenSignature: signatureDataUrl,
+      registeredAt: nowLabel,
+      updatedAt: nowLabel,
+    };
+    if (normEmail) {
+      const map = getUserSignatures();
+      userSigRecord.registeredAt = map[normEmail]?.registeredAt || nowLabel;
+      map[normEmail] = userSigRecord;
+      saveUserSignatures(map);
+    }
+
+    const profiles = getProfiles();
+    let updatedProfile = null;
+    if (resolvedRoleKey && profiles[resolvedRoleKey]) {
+      const rp = profiles[resolvedRoleKey];
+      const rpEmail = String(rp.email || '').trim().toLowerCase();
+      if (!rpEmail || !normEmail || rpEmail === normEmail || rp.simulateFirstLogin) {
+        updatedProfile = saveProfile(
+          resolvedRoleKey,
+          {
+            fullName: resolvedName,
+            email: normEmail || rp.email || '',
+            department: resolvedDept || rp.department,
+            specimenSignature: signatureDataUrl,
+            registeredAt: nowLabel,
+            simulateFirstLogin: false,
+          },
+          { skipRemote: true }
+        );
+      }
+    }
+
+    const history = getSigHistory();
+    history.forEach((item) => {
+      const matchEmail = normEmail && item.email && String(item.email).toLowerCase() === normEmail;
+      const matchRole = !normEmail && item.roleKey === resolvedRoleKey;
+      if ((matchEmail || matchRole) && item.status === 'Active') {
+        item.status = 'Archived';
+      }
+    });
+
+    const newEntry = {
+      id: Date.now(),
+      roleKey: resolvedRoleKey || resolvedRole,
+      email: normEmail,
+      approverName: resolvedName,
+      role: resolvedRole,
+      department: resolvedDept,
+      signatureDataUrl,
+      status: 'Active',
+      reason: 'Initial Account Security Signature Registration',
+      timestamp: nowLabel,
+    };
+    history.unshift(newEntry);
+    writeJson(STORAGE_KEYS.SIG_HISTORY, history);
+
+    const regNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: 'Security Signature Registered',
+        message: `${resolvedName} (${resolvedRole}) registered their official account signature.`,
+        type: 'signature',
+        ref: normEmail || resolvedRoleKey,
+      },
+      { skipRemote: true }
+    );
+
+    if (resolvedRoleKey) {
+      apiPost('signatures.php', { action: 'register_initial', roleKey: resolvedRoleKey, signatureDataUrl });
+    }
+    pushCloud((sdk) => {
+      const tasks = [
+        sdk.saveUserSignature(userSigRecord),
+        sdk.createSignatureHistory(newEntry),
+        sdk.createNotification(regNotif),
+      ];
+      if (updatedProfile) {
+        tasks.push(sdk.upsertApproverProfile(resolvedRoleKey, updatedProfile));
+      }
+      return Promise.all(tasks);
+    });
+
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+    } catch (e) {
+      // ignore
+    }
+
+    return getCurrentUserSignatureState(resolvedRoleKey);
+  }
+
+  function getAllRegisteredUserSignatures() {
+    const baseProfiles = Object.values(getProfiles());
+    const userMap = getUserSignatures();
+    const seenEmails = new Set();
+
+    const merged = baseProfiles.map((p) => {
+      const em = String(p?.email || '').trim().toLowerCase();
+      if (em) seenEmails.add(em);
+      const uRec = em ? userMap[em] : null;
+      if (uRec && uRec.specimenSignature && !p.simulateFirstLogin) {
+        return Object.assign({}, p, {
+          fullName: uRec.fullName || p.fullName,
+          specimenSignature: uRec.specimenSignature,
+          registeredAt: uRec.registeredAt || p.registeredAt,
+        });
+      }
+      return p;
+    });
+
+    Object.values(userMap).forEach((uRec) => {
+      const em = String(uRec?.email || '').trim().toLowerCase();
+      if (!em || seenEmails.has(em)) return;
+      seenEmails.add(em);
+      merged.push({
+        key: em,
+        fullName: uRec.fullName || em,
+        role: uRec.role || 'Staff',
+        roleLabel: uRec.role || 'Staff',
+        department: uRec.department || 'LEYECO III',
+        email: em,
+        specimenSignature: uRec.specimenSignature || null,
+        registeredAt: uRec.registeredAt || 'Registered',
+        simulateFirstLogin: false,
+      });
+    });
+
+    return merged;
   }
 
   function getProfile(roleKey) {
@@ -1442,6 +1788,11 @@
       poNo: suggestNextPoNo(),
       poAutoAssigned: true,
       date: newReq.date,
+    });
+    saveBacAbstractDraft(rfControlNo, {
+      abstractNo: suggestNextAbstractNo(),
+      canvassProposalNo: suggestNextCanvassProposalNo(),
+      rfDate: newReq.date,
     });
     const createdNotif = addNotification(
       {
@@ -1808,14 +2159,19 @@
 
   function submitChangeRequest({ roleKey, approverName, department, proposedName, reason, proposedSignature }) {
     const profile = getProfile(roleKey);
+    const userState = getCurrentUserSignatureState(roleKey);
+    const cur = resolveSessionUserObj();
+    const ownerEmail = String(cur?.email || userState.email || profile.email || '').trim().toLowerCase();
     const list = getChangeRequests();
     const request = {
       id: Date.now(),
+      ownerUid: cur?.uid || undefined,
       roleKey,
-      approverName: approverName || profile.fullName,
-      role: profile.role || roleKey,
-      department: department || profile.department,
-      currentSignature: profile.specimenSignature || null,
+      ownerEmail,
+      approverName: approverName || userState.fullName || profile.fullName,
+      role: userState.role || profile.role || roleKey,
+      department: department || userState.department || profile.department,
+      currentSignature: userState.specimenSignature || profile.specimenSignature || null,
       proposedName: (proposedName || '').trim(),
       proposedSignature,
       reason: reason.trim(),
@@ -1864,6 +2220,7 @@
     writeJson(STORAGE_KEYS.CHANGE_REQUESTS, list);
 
     let updatedProfile = null;
+    let updatedUserSigRecord = null;
     let newHistEntry = null;
     if (decision === 'approve') {
       const profile = getProfile(req.roleKey);
@@ -1875,7 +2232,29 @@
         }
       });
 
-      const nextName = req.proposedName ? req.proposedName : profile.fullName;
+      const nextName = req.proposedName ? req.proposedName : (req.approverName || profile.fullName);
+      const userMap = getUserSignatures();
+      const matchedByUid = req.ownerUid
+        ? Object.values(userMap).find((u) => u && u.uid && String(u.uid) === String(req.ownerUid))
+        : null;
+      const reqEmail = String(req.ownerEmail || matchedByUid?.email || profile.email || '').trim().toLowerCase();
+      if (reqEmail || req.ownerUid) {
+        updatedUserSigRecord = {
+          uid: req.ownerUid || (reqEmail && userMap[reqEmail]?.uid) || '',
+          email: reqEmail || matchedByUid?.email || '',
+          fullName: nextName,
+          role: req.role || profile.role,
+          roleKey: req.roleKey || req.role || profile.role,
+          department: req.department || profile.department,
+          specimenSignature: req.proposedSignature,
+          registeredAt: (reqEmail && userMap[reqEmail]?.registeredAt) || matchedByUid?.registeredAt || formatNow(),
+          updatedAt: formatNow(),
+        };
+        if (reqEmail) {
+          userMap[reqEmail] = updatedUserSigRecord;
+          saveUserSignatures(userMap);
+        }
+      }
       updatedProfile = saveProfile(
         req.roleKey,
         {
@@ -1891,10 +2270,11 @@
       newHistEntry = {
         id: Date.now() + 1,
         ownerUid: req.ownerUid || undefined,
+        email: reqEmail || undefined,
         roleKey: req.roleKey,
         approverName: nextName,
-        role: profile.role,
-        department: profile.department,
+        role: req.role || profile.role,
+        department: req.department || profile.department,
         signatureDataUrl: req.proposedSignature,
         status: 'Active',
         reason: `Admin Approved Change Request: ${req.reason}`,
@@ -1931,6 +2311,13 @@
       ];
       if (updatedProfile) {
         tasks.push(sdk.upsertApproverProfile(req.roleKey, Object.assign({ __actorRole: 'Admin' }, updatedProfile)));
+      }
+      if (updatedUserSigRecord && (req.ownerUid || updatedUserSigRecord.uid)) {
+        tasks.push(
+          sdk.saveUserSignature(updatedUserSigRecord, {
+            targetUid: req.ownerUid || updatedUserSigRecord.uid,
+          })
+        );
       }
       if (newHistEntry) {
         tasks.push(sdk.createSignatureHistory(newHistEntry));
@@ -2201,7 +2588,7 @@
           {
             roleKey: 'BAC Secretary',
             slotRole: 'BAC Secretary / TWG',
-            signerName: 'Clarissa Lim',
+            signerName: 'Engr. Thomas John C. Bureres',
             signatureDataUrl: SAMPLE_SIGS.bacSec,
             signedAt: 'Dec 04, 2026, 10:00 AM',
           },
@@ -2259,7 +2646,7 @@
         history: [
           {
             action: 'Submitted for Committee Approval',
-            actor: 'Clarissa Lim (BAC Secretary)',
+            actor: 'Engr. Thomas John C. Bureres (BAC Secretary)',
             remarks: '2 supplier quotations encoded and compared.',
             timestamp: 'Dec 04, 2026, 10:00 AM',
           },
@@ -2290,10 +2677,10 @@
           },
         ],
         signatures: [
-          { roleKey: 'BAC Secretary', slotRole: 'BAC Secretary / TWG', signerName: 'Clarissa Lim', signatureDataUrl: SAMPLE_SIGS.bacSec, signedAt: 'Dec 05, 2026, 09:00 AM' },
-          { roleKey: 'BAC Member', slotRole: 'BAC Committee Member 1', signerName: 'Engr. Dennis Ramos', signatureDataUrl: SAMPLE_SIGS.bacMem1, signedAt: 'Dec 05, 2026, 11:30 AM' },
-          { roleKey: 'BAC Member 2', slotRole: 'BAC Committee Member 2', signerName: 'Engr. Raul Santos', signatureDataUrl: SAMPLE_SIGS.bacMem2, signedAt: 'Dec 06, 2026, 09:45 AM' },
-          { roleKey: 'BAC Chairperson', slotRole: 'BAC Chairperson', signerName: 'Atty. Sofia Gomez', signatureDataUrl: SAMPLE_SIGS.bacChair, signedAt: 'Dec 06, 2026, 02:15 PM' },
+          { roleKey: 'BAC Secretary', slotRole: 'BAC Secretary / TWG', signerName: 'Engr. Thomas John C. Bureres', signatureDataUrl: SAMPLE_SIGS.bacSec, signedAt: 'Dec 05, 2026, 09:00 AM' },
+          { roleKey: 'BAC Member', slotRole: 'BAC Committee Member 1', signerName: 'ABDON B. BRIT JR., MPM', signatureDataUrl: SAMPLE_SIGS.bacMem1, signedAt: 'Dec 05, 2026, 11:30 AM' },
+          { roleKey: 'BAC Member 2', slotRole: 'BAC Committee Member 2', signerName: 'FILOMENO TABADA JR.', signatureDataUrl: SAMPLE_SIGS.bacMem2, signedAt: 'Dec 06, 2026, 09:45 AM' },
+          { roleKey: 'BAC Chairperson', slotRole: 'BAC Chairperson', signerName: 'ENGR. DENNIS J. GASPANG', signatureDataUrl: SAMPLE_SIGS.bacChair, signedAt: 'Dec 06, 2026, 02:15 PM' },
         ],
         quotations: [
           {
@@ -2324,7 +2711,7 @@
         history: [
           {
             action: 'Finalized / Ready for Procurement (PO)',
-            actor: 'Atty. Sofia Gomez (BAC Chairperson)',
+            actor: 'ENGR. DENNIS J. GASPANG (BAC Chairperson)',
             remarks: 'All 4 committee signatures completed.',
             timestamp: 'Dec 06, 2026, 02:15 PM',
           },
@@ -2638,6 +3025,590 @@
 
     savePurchaseOrders(pos);
     return pos;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Official BAC Abstract of Bids / Quotations Helpers (`leyeco_aocs_v1`)
+   * ----------------------------------------------------------------------- */
+  const BAC_ABSTRACT_SIGNATORIES = [
+    {
+      key: 'prepared_by',
+      caption: 'Prepared by:',
+      defaultName: 'ENGR. THOMAS JOHN C. BURERES',
+      defaultRole: 'BAC Secretary',
+    },
+    {
+      key: 'bac_member_1',
+      caption: 'Certified Correct:',
+      defaultName: 'ABDON B. BRIT JR., MPM',
+      defaultRole: 'BAC Member',
+    },
+    {
+      key: 'bac_member_2',
+      caption: '',
+      defaultName: 'FILOMENO TABADA JR.',
+      defaultRole: 'BAC Member',
+    },
+    {
+      key: 'bac_member_3',
+      caption: '',
+      defaultName: 'HAIDE M. MORANTE, CPA',
+      defaultRole: 'BAC Member',
+    },
+    {
+      key: 'bac_vice_chair',
+      caption: '',
+      defaultName: 'EDUARDO QUILAQUIL',
+      defaultRole: 'BAC Vice -Chairperson',
+    },
+    {
+      key: 'bac_chair',
+      caption: '',
+      defaultName: 'ENGR. DENNIS J. GASPANG',
+      defaultRole: 'BAC Chairperson',
+    },
+  ];
+
+  function suggestNextAbstractNo(aocsList = null) {
+    const list = Array.isArray(aocsList) ? aocsList : getAocs();
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    let maxSeq = 0;
+    list.forEach((a) => {
+      const m = String(a?.abstractNo || '').match(/(\d+)\s*$/);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+    const nextSeq = Math.max(list.length, maxSeq) + 1;
+    return `${year}-${month}-${String(nextSeq).padStart(3, '0')}`;
+  }
+
+  function suggestNextCanvassProposalNo(aocsList = null) {
+    const list = Array.isArray(aocsList) ? aocsList : getAocs();
+    const year = new Date().getFullYear();
+    let maxSeq = 0;
+    list.forEach((a) => {
+      const m = String(a?.canvassProposalNo || '').match(/^\d{4}-(\d+)/);
+      if (m) {
+        const n = Number.parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+    const nextSeq = Math.max(list.length, maxSeq) + 1;
+    return `${year}-${String(nextSeq).padStart(3, '0')}`;
+  }
+
+  function defaultSupplierSlots(aoc = null) {
+    const existing = Array.isArray(aoc?.abstractSuppliers) && aoc.abstractSuppliers.length
+      ? aoc.abstractSuppliers
+      : (Array.isArray(aoc?.suppliers) ? aoc.suppliers : []).map((s) => ({
+          name: s.name || '',
+          address: s.address || s.contact || '',
+        }));
+    const slots = existing.slice(0, 6);
+    while (slots.length < 3) {
+      slots.push({ name: '', address: '' });
+    }
+    return slots;
+  }
+
+  function ensureAllBacAbstractNumbers() {
+    const reqs = getRequisitions()
+      .slice()
+      .sort((a, b) => Number(a.id || 0) - Number(b.id || 0));
+    if (!reqs.length) return;
+    const rawList = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    let maxAbs = 0;
+    let maxProp = 0;
+    let changed = false;
+
+    list.forEach((a) => {
+      const ma = String(a?.abstractNo || '').match(/(\d+)\s*$/);
+      if (ma) maxAbs = Math.max(maxAbs, Number.parseInt(ma[1], 10) || 0);
+      const mp = String(a?.canvassProposalNo || '').match(/^\d{4}-(\d+)/);
+      if (mp) maxProp = Math.max(maxProp, Number.parseInt(mp[1], 10) || 0);
+    });
+
+    let nextAbs = Math.max(list.filter((a) => a?.abstractNo).length, maxAbs) + 1;
+    let nextProp = Math.max(list.filter((a) => a?.canvassProposalNo).length, maxProp) + 1;
+
+    reqs.forEach((req) => {
+      let existing = list.find((a) => String(a.reqNo) === String(req.rf_control_no));
+      if (!existing) {
+        existing = {
+          reqNo: req.rf_control_no,
+          reqId: req.id,
+          department: req.department || 'Engineering',
+          requestor: req.requestor || 'Staff',
+          purpose: req.purpose || '',
+          status: 'Drafting AOC',
+          requiredSignatures: 4,
+          signatures: [],
+          quotations: [],
+          suppliers: [],
+          updatedAt: formatNow(),
+        };
+        list.unshift(existing);
+        changed = true;
+      }
+      if (!existing.abstractNo) {
+        existing.abstractNo = `${year}-${month}-${String(nextAbs).padStart(3, '0')}`;
+        nextAbs += 1;
+        changed = true;
+      }
+      if (!existing.canvassProposalNo) {
+        existing.canvassProposalNo = `${year}-${String(nextProp).padStart(3, '0')}`;
+        nextProp += 1;
+        changed = true;
+      }
+      if (!existing.venue) {
+        existing.venue = 'LEYECO III MAIN OFFICE';
+        changed = true;
+      }
+      if (!existing.dateOpening) {
+        existing.dateOpening = req.date || formatDateOnly();
+        changed = true;
+      }
+      if (!existing.fundSource) {
+        existing.fundSource = 'General Fund';
+        changed = true;
+      }
+    });
+
+    if (changed) {
+      saveAocs(list);
+    }
+  }
+
+  function syncAbstractMatrixToAocQuotations(entry, req) {
+    const suppliers = defaultSupplierSlots(entry);
+    const items = Array.isArray(req?.items) ? req.items : [];
+    const matrix = entry.quoteMatrix && typeof entry.quoteMatrix === 'object' ? entry.quoteMatrix : {};
+    const quotations = [];
+    let qSeq = Date.now();
+
+    entry.suppliers = suppliers
+      .filter((s) => (s.name || '').trim())
+      .map((s, idx) => ({
+        id: 4100 + idx,
+        name: s.name.trim(),
+        contact: (s.address || '').trim() || 'Verified LEYECO Vendor',
+        address: (s.address || '').trim(),
+        terms: '30 days validity • Net 30',
+      }));
+
+    items.forEach((it, itemIdx) => {
+      const rowMap = matrix[itemIdx] || matrix[String(itemIdx)] || {};
+      suppliers.forEach((sup, supIdx) => {
+        const cell = rowMap[supIdx] || rowMap[String(supIdx)] || {};
+        const supName = (sup.name || '').trim();
+        const price = cell.unitPrice !== '' && cell.unitPrice !== undefined ? Number(cell.unitPrice) : 0;
+        const brand = (cell.brand || '').trim();
+        if (!supName && !price && !brand) return;
+        quotations.push({
+          id: qSeq++,
+          itemIndex: itemIdx,
+          itemDesc: it.description || it.desc || '',
+          qty: Number(it.qty || 1),
+          unit: it.unit || 'pc',
+          supplier: supName || `Supplier ${supIdx + 1}`,
+          brand,
+          unitPrice: Number.isFinite(price) ? price : 0,
+          terms: 'Net 30',
+          isWinner: Boolean(cell.isWinner),
+        });
+      });
+    });
+
+    if (quotations.length || Object.keys(matrix).length) {
+      entry.quotations = quotations;
+    }
+  }
+
+  function saveBacAbstractDraft(reqNo, patch = {}) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const req = getRequisitions().find((r) => String(r.rf_control_no) === String(reqNo));
+    let idx = list.findIndex((a) => String(a.reqNo) === String(reqNo));
+
+    let entry =
+      idx >= 0
+        ? Object.assign({}, list[idx])
+        : {
+            reqNo,
+            reqId: req?.id || Date.now(),
+            department: req?.department || '',
+            requestor: req?.requestor || '',
+            purpose: req?.purpose || '',
+            abstractNo: suggestNextAbstractNo(list),
+            canvassProposalNo: suggestNextCanvassProposalNo(list),
+            rfDate: req?.date || formatDateOnly(),
+            venue: 'LEYECO III MAIN OFFICE',
+            dateOpening: req?.date || formatDateOnly(),
+            fundSource: 'General Fund',
+            remarks: '',
+            status: 'Drafting AOC',
+            requiredSignatures: 4,
+            signatures: [],
+            abstractSignatories: {},
+            abstractSuppliers: defaultSupplierSlots(null),
+            quoteMatrix: {},
+            suppliers: [],
+            quotations: [],
+            updatedAt: formatNow(),
+          };
+
+    const scalarKeys = [
+      'abstractNo',
+      'canvassProposalNo',
+      'rfDate',
+      'venue',
+      'dateOpening',
+      'fundSource',
+      'remarks',
+      'extraItems',
+      'status',
+    ];
+    scalarKeys.forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(patch, k)) {
+        entry[k] = patch[k];
+      }
+    });
+
+    if (Array.isArray(patch.abstractSuppliers)) {
+      entry.abstractSuppliers = patch.abstractSuppliers.slice(0, 6).map((s) => ({
+        name: String(s?.name || ''),
+        address: String(s?.address || ''),
+      }));
+    } else if (!Array.isArray(entry.abstractSuppliers) || !entry.abstractSuppliers.length) {
+      entry.abstractSuppliers = defaultSupplierSlots(entry);
+    }
+
+    if (patch.quoteMatrix && typeof patch.quoteMatrix === 'object') {
+      const nextMatrix = Object.assign({}, entry.quoteMatrix || {});
+      Object.keys(patch.quoteMatrix).forEach((itemIdx) => {
+        const prevRow = Object.assign({}, nextMatrix[itemIdx] || {});
+        const patchRow = patch.quoteMatrix[itemIdx] || {};
+        Object.keys(patchRow).forEach((supIdx) => {
+          prevRow[supIdx] = Object.assign({}, prevRow[supIdx] || {}, patchRow[supIdx] || {});
+        });
+        nextMatrix[itemIdx] = prevRow;
+      });
+      entry.quoteMatrix = nextMatrix;
+    }
+
+    if (patch.abstractSignatories && typeof patch.abstractSignatories === 'object') {
+      entry.abstractSignatories = Object.assign({}, entry.abstractSignatories || {}, patch.abstractSignatories);
+    }
+
+    if (req) {
+      entry.reqId = req.id;
+      if (req.ownerUid && !entry.reqOwnerUid) {
+        entry.reqOwnerUid = req.ownerUid;
+      }
+      entry.department = req.department || entry.department;
+      entry.requestor = req.requestor || entry.requestor;
+      entry.purpose = req.purpose || entry.purpose;
+      if (!entry.rfDate) entry.rfDate = req.date || '';
+    }
+
+    syncAbstractMatrixToAocQuotations(entry, req);
+    entry.updatedAt = formatNow();
+    if (idx >= 0) {
+      list[idx] = entry;
+    } else {
+      list.unshift(entry);
+    }
+    saveAocs(list);
+    const isImmediateAocCloudSync = Boolean(
+      patch.abstractSignatories ||
+      Array.isArray(patch.abstractSuppliers) ||
+      patch.status
+    );
+    scheduleBacAbstractCloudSync(entry, isImmediateAocCloudSync);
+    apiPost('bac.php', { action: 'save_aoc', reqNo, aoc: entry });
+    return buildMergedBacAbstract(req || reqNo);
+  }
+
+  const aocCloudSyncTimers = new Map();
+
+  function mergeAocsWithCloud(localList, cloudList) {
+    const byReqNo = new Map();
+    (Array.isArray(localList) ? localList : []).forEach((a) => {
+      if (a && a.reqNo) byReqNo.set(String(a.reqNo), a);
+    });
+    (Array.isArray(cloudList) ? cloudList : []).forEach((ca) => {
+      if (!ca || !ca.reqNo) return;
+      const key = String(ca.reqNo);
+      const prev = byReqNo.get(key) || {};
+      byReqNo.set(key, Object.assign({}, prev, ca));
+    });
+    return Array.from(byReqNo.values());
+  }
+
+  function scheduleBacAbstractCloudSync(entry, immediate = false) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || typeof sdk.saveBacAbstract !== 'function' || !sdk.isSignedIn()) return;
+    if (!entry || !entry.reqNo) return;
+    const key = String(entry.reqNo);
+    const snapshot = Object.assign({}, entry);
+    const prevTimer = aocCloudSyncTimers.get(key);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      aocCloudSyncTimers.delete(key);
+    }
+    const runSave = () => {
+      aocCloudSyncTimers.delete(key);
+      sdk.saveBacAbstract(snapshot).catch(() => {});
+    };
+    if (immediate) {
+      runSave();
+    } else {
+      aocCloudSyncTimers.set(key, setTimeout(runSave, 450));
+    }
+  }
+
+  function addBacAbstractSupplier(reqNo) {
+    if (!reqNo) return null;
+    const merged = buildMergedBacAbstract(reqNo);
+    if (!merged) return null;
+    const nextSuppliers = merged.suppliers.slice();
+    if (nextSuppliers.length >= 6) return merged;
+    nextSuppliers.push({ name: '', address: '' });
+    return saveBacAbstractDraft(reqNo, { abstractSuppliers: nextSuppliers });
+  }
+
+  function removeBacAbstractSupplier(reqNo, supIdx = null) {
+    if (!reqNo) return null;
+    const merged = buildMergedBacAbstract(reqNo);
+    if (!merged || merged.suppliers.length <= 3) return merged;
+    const idx =
+      supIdx !== null && Number.isInteger(Number(supIdx))
+        ? Number(supIdx)
+        : merged.suppliers.length - 1;
+    if (idx < 0 || idx >= merged.suppliers.length) return merged;
+
+    const nextSuppliers = merged.suppliers.slice();
+    nextSuppliers.splice(idx, 1);
+
+    const nextMatrix = {};
+    const rawList = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    const aoc = (Array.isArray(rawList) ? rawList : []).find((a) => String(a.reqNo) === String(reqNo));
+    const oldMatrix = aoc?.quoteMatrix || {};
+    Object.keys(oldMatrix).forEach((itemIdx) => {
+      const row = oldMatrix[itemIdx] || {};
+      const rebuiltRow = {};
+      Object.keys(row).forEach((sKey) => {
+        const sNum = Number(sKey);
+        if (!Number.isFinite(sNum) || sNum === idx) return;
+        const targetIdx = sNum > idx ? sNum - 1 : sNum;
+        rebuiltRow[targetIdx] = Object.assign({}, row[sKey]);
+      });
+      nextMatrix[itemIdx] = rebuiltRow;
+    });
+
+    const rawCopy = Array.isArray(rawList) ? rawList.slice() : [];
+    const hitIdx = rawCopy.findIndex((a) => String(a.reqNo) === String(reqNo));
+    if (hitIdx >= 0) {
+      rawCopy[hitIdx] = Object.assign({}, rawCopy[hitIdx], {
+        abstractSuppliers: nextSuppliers,
+        quoteMatrix: nextMatrix,
+      });
+      saveAocs(rawCopy);
+    }
+    return saveBacAbstractDraft(reqNo, { abstractSuppliers: nextSuppliers });
+  }
+
+  function toggleBacAbstractWinner(reqNo, itemIdx, supIdx) {
+    if (!reqNo) return null;
+    const merged = buildMergedBacAbstract(reqNo);
+    if (!merged) return null;
+    const item = merged.items[Number(itemIdx)];
+    if (!item) return merged;
+    const currentlyWon = Boolean(item.quotes?.[Number(supIdx)]?.isWinner);
+    const rowPatch = {};
+    merged.suppliers.forEach((_, sIdx) => {
+      rowPatch[sIdx] = { isWinner: sIdx === Number(supIdx) ? !currentlyWon : false };
+    });
+    return saveBacAbstractDraft(reqNo, {
+      quoteMatrix: {
+        [Number(itemIdx)]: rowPatch,
+      },
+    });
+  }
+
+  function autoSelectLowestBidsForAbstract(reqNo) {
+    if (!reqNo) return null;
+    const merged = buildMergedBacAbstract(reqNo);
+    if (!merged) return null;
+    const matrixPatch = {};
+    const awardsBySupplier = new Map();
+
+    merged.items.forEach((it, itemIdx) => {
+      let bestSupIdx = -1;
+      let bestPrice = Infinity;
+      (it.quotes || []).forEach((q, sIdx) => {
+        const p = Number(q?.unitPrice || 0);
+        if (p > 0 && p < bestPrice) {
+          bestPrice = p;
+          bestSupIdx = sIdx;
+        }
+      });
+      const rowPatch = {};
+      merged.suppliers.forEach((sup, sIdx) => {
+        const isWin = sIdx === bestSupIdx;
+        rowPatch[sIdx] = {
+          unitPrice: it.quotes?.[sIdx]?.unitPrice ?? '',
+          brand: it.quotes?.[sIdx]?.brand ?? '',
+          isWinner: isWin,
+        };
+        if (isWin) {
+          const supLabel = (sup.name || `SUPPLIER ${sIdx + 1}`).trim().toUpperCase();
+          if (!awardsBySupplier.has(supLabel)) awardsBySupplier.set(supLabel, []);
+          awardsBySupplier.get(supLabel).push(it.itemNo);
+        }
+      });
+      matrixPatch[itemIdx] = rowPatch;
+    });
+
+    let remarks = merged.remarks || '';
+    if (awardsBySupplier.size === 1) {
+      const [winnerName] = Array.from(awardsBySupplier.keys());
+      remarks = `REMARKS:\nBASED ON THE EVALUATION OF THE SUBMITTED QUOTATIONS, ${winnerName} OFFERED THE LOWEST CALCULATED AND RESPONSIVE BID; THUS, THE AWARD IS RECOMMENDED TO THE SAID SUPPLIER.`;
+    } else if (awardsBySupplier.size > 1) {
+      const parts = Array.from(awardsBySupplier.entries()).map(
+        ([supName, itemNos]) => `${supName} – ITEM NOS. ${itemNos.join(', ')}`
+      );
+      remarks = `REMARKS:\nUPON EVALUATION OF THE SUBMITTED QUOTATIONS, THE FOLLOWING SUPPLIERS ARE RECOMMENDED FOR AWARD BASED ON THE LOWEST OFFERED PRICES PER ITEM: ${parts.join('; ')}.`;
+    }
+
+    return saveBacAbstractDraft(reqNo, {
+      quoteMatrix: matrixPatch,
+      remarks,
+    });
+  }
+
+  function buildMergedBacAbstract(reqOrControlNo) {
+    const req =
+      reqOrControlNo && typeof reqOrControlNo === 'object'
+        ? reqOrControlNo
+        : getRequisitions().find(
+            (r) =>
+              String(r.rf_control_no) === String(reqOrControlNo) ||
+              Number(r.id) === Number(reqOrControlNo)
+          );
+    if (!req) return null;
+
+    const aoc = getAocs().find((a) => String(a.reqNo) === String(req.rf_control_no)) || null;
+    const poRec = getPurchaseOrders().find((p) => String(p.reqNo) === String(req.rf_control_no)) || null;
+    const suppliers = defaultSupplierSlots(aoc);
+    const matrix = aoc?.quoteMatrix && typeof aoc.quoteMatrix === 'object' ? aoc.quoteMatrix : {};
+    const legacyQuotes = Array.isArray(aoc?.quotations) ? aoc.quotations : [];
+
+    const items = (Array.isArray(req.items) ? req.items : []).map((it, itemIdx) => {
+      const qty = Number(it.qty || 0);
+      const rowMatrix = matrix[itemIdx] || matrix[String(itemIdx)] || {};
+      const quotes = suppliers.map((sup, supIdx) => {
+        const mCell = rowMatrix[supIdx] || rowMatrix[String(supIdx)];
+        if (mCell) {
+          const rawP = mCell.unitPrice !== '' && mCell.unitPrice !== undefined ? Number(mCell.unitPrice) : '';
+          const pNum = Number.isFinite(rawP) ? rawP : 0;
+          return {
+            unitPrice: rawP,
+            brand: String(mCell.brand || ''),
+            amount: rawP !== '' && pNum > 0 ? qty * pNum : 0,
+            isWinner: Boolean(mCell.isWinner),
+          };
+        }
+        const legMatch = legacyQuotes.find(
+          (q) =>
+            Number(q.itemIndex) === Number(itemIdx) &&
+            (q.supplier || '').trim().toLowerCase() === (sup.name || '').trim().toLowerCase() &&
+            (sup.name || '').trim() !== ''
+        );
+        if (legMatch) {
+          const pNum = Number(legMatch.unitPrice || 0);
+          return {
+            unitPrice: pNum > 0 ? pNum : '',
+            brand: String(legMatch.brand || ''),
+            amount: pNum > 0 ? qty * pNum : 0,
+            isWinner: Boolean(legMatch.isWinner),
+          };
+        }
+        return { unitPrice: '', brand: '', amount: 0, isWinner: false };
+      });
+
+      return {
+        itemNo: itemIdx + 1,
+        reqItemIdx: itemIdx,
+        qty,
+        unit: it.unit || '',
+        description: it.description || it.desc || '',
+        quotes,
+      };
+    });
+
+    const grandTotals = suppliers.map((_, supIdx) =>
+      items.reduce((sum, it) => sum + Number(it.quotes?.[supIdx]?.amount || 0), 0)
+    );
+
+    const storedSigs = aoc?.abstractSignatories && typeof aoc.abstractSignatories === 'object'
+      ? aoc.abstractSignatories
+      : {};
+    const aocBacSec = (aoc?.signatures || []).find((s) => s.roleKey === 'BAC Secretary');
+
+    const signatories = {};
+    BAC_ABSTRACT_SIGNATORIES.forEach((def) => {
+      const saved = storedSigs[def.key] || {};
+      const fallbackSig =
+        def.key === 'prepared_by'
+          ? poRec?.preparedBySignature || aocBacSec?.signatureDataUrl || null
+          : null;
+      const sigUrl = saved.signature_data_url || fallbackSig;
+      signatories[def.key] = {
+        key: def.key,
+        caption: def.caption,
+        name:
+          saved.name ||
+          (def.key === 'prepared_by' && poRec?.preparedByName
+            ? String(poRec.preparedByName).toUpperCase()
+            : def.defaultName),
+        roleLabel: saved.roleLabel || def.defaultRole,
+        signature_data_url: sigUrl,
+        signed_at:
+          saved.signed_at ||
+          (def.key === 'prepared_by' ? poRec?.preparedBySignedAt || aocBacSec?.signedAt || null : null),
+      };
+    });
+
+    return {
+      reqId: req.id,
+      reqNo: req.rf_control_no,
+      rfDate: aoc?.rfDate || req.date || '',
+      abstractNo: aoc?.abstractNo || '',
+      canvassProposalNo: aoc?.canvassProposalNo || '',
+      venue: aoc?.venue || 'LEYECO III MAIN OFFICE',
+      dateOpening: aoc?.dateOpening || req.date || formatDateOnly(),
+      fundSource: aoc?.fundSource || poRec?.sourceOfFund || 'General Fund',
+      department: req.department || '',
+      requestor: req.requestor || '',
+      purpose: req.purpose || '',
+      reqStatus: req.status || 'Pending Approval',
+      reqStage: req.current_stage || 'Department Head',
+      suppliers,
+      items,
+      grandTotals,
+      remarks: aoc?.remarks || '',
+      signatories,
+    };
   }
 
   function signAocCommittee({ reqNo, slotIndex = null, signerName, signerRole, signatureDataUrl = null }) {
@@ -2981,6 +3952,18 @@
     }
 
     savePurchaseOrders(list);
+    if (patch.preparedBySignature) {
+      saveBacAbstractDraft(reqNo, {
+        abstractSignatories: {
+          prepared_by: {
+            name: String(entry.preparedByName || 'ENGR. THOMAS JOHN C. BURERES').toUpperCase(),
+            roleLabel: 'BAC Secretary',
+            signature_data_url: entry.preparedBySignature,
+            signed_at: entry.preparedBySignedAt || formatNow(),
+          },
+        },
+      });
+    }
     const isImmediateCloudSync = Boolean(
       patch.preparedBySignature ||
       patch.poAutoAssigned ||
@@ -3121,9 +4104,11 @@
       const rawPrice =
         ov.unitPrice !== undefined && ov.unitPrice !== ''
           ? Number(ov.unitPrice)
-          : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
-            ? Number(it.est_unit_cost)
-            : Number(itemAocWinner?.unitPrice || 0);
+          : itemAocWinner && Number(itemAocWinner.unitPrice) > 0
+            ? Number(itemAocWinner.unitPrice)
+            : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
+              ? Number(it.est_unit_cost)
+              : 0;
       const unitPrice = Number.isFinite(rawPrice) ? rawPrice : 0;
       const sourceOfFund =
         ov.sourceOfFund !== undefined && ov.sourceOfFund !== ''
@@ -3760,6 +4745,7 @@
     STORAGE_KEYS,
     SIGNATORY_SLOTS,
     BAC_COMMITTEE_SLOTS,
+    BAC_ABSTRACT_SIGNATORIES,
     STAGE_FLOW,
     ROLE_TO_SLOT,
     formatNow,
@@ -3769,6 +4755,10 @@
     getProfile,
     saveProfile,
     registerInitialSignature,
+    getUserSignatures,
+    getCurrentUserSignatureState,
+    registerUserInitialSignature,
+    getAllRegisteredUserSignatures,
     getRequisitions,
     saveRequisitions,
     getRequisitionById,
@@ -3798,6 +4788,15 @@
     submitAocForApproval,
     returnAocForRecanvass,
     signAocCommittee,
+    suggestNextAbstractNo,
+    suggestNextCanvassProposalNo,
+    ensureAllBacAbstractNumbers,
+    saveBacAbstractDraft,
+    addBacAbstractSupplier,
+    removeBacAbstractSupplier,
+    toggleBacAbstractWinner,
+    autoSelectLowestBidsForAbstract,
+    buildMergedBacAbstract,
     getPurchaseOrders,
     savePurchaseOrders,
     generatePurchaseOrder,
@@ -3819,6 +4818,456 @@
     syncFromServer,
     createSignaturePad,
   };
+
+  // --- Automatic Live Signature Shape Matching ---
+  const SESSION_LOGIN_SIG_KEY = 'leyeco_session_login_sig_v1';
+  const SIG_GRID_W = 64;
+  const SIG_GRID_H = 32;
+  const SIGNATURE_MATCH_THRESHOLD = 0.68;
+  let _testSignatureRasterizer = null;
+  const _activeVerifyLocks = new Set();
+
+  function isSamplePlaceholderSignature(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return true;
+    const trimmed = dataUrl.trim().toLowerCase();
+    return !trimmed || trimmed.startsWith('data:image/svg+xml');
+  }
+
+  function getSessionLoginSignature() {
+    try {
+      const val = global.sessionStorage ? global.sessionStorage.getItem(SESSION_LOGIN_SIG_KEY) : '';
+      return val && !isSamplePlaceholderSignature(val) ? val : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function setSessionLoginSignature(signatureDataUrl) {
+    try {
+      if (!global.sessionStorage) return;
+      if (signatureDataUrl && !isSamplePlaceholderSignature(signatureDataUrl)) {
+        global.sessionStorage.setItem(SESSION_LOGIN_SIG_KEY, String(signatureDataUrl));
+      } else {
+        global.sessionStorage.removeItem(SESSION_LOGIN_SIG_KEY);
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+  }
+
+  function clearSessionLoginSignature() {
+    try {
+      if (global.sessionStorage) {
+        global.sessionStorage.removeItem(SESSION_LOGIN_SIG_KEY);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function setSignatureRasterizerForTest(fn) {
+    _testSignatureRasterizer = typeof fn === 'function' ? fn : null;
+  }
+
+  function rasterizeSignatureDataUrl(dataUrl) {
+    if (_testSignatureRasterizer) {
+      return Promise.resolve(_testSignatureRasterizer(dataUrl));
+    }
+    return new Promise((resolve, reject) => {
+      if (typeof Image !== 'function' || typeof document === 'undefined' || typeof document.createElement !== 'function') {
+        reject(new Error('Canvas rasterizer unavailable'));
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const w = Math.max(1, Math.min(480, img.naturalWidth || img.width || 420));
+          const h = Math.max(1, Math.min(200, img.naturalHeight || img.height || 130));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) {
+            reject(new Error('2D context unavailable'));
+            return;
+          }
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const imgData = ctx.getImageData(0, 0, w, h);
+          resolve({ data: imgData.data, width: w, height: h });
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => reject(new Error('Failed to decode signature image'));
+      img.src = dataUrl;
+    });
+  }
+
+  function extractSignatureFeatures(buf, w, h) {
+    if (!buf || w < 4 || h < 4) return null;
+    const totalPixels = w * h;
+    const isRgba = buf.length >= totalPixels * 4;
+    let hasWhiteBg = false;
+    if (isRgba) {
+      const corners = [
+        0,
+        (w - 1) * 4,
+        (h - 1) * w * 4,
+        ((h - 1) * w + (w - 1)) * 4,
+      ];
+      let whiteCorners = 0;
+      for (let c = 0; c < corners.length; c++) {
+        const idx = corners[c];
+        if (buf[idx + 3] > 200 && buf[idx] > 240 && buf[idx + 1] > 240 && buf[idx + 2] > 240) {
+          whiteCorners++;
+        }
+      }
+      hasWhiteBg = whiteCorners >= 3;
+    }
+
+    const isInkAt = (x, y) => {
+      const pos = y * w + x;
+      if (!isRgba) return buf[pos] > 0;
+      const idx = pos * 4;
+      const a = buf[idx + 3];
+      if (a <= 24) return false;
+      if (!hasWhiteBg) return true;
+      return (buf[idx] + buf[idx + 1] + buf[idx + 2]) / 3 < 235;
+    };
+
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    let inkCount = 0;
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (isInkAt(x, y)) {
+          inkCount++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (inkCount < 8 || (maxX - minX < 3 && maxY - minY < 3)) {
+      return null;
+    }
+
+    const bw = Math.max(1, maxX - minX + 1);
+    const bh = Math.max(1, maxY - minY + 1);
+    const aspect = Math.max(4, bw) / Math.max(4, bh);
+
+    const grid = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
+    const splatX = bw < SIG_GRID_W ? Math.min(2, Math.floor(SIG_GRID_W / bw)) : 0;
+    const splatY = bh < SIG_GRID_H ? Math.min(2, Math.floor(SIG_GRID_H / bh)) : 0;
+
+    for (let y = minY; y <= maxY; y++) {
+      const gyBase = Math.min(SIG_GRID_H - 1, Math.floor(((y - minY) / bh) * SIG_GRID_H));
+      for (let x = minX; x <= maxX; x++) {
+        if (!isInkAt(x, y)) continue;
+        const gxBase = Math.min(SIG_GRID_W - 1, Math.floor(((x - minX) / bw) * SIG_GRID_W));
+        for (let dy = 0; dy <= splatY; dy++) {
+          const gy = Math.min(SIG_GRID_H - 1, gyBase + dy);
+          for (let dx = 0; dx <= splatX; dx++) {
+            const gx = Math.min(SIG_GRID_W - 1, gxBase + dx);
+            grid[gy * SIG_GRID_W + gx] = 1;
+          }
+        }
+      }
+    }
+
+    const dilated = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
+    const zones = new Float64Array(16); // 8 cols x 2 rows
+    const projX = new Float64Array(SIG_GRID_W);
+    const projY = new Float64Array(SIG_GRID_H);
+    let activeCells = 0;
+
+    for (let gy = 0; gy < SIG_GRID_H; gy++) {
+      for (let gx = 0; gx < SIG_GRID_W; gx++) {
+        if (!grid[gy * SIG_GRID_W + gx]) continue;
+        activeCells++;
+        projX[gx]++;
+        projY[gy]++;
+        const zx = Math.min(7, Math.floor((gx * 8) / SIG_GRID_W));
+        const zy = Math.min(1, Math.floor((gy * 2) / SIG_GRID_H));
+        zones[zy * 8 + zx]++;
+
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = gy + dy;
+          if (ny < 0 || ny >= SIG_GRID_H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = gx + dx;
+            if (nx < 0 || nx >= SIG_GRID_W) continue;
+            dilated[ny * SIG_GRID_W + nx] = 1;
+          }
+        }
+      }
+    }
+
+    return {
+      grid,
+      dilated,
+      zones,
+      projX,
+      projY,
+      aspect,
+      fillRatio: activeCells / (SIG_GRID_W * SIG_GRID_H),
+      activeCells,
+      inkCount,
+    };
+  }
+
+  function cosineSim(vecA, vecB) {
+    let dot = 0;
+    let magA = 0;
+    let magB = 0;
+    for (let i = 0; i < vecA.length; i++) {
+      dot += vecA[i] * vecB[i];
+      magA += vecA[i] * vecA[i];
+      magB += vecB[i] * vecB[i];
+    }
+    if (magA === 0 || magB === 0) return 0;
+    return dot / (Math.sqrt(magA) * Math.sqrt(magB));
+  }
+
+  function compareSignatureBitmaps(bufA, wA, hA, bufB, wB, hB) {
+    const featA = extractSignatureFeatures(bufA, wA, hA);
+    const featB = extractSignatureFeatures(bufB, wB, hB);
+    if (!featA || !featB) {
+      return { matched: false, score: 0, reason: 'incomplete' };
+    }
+
+    let hitAinB = 0;
+    let hitBinA = 0;
+    let exactHits = 0;
+    const total = SIG_GRID_W * SIG_GRID_H;
+    for (let i = 0; i < total; i++) {
+      const a = featA.grid[i];
+      const b = featB.grid[i];
+      if (a && b) exactHits++;
+      if (a && featB.dilated[i]) hitAinB++;
+      if (b && featA.dilated[i]) hitBinA++;
+    }
+
+    const recallA = featA.activeCells ? hitAinB / featA.activeCells : 0;
+    const recallB = featB.activeCells ? hitBinA / featB.activeCells : 0;
+    const f1Soft = recallA + recallB > 0 ? (2 * recallA * recallB) / (recallA + recallB) : 0;
+    const exactOverlap = (2 * exactHits) / Math.max(1, featA.activeCells + featB.activeCells);
+    const shapeScore = 0.78 * f1Soft + 0.22 * exactOverlap;
+
+    const zoneScore = cosineSim(featA.zones, featB.zones);
+    const projScore = 0.5 * (cosineSim(featA.projX, featB.projX) + cosineSim(featA.projY, featB.projY));
+    const aspectRatio = Math.min(featA.aspect, featB.aspect) / Math.max(featA.aspect, featB.aspect);
+    const aspectScore = Math.pow(aspectRatio, 0.55);
+    const maxFill = Math.max(0.08, featA.fillRatio, featB.fillRatio);
+    const fillScore = 1 - Math.min(1, Math.abs(featA.fillRatio - featB.fillRatio) / maxFill);
+
+    const score =
+      0.38 * shapeScore +
+      0.25 * zoneScore +
+      0.17 * projScore +
+      0.12 * aspectScore +
+      0.08 * fillScore;
+
+    const rounded = Math.round(score * 1000) / 1000;
+    return {
+      matched: score >= SIGNATURE_MATCH_THRESHOLD,
+      score: rounded,
+      reason: score >= SIGNATURE_MATCH_THRESHOLD ? 'matched' : 'mismatch',
+      details: {
+        shapeScore: Math.round(shapeScore * 1000) / 1000,
+        zoneScore: Math.round(zoneScore * 1000) / 1000,
+        projScore: Math.round(projScore * 1000) / 1000,
+        aspectScore: Math.round(aspectScore * 1000) / 1000,
+        fillScore: Math.round(fillScore * 1000) / 1000,
+      },
+    };
+  }
+
+  function resolveReferenceSignatureForCurrentUser({ phase = 'action', roleKey = '' } = {}) {
+    const state = getCurrentUserSignatureState(roleKey);
+    const officialSig =
+      state && state.specimenSignature && !isSamplePlaceholderSignature(state.specimenSignature)
+        ? state.specimenSignature
+        : '';
+
+    if (phase === 'login') {
+      return officialSig;
+    }
+
+    const sessionSig = getSessionLoginSignature();
+    return sessionSig || officialSig || '';
+  }
+
+  function canRunSignatureMatchNow({ phase = 'action', roleKey = '' } = {}) {
+    const refSig = resolveReferenceSignatureForCurrentUser({ phase, roleKey });
+    if (!refSig) return false;
+    if (_testSignatureRasterizer) return true;
+    return (
+      typeof Image === 'function' &&
+      typeof document !== 'undefined' &&
+      typeof document.createElement === 'function'
+    );
+  }
+
+  async function verifySignatureMatch(drawnDataUrl, referenceDataUrl) {
+    if (!drawnDataUrl || typeof drawnDataUrl !== 'string') {
+      return { matched: false, score: 0, reason: 'empty', message: 'Please draw your signature first.' };
+    }
+    if (!referenceDataUrl || isSamplePlaceholderSignature(referenceDataUrl)) {
+      return { matched: true, score: 1, reason: 'no_reference', message: '' };
+    }
+    if (drawnDataUrl === referenceDataUrl) {
+      return { matched: true, score: 1, reason: 'identical', message: '' };
+    }
+
+    const [bmpDrawn, bmpRef] = await Promise.all([
+      rasterizeSignatureDataUrl(drawnDataUrl),
+      rasterizeSignatureDataUrl(referenceDataUrl),
+    ]);
+
+    const res = compareSignatureBitmaps(
+      bmpDrawn.data,
+      bmpDrawn.width,
+      bmpDrawn.height,
+      bmpRef.data,
+      bmpRef.width,
+      bmpRef.height
+    );
+
+    if (res.reason === 'incomplete') {
+      return {
+        ...res,
+        message: 'Drawn signature is too faint or incomplete to verify. Please sign clearly and try again.',
+      };
+    }
+
+    return {
+      ...res,
+      message: res.matched
+        ? ''
+        : 'Signature does not match your official/login signature. Please affix your matching signature.',
+    };
+  }
+
+  async function verifyCurrentUserSignatureMatch(drawnDataUrl, { phase = 'action', roleKey = '' } = {}) {
+    const refSig = resolveReferenceSignatureForCurrentUser({ phase, roleKey });
+    if (!refSig) {
+      return { matched: true, score: 1, reason: 'no_reference', message: '' };
+    }
+    const result = await verifySignatureMatch(drawnDataUrl, refSig);
+    if (!result.matched && result.reason === 'mismatch') {
+      return {
+        ...result,
+        message:
+          phase === 'login'
+            ? 'Signature does not match your official registered signature. Access denied — please draw your matching signature.'
+            : 'Signature does not match your login/official signature. Submission blocked — please affix your matching signature.',
+      };
+    }
+    return result;
+  }
+
+  async function verifyCurrentUserSignatureMatchGuarded(
+    lockKey,
+    drawnDataUrl,
+    { phase = 'action', roleKey = '', buttonEl = null } = {}
+  ) {
+    const key = `${phase}:${roleKey || 'default'}:${lockKey || 'action'}`;
+    if (_activeVerifyLocks.has(key)) {
+      return { matched: false, busy: true, score: 0, reason: 'busy', message: '' };
+    }
+    _activeVerifyLocks.add(key);
+    const prevDisabled = buttonEl ? Boolean(buttonEl.disabled) : false;
+    if (buttonEl) buttonEl.disabled = true;
+    try {
+      return await verifyCurrentUserSignatureMatch(drawnDataUrl, { phase, roleKey });
+    } catch (e) {
+      return {
+        matched: false,
+        score: 0,
+        reason: 'decode_error',
+        message: 'Unable to verify signature image. Please clear and draw your signature again.',
+      };
+    } finally {
+      _activeVerifyLocks.delete(key);
+      if (buttonEl) buttonEl.disabled = prevDisabled;
+    }
+  }
+
+  function runWithSignatureMatchCheck({
+    drawnDataUrl,
+    phase = 'action',
+    roleKey = '',
+    buttonEl = null,
+    onMismatch,
+    onVerified,
+  }) {
+    if (!canRunSignatureMatchNow({ phase, roleKey })) {
+      if (typeof onVerified === 'function') {
+        onVerified(drawnDataUrl, { matched: true, score: 1, reason: 'skipped' });
+      }
+      return;
+    }
+
+    const lockKey = (buttonEl && buttonEl.id) || 'action';
+    verifyCurrentUserSignatureMatchGuarded(lockKey, drawnDataUrl, {
+      phase,
+      roleKey,
+      buttonEl,
+    }).then((result) => {
+      if (!result || result.busy) return;
+      if (!result.matched) {
+        if (typeof onMismatch === 'function') onMismatch(result);
+        return;
+      }
+      if (typeof onVerified === 'function') onVerified(drawnDataUrl, result);
+    });
+  }
+
+  async function verifyPadSignatureMatch(
+    pad,
+    { lockKey = 'action', phase = 'action', roleKey = '', buttonEl = null, onMismatch = null } = {}
+  ) {
+    if (!pad || typeof pad.toDataURL !== 'function') return true;
+    const res = await verifyCurrentUserSignatureMatchGuarded(lockKey, pad.toDataURL(), {
+      phase,
+      roleKey,
+      buttonEl,
+    });
+    if (!res || !res.matched) {
+      if (res && !res.busy && typeof onMismatch === 'function') {
+        onMismatch(
+          res.message ||
+            'Signature does not match your login/official signature. Submission blocked — please affix your matching signature.'
+        );
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Object.assign(StoreAPI, {
+    SIGNATURE_MATCH_THRESHOLD,
+    isSamplePlaceholderSignature,
+    getSessionLoginSignature,
+    setSessionLoginSignature,
+    clearSessionLoginSignature,
+    setSignatureRasterizerForTest,
+    compareSignatureBitmaps,
+    resolveReferenceSignatureForCurrentUser,
+    canRunSignatureMatchNow,
+    verifySignatureMatch,
+    verifyCurrentUserSignatureMatch,
+    verifyCurrentUserSignatureMatchGuarded,
+    verifyPadSignatureMatch,
+    runWithSignatureMatchCheck,
+  });
 
   global.LeyecoRequisitionStore = StoreAPI;
   // Backward-compatible alias for Admin Dashboard & existing modules

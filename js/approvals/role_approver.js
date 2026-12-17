@@ -236,10 +236,16 @@
    * ----------------------------------------------------------------------- */
   function refreshProfileUI() {
     const profile = Store.getProfile(ROLE);
-    const hasSpecimen = Boolean(profile.specimenSignature) && !profile.simulateFirstLogin;
+    const sigState = Store.getCurrentUserSignatureState
+      ? Store.getCurrentUserSignatureState(ROLE)
+      : profile;
+    const effectiveName = sigState.fullName || profile.fullName;
+    const effectiveRole = sigState.role || profile.role;
+    const effectiveDept = sigState.department || profile.department;
+    const hasSpecimen = Boolean(sigState.specimenSignature) && !profile.simulateFirstLogin;
 
     if (approverChipName) {
-      approverChipName.textContent = `${profile.fullName} (${formatDisplayRole(profile.role)})`;
+      approverChipName.textContent = `${effectiveName} (${formatDisplayRole(effectiveRole)})`;
     }
 
     window.LeyecoUserPopover?.refresh();
@@ -247,18 +253,18 @@
     if (simulateFirstLoginBtn) {
       simulateFirstLoginBtn.classList.toggle(
         'active',
-        Boolean(profile.simulateFirstLogin || !profile.specimenSignature)
+        Boolean(profile.simulateFirstLogin || !hasSpecimen)
       );
       simulateFirstLoginBtn.textContent = hasSpecimen
         ? '🧪 Simulate First Login'
         : '🧪 First Login Active';
     }
 
-    if (profileFullName) profileFullName.textContent = profile.fullName;
-    if (profileRole) profileRole.textContent = formatDisplayRole(profile.role);
-    if (profileDept) profileDept.textContent = formatDisplayDept(profile.department);
+    if (profileFullName) profileFullName.textContent = effectiveName;
+    if (profileRole) profileRole.textContent = formatDisplayRole(effectiveRole);
+    if (profileDept) profileDept.textContent = formatDisplayDept(effectiveDept);
     if (profileSigRegisteredAt) {
-      profileSigRegisteredAt.textContent = profile.registeredAt || 'Not registered yet';
+      profileSigRegisteredAt.textContent = sigState.registeredAt || profile.registeredAt || 'Not registered yet';
     }
 
     if (profileSigStatus) {
@@ -268,7 +274,7 @@
 
     if (profileSpecimenPreview) {
       if (hasSpecimen) {
-        profileSpecimenPreview.innerHTML = `<img src="${profile.specimenSignature}" alt="Registered Signature" />`;
+        profileSpecimenPreview.innerHTML = `<img src="${sigState.specimenSignature}" alt="Registered Signature" />`;
       } else {
         profileSpecimenPreview.innerHTML = `<span class="sig-thumb-empty">No registered signature yet.</span>`;
       }
@@ -298,7 +304,16 @@
     }
   }
 
-  function openFirstLoginModalIfNeeded() {
+  function openFirstLoginModalIfNeeded(forceSetup = false) {
+    if (window.LeyecoUserPopover?.requireSignatureSecurity) {
+      if (forceSetup) {
+        window.LeyecoUserPopover.openSignatureSecurityModal?.({ forceSetup: true });
+        return true;
+      }
+      return !window.LeyecoUserPopover.requireSignatureSecurity({
+        actionLabel: 'approve & sign forms',
+      });
+    }
     const profile = Store.getProfile(ROLE);
     if (!profile.specimenSignature || profile.simulateFirstLogin) {
       hideBanner(firstLoginMessage);
@@ -318,8 +333,7 @@
     return false;
   }
 
-  cancelFirstLoginBtn?.addEventListener('click', closeFirstLoginModal);
-  bindSafeBackdropClose(firstLoginModal, closeFirstLoginModal);
+  // First-login signature registration is strictly mandatory (no X close or backdrop dismiss)
 
   simulateFirstLoginBtn?.addEventListener('click', () => {
     const profile = Store.getProfile(ROLE);
@@ -356,6 +370,7 @@
 
     const dataUrl = firstLoginPad.toDataURL();
     Store.registerInitialSignature(ROLE, dataUrl);
+    Store.setSessionLoginSignature?.(dataUrl);
     firstLoginModal?.classList.add('hidden');
     refreshProfileUI();
     showBanner(
@@ -1061,9 +1076,16 @@
     resetApproverReqForm();
   });
 
-  approverReqForm?.addEventListener('submit', (e) => {
+  approverReqForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideBanner(approverReqBanner);
+
+    if (
+      window.LeyecoUserPopover?.requireSignatureSecurity &&
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit FM-PUR-05' })
+    ) {
+      return;
+    }
 
     const profile = Store.getProfile(ROLE);
     const requestorName = (approverReqName?.value || profile.fullName || '').trim();
@@ -1097,6 +1119,18 @@
         'Please affix your Requested By live e-signature before submitting FM-PUR-05.',
         true
       );
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: ROLE }) &&
+      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
+        lockKey: 'approver_own_req_submit',
+        roleKey: ROLE,
+        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
+        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
+      }))
+    ) {
       return;
     }
 
@@ -1425,10 +1459,22 @@
     liveSignModal?.classList.add('hidden');
   });
 
-  confirmLiveSigBtn?.addEventListener('click', () => {
+  confirmLiveSigBtn?.addEventListener('click', async () => {
     if (!selectedReqId) return;
     if (!liveSignPad || liveSignPad.isEmpty()) {
       showBanner(liveSignMessage, 'Please sign on the pad before confirming the approval.', true);
+      return;
+    }
+
+    if (
+      Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: ROLE }) &&
+      !(await Store.verifyPadSignatureMatch(liveSignPad, {
+        lockKey: 'approver_stage_sign',
+        roleKey: ROLE,
+        buttonEl: confirmLiveSigBtn,
+        onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
+      }))
+    ) {
       return;
     }
 
@@ -1499,6 +1545,7 @@
   });
 
   window.addEventListener('leyeco:sig-request-submitted', renderMyChangeRequests);
+  window.addEventListener('leyeco:signature-verified', refreshProfileUI);
 
   /* --------------------------------------------------------------------------
    * Logout & Global Modal Escape Handling (Delete Account lives in the topbar Settings modal)
@@ -1511,7 +1558,8 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (firstLoginModal && !firstLoginModal.classList.contains('hidden')) {
-      closeFirstLoginModal();
+      e.preventDefault();
+      return;
     } else if (liveSignModal && !liveSignModal.classList.contains('hidden')) {
       liveSignModal.classList.add('hidden');
     } else if (fmPreviewModal && !fmPreviewModal.classList.contains('hidden')) {
@@ -1597,5 +1645,5 @@
     // ignore URL param errors
   }
 
-  openFirstLoginModalIfNeeded();
+  // Startup signature security prompt is handled uniformly by user_popover.js (#globalSigSecurityModal)
 })();

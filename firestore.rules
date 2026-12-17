@@ -71,6 +71,11 @@ service cloud.firestore {
         'Canvasing',
         'Canvassing',
         'Canvasser',
+        'BAC Member',
+        'BAC Member 2',
+        'BAC Vice-Chairperson',
+        'BAC Vice -Chairperson',
+        'BAC Chairperson',
         'BAC Secretary',
         'Admin'
       ];
@@ -81,6 +86,28 @@ service cloud.firestore {
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
         (isApproverRole(getStaffProfile().role) || isApproverRole(getStaffProfile().secondaryRole))
+      );
+    }
+
+    function isBacCommitteeRole(roleVal) {
+      return roleVal in [
+        'Canvasing',
+        'Canvassing',
+        'Canvasser',
+        'BAC Member',
+        'BAC Member 2',
+        'BAC Vice-Chairperson',
+        'BAC Vice -Chairperson',
+        'BAC Chairperson',
+        'BAC Secretary'
+      ];
+    }
+
+    function isBacCommitteeStaff() {
+      return isAdmin() || (
+        hasStaffProfile() &&
+        getStaffProfile().status == 'active' &&
+        (isBacCommitteeRole(getStaffProfile().role) || isBacCommitteeRole(getStaffProfile().secondaryRole))
       );
     }
 
@@ -96,8 +123,24 @@ service cloud.firestore {
           (roleKey == 'Auditor' && (getStaffProfile().role == 'Internal Auditor' || getStaffProfile().secondaryRole == 'Internal Auditor')) ||
           (roleKey == 'Internal Auditor' && (getStaffProfile().role == 'Auditor' || getStaffProfile().secondaryRole == 'Auditor')) ||
           (roleKey == 'BAC Secretary' && (
-            getStaffProfile().role in ['Canvasing', 'Canvassing', 'Canvasser', 'BAC Secretary'] ||
-            getStaffProfile().secondaryRole in ['Canvasing', 'Canvassing', 'Canvasser', 'BAC Secretary']
+            isBacCommitteeRole(getStaffProfile().role) ||
+            isBacCommitteeRole(getStaffProfile().secondaryRole)
+          )) ||
+          (roleKey == 'BAC Member' && (
+            getStaffProfile().role in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson']
+          )) ||
+          (roleKey == 'BAC Vice-Chairperson' && (
+            getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson']
+          )) ||
+          (roleKey == 'BAC Vice -Chairperson' && (
+            getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson']
+          )) ||
+          (roleKey == 'BAC Chairperson' && (
+            getStaffProfile().role == 'BAC Chairperson' ||
+            getStaffProfile().secondaryRole == 'BAC Chairperson'
           ))
         )
       );
@@ -113,6 +156,13 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
         data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidAdminStatusDoc(data) {
+      return data.keys().hasAll(['adminExists', 'updatedAt']) &&
+        data.keys().hasOnly(['adminExists', 'updatedAt']) &&
+        data.adminExists is bool &&
+        data.updatedAt is timestamp;
     }
 
     function isValidUserAccount(data, uid) {
@@ -143,6 +193,10 @@ service cloud.firestore {
           'Canvasing',
           'Canvassing',
           'Canvasser',
+          'BAC Member',
+          'BAC Vice-Chairperson',
+          'BAC Vice -Chairperson',
+          'BAC Chairperson',
           'BAC Secretary',
           'Admin'
         ] &&
@@ -159,6 +213,10 @@ service cloud.firestore {
           'Canvasing',
           'Canvassing',
           'Canvasser',
+          'BAC Member',
+          'BAC Vice-Chairperson',
+          'BAC Vice -Chairperson',
+          'BAC Chairperson',
           'BAC Secretary'
         ] &&
         data.status is string && data.status.size() <= 24 && data.status in ['pending', 'active', 'inactive', 'deactivated', 'rejected'] &&
@@ -183,6 +241,9 @@ service cloud.firestore {
           'Budget Officer',
           'Auditor',
           'General Manager',
+          'BAC Member',
+          'BAC Vice-Chairperson',
+          'BAC Chairperson',
           'BAC Secretary'
         ] &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
@@ -401,6 +462,119 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Assumed Data Model — Collection: bac_abstracts/{abstractId}
+    // Fields (22 required, strict schema):
+    //   - abstractId: string (immutable, == abstractId, isValidId)
+    //   - numericId: number (immutable, >= 1)
+    //   - reqNo: string (immutable, 1..40)
+    //   - reqId: number (immutable, >= 0)
+    //   - ownerUid: string (immutable, isValidId)
+    //   - reqOwnerUid: string (<= 128, '' or isValidId; non-admin cannot alter once non-empty)
+    //   - abstractNo: string (<= 40)
+    //   - canvassProposalNo: string (<= 40)
+    //   - rfDate: string (<= 40)
+    //   - venue: string (<= 200)
+    //   - dateOpening: string (<= 40)
+    //   - fundSource: string (<= 120)
+    //   - department: string (<= 120)
+    //   - purpose: string (<= 1000)
+    //   - status: string (<= 40, enum: 'Abstract Draft', 'In Canvassing', 'Awarded', 'Completed')
+    //   - remarks: string (<= 2000)
+    //   - abstractSuppliers: list (size <= 6, map entries)
+    //   - quoteMatrix: map (size <= 60)
+    //   - abstractSignatories: map (size <= 10, keys strictly limited to the 6 BAC signatory slots)
+    //   - quotations: list (size <= 20, map entries)
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    //   - updatedAt: timestamp (== request.time on create & update)
+    function isValidBacAbstract(data, abstractId) {
+      return data.keys().hasAll([
+          'abstractId', 'numericId', 'reqNo', 'reqId', 'ownerUid', 'reqOwnerUid',
+          'abstractNo', 'canvassProposalNo', 'rfDate', 'venue', 'dateOpening',
+          'fundSource', 'department', 'purpose', 'status', 'remarks',
+          'abstractSuppliers', 'quoteMatrix', 'abstractSignatories', 'quotations',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'abstractId', 'numericId', 'reqNo', 'reqId', 'ownerUid', 'reqOwnerUid',
+          'abstractNo', 'canvassProposalNo', 'rfDate', 'venue', 'dateOpening',
+          'fundSource', 'department', 'purpose', 'status', 'remarks',
+          'abstractSuppliers', 'quoteMatrix', 'abstractSignatories', 'quotations',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.abstractId is string && data.abstractId == abstractId && isValidId(data.abstractId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.reqNo is string && data.reqNo.size() >= 1 && data.reqNo.size() <= 40 &&
+        data.reqId is number && data.reqId >= 0 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.reqOwnerUid is string && data.reqOwnerUid.size() <= 128 &&
+          (data.reqOwnerUid == '' || isValidId(data.reqOwnerUid)) &&
+        data.abstractNo is string && data.abstractNo.size() <= 40 &&
+        data.canvassProposalNo is string && data.canvassProposalNo.size() <= 40 &&
+        data.rfDate is string && data.rfDate.size() <= 40 &&
+        data.venue is string && data.venue.size() <= 200 &&
+        data.dateOpening is string && data.dateOpening.size() <= 40 &&
+        data.fundSource is string && data.fundSource.size() <= 120 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.purpose is string && data.purpose.size() <= 1000 &&
+        data.status is string && data.status.size() <= 40 && data.status in [
+          'Abstract Draft',
+          'In Canvassing',
+          'Awarded',
+          'Completed'
+        ] &&
+        data.remarks is string && data.remarks.size() <= 2000 &&
+        data.abstractSuppliers is list && data.abstractSuppliers.size() <= 6 &&
+          (data.abstractSuppliers.size() == 0 || data.abstractSuppliers[0] is map) &&
+        data.quoteMatrix is map && data.quoteMatrix.size() <= 60 &&
+        data.abstractSignatories is map && data.abstractSignatories.size() <= 10 &&
+          data.abstractSignatories.keys().hasOnly([
+            'prepared_by',
+            'bac_member_1',
+            'bac_member_2',
+            'bac_member_3',
+            'bac_vice_chair',
+            'bac_chair'
+          ]) &&
+        data.quotations is list && data.quotations.size() <= 20 &&
+          (data.quotations.size() == 0 || data.quotations[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Assumed Data Model — Collection: user_signatures/{uid}
+    // Contains PII (email) and official specimen signature; strictly isolated to owner or Admin.
+    // Fields (10 required, strict schema):
+    //   - uid: string (immutable, == uid, isValidId)
+    //   - email: string (3..200, must match verified auth email on non-admin create)
+    //   - fullName: string (1..120)
+    //   - role: string (1..60; non-admin cannot set 'Admin' on create)
+    //   - roleKey: string (0..60; non-admin cannot set 'Admin' on create)
+    //   - department: string (0..120)
+    //   - specimenSignature: string (1..250000)
+    //   - registeredAt: string (0..64)
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    //   - updatedAt: timestamp (== request.time on create & update)
+    function isValidUserSignature(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'fullName', 'role', 'roleKey', 'department',
+          'specimenSignature', 'registeredAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'role', 'roleKey', 'department',
+          'specimenSignature', 'registeredAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 60 &&
+        data.roleKey is string && data.roleKey.size() <= 60 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.specimenSignature is string && data.specimenSignature.size() >= 1 && data.specimenSignature.size() <= 250000 &&
+        data.registeredAt is string && data.registeredAt.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive for all Blueprint Collections)
     // -------------------------------------------------------------------------
@@ -415,6 +589,19 @@ service cloud.firestore {
         isAdmin();
       allow update: if false;
       allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+    }
+
+    // 1b. Non-PII System Bootstrap Status (Public single-doc get for pre-auth registration check)
+    match /system_meta/{docId} {
+      allow get: if docId == 'admin_status';
+      allow list: if false;
+      allow create, update: if docId == 'admin_status' &&
+        isVerifiedUser() &&
+        isAdmin() &&
+        isValidAdminStatusDoc(incoming()) &&
+        incoming().adminExists == true &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // 2. Staff Users (Strict PII Isolation)
@@ -741,6 +928,99 @@ service cloud.firestore {
           'preparedBySignature', 'preparedBySignedAt', 'reqOwnerUid', 'updatedAt'
         ]);
       allow delete: if isVerifiedUser() && isValidId(poId) && isAdmin();
+    }
+
+    // 9. BAC Abstract of Quotations / Bids (AOC)
+    match /bac_abstracts/{abstractId} {
+      allow get: if isValidId(abstractId) && (
+        isAdmin() ||
+        isApproverStaff() ||
+        (isActiveStaff() && (
+          existing().ownerUid == request.auth.uid ||
+          existing().reqOwnerUid == request.auth.uid
+        ))
+      );
+      allow list: if isAdmin() ||
+        (isApproverStaff() && resource.data.status in [
+          'Abstract Draft',
+          'In Canvassing',
+          'Awarded',
+          'Completed'
+        ]) ||
+        (isActiveStaff() && (
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.reqOwnerUid == request.auth.uid
+        ));
+      allow create: if isVerifiedUser() && isValidId(abstractId) &&
+        isValidBacAbstract(incoming(), abstractId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          isBacCommitteeStaff() ||
+          (
+            isActiveStaff() &&
+            incoming().reqOwnerUid == request.auth.uid &&
+            incoming().status == 'Abstract Draft' &&
+            incoming().abstractSignatories.size() == 0
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(abstractId) &&
+        isValidBacAbstract(incoming(), abstractId) &&
+        incoming().abstractId == existing().abstractId &&
+        incoming().numericId == existing().numericId &&
+        incoming().reqNo == existing().reqNo &&
+        incoming().reqId == existing().reqId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isBacCommitteeStaff()) &&
+        (isAdmin() || existing().reqOwnerUid == '' || incoming().reqOwnerUid == existing().reqOwnerUid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'abstractNo', 'canvassProposalNo', 'rfDate', 'venue', 'dateOpening',
+          'fundSource', 'department', 'purpose', 'status', 'remarks',
+          'abstractSuppliers', 'quoteMatrix', 'abstractSignatories',
+          'quotations', 'reqOwnerUid', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(abstractId) && isAdmin();
+    }
+
+    // 10. Per-User Registered Official Signature Registry (Strict PII Isolation)
+    match /user_signatures/{uid} {
+      allow get: if isValidId(uid) && (
+        isAdmin() ||
+        (isActiveStaff() && isOwner(uid))
+      );
+      allow list: if isAdmin() ||
+        (isActiveStaff() && resource.data.uid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(uid) &&
+        isValidUserSignature(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isActiveStaff() &&
+            isOwner(uid) &&
+            request.auth.token.email is string &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().role != 'Admin' &&
+            incoming().roleKey != 'Admin'
+          )
+        );
+      allow update: if isVerifiedUser() && isValidId(uid) &&
+        isValidUserSignature(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'fullName', 'role', 'roleKey', 'department',
+          'specimenSignature', 'registeredAt', 'updatedAt'
+        ]);
+      // Admin-only delete prevents active staff from bypassing Admin-approved signature changes via delete+create.
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
     }
   }
 }

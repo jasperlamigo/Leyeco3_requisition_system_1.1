@@ -159,16 +159,31 @@
     const grandTotalVal = Number(canvassPoObj.grandTotal || 0);
     const grandTotalDisplay = grandTotalVal > 0 ? formatMoney(grandTotalVal) : '₱0.00';
 
+    const wrapPrintableField = (inputHtml, mirrorVal, extraClass = '') =>
+      editable
+        ? `<span class="po-print-field-wrap${extraClass ? ' ' + extraClass : ''}">${inputHtml}<span class="po-print-val${extraClass ? ' ' + extraClass : ''}">${escapeHtml(mirrorVal || '')}</span></span>`
+        : inputHtml;
+
     const poNoControl = editable
-      ? `<input type="text" class="po-inline-input po-inline-pono" data-po-header="poNo" value="${escapeHtml(canvassPoObj.poNo || '')}" placeholder="PO-2026-000" aria-label="Purchase Order Number" />`
+      ? wrapPrintableField(
+          `<input type="text" class="po-inline-input po-inline-pono" data-po-header="poNo" value="${escapeHtml(canvassPoObj.poNo || '')}" placeholder="PO-2026-000" aria-label="Purchase Order Number" />`,
+          canvassPoObj.poNo || '',
+          'po-doc-number-wrap'
+        )
       : `<span class="po-doc-number">${escapeHtml(canvassPoObj.poNo || '')}</span>`;
 
     const supplierControl = editable
-      ? `<input type="text" class="po-inline-input" data-po-header="supplier" value="${escapeHtml(canvassPoObj.supplier || '')}" placeholder="Enter Supplier / Vendor" aria-label="TO Supplier" />`
+      ? wrapPrintableField(
+          `<input type="text" class="po-inline-input" data-po-header="supplier" value="${escapeHtml(canvassPoObj.supplier || '')}" placeholder="Enter Supplier / Vendor" aria-label="TO Supplier" />`,
+          canvassPoObj.supplier || ''
+        )
       : escapeHtml(canvassPoObj.supplier || '');
 
     const dateControl = editable
-      ? `<input type="text" class="po-inline-input" data-po-header="date" value="${escapeHtml(canvassPoObj.date || '')}" placeholder="Date" aria-label="Purchase Order Date" />`
+      ? wrapPrintableField(
+          `<input type="text" class="po-inline-input" data-po-header="date" value="${escapeHtml(canvassPoObj.date || '')}" placeholder="Date" aria-label="Purchase Order Date" />`,
+          canvassPoObj.date || ''
+        )
       : escapeHtml(canvassPoObj.date || '');
 
     const conformeUpper = String(canvassPoObj.conforme || '').toUpperCase();
@@ -182,49 +197,6 @@
     containerEl.innerHTML = `
       <div class="po-form-scroll">
         <article class="po-form-sheet${densityClass}" aria-label="Official LEYECO III Purchase Order and Canvasing Form">
-          <div class="po-header">
-            <div class="po-brand-left">
-              <img class="po-logo-img" src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
-              <div class="po-brand-text">
-                <span class="po-coop-abbr">LEYECO III</span>
-                <span class="po-coop-full">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-                <span class="po-coop-tagline">Lighting Houses, Lighting Homes, Lighting Hopes</span>
-              </div>
-            </div>
-            <div class="po-iso-right">
-              <img class="po-iso-img" src="../../assets/nqa-iso9001.png" alt="NQA ISO 9001 Registered UKAS Quality Management" />
-            </div>
-          </div>
-
-          <div class="po-title-row">
-            <h2 class="po-doc-title">PURCHASE ORDER NO.:</h2>
-            ${poNoControl}
-          </div>
-
-          <table class="po-meta-table">
-            <colgroup>
-              <col style="width: 6%;" />
-              <col style="width: 58%;" />
-              <col style="width: 7%;" />
-              <col style="width: 29%;" />
-            </colgroup>
-            <tbody>
-              <tr>
-                <td class="po-meta-label">TO:</td>
-                <td class="po-meta-val">${supplierControl}</td>
-                <td class="po-meta-label">Date:</td>
-                <td class="po-meta-val">${dateControl}</td>
-              </tr>
-              <tr class="po-meta-spacer">
-                <td colspan="4">&nbsp;</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <p class="po-directive">
-            Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered. Be informed further to DELIVER the same to ${escapeHtml(canvassPoObj.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte')}.
-          </p>
-
           <table class="po-items-table">
             <colgroup>
               <col style="width: 6.5%;" />
@@ -237,7 +209,53 @@
               <col style="width: 14.5%;" />
             </colgroup>
             <thead>
-              <tr>
+              <tr class="po-repeat-header-row">
+                <th colspan="8" class="po-repeat-header-cell">
+                  <div class="po-header">
+                    <div class="po-brand-left">
+                      <img class="po-logo-img" src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
+                      <div class="po-brand-text">
+                        <span class="po-coop-abbr">LEYECO III</span>
+                        <span class="po-coop-full">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
+                        <span class="po-coop-tagline">Lighting Houses, Lighting Homes, Lighting Hopes</span>
+                      </div>
+                    </div>
+                    <div class="po-iso-right">
+                      <img class="po-iso-img" src="../../assets/nqa-iso9001.png" alt="NQA ISO 9001 Registered UKAS Quality Management" />
+                    </div>
+                  </div>
+
+                  <div class="po-title-row">
+                    <h2 class="po-doc-title">PURCHASE ORDER NO.:</h2>
+                    ${poNoControl}
+                  </div>
+
+                  <table class="po-meta-table">
+                    <colgroup>
+                      <col style="width: 6%;" />
+                      <col style="width: 58%;" />
+                      <col style="width: 7%;" />
+                      <col style="width: 29%;" />
+                    </colgroup>
+                    <tbody>
+                      <tr>
+                        <td class="po-meta-label">TO:</td>
+                        <td class="po-meta-val">${supplierControl}</td>
+                        <td class="po-meta-label">Date:</td>
+                        <td class="po-meta-val">${dateControl}</td>
+                      </tr>
+                      <tr class="po-meta-spacer">
+                        <td colspan="4">&nbsp;</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <p class="po-directive">
+                    Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered. Be informed further to DELIVER the same to ${escapeHtml(canvassPoObj.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte')}.
+                  </p>
+                </th>
+              </tr>
+              <tr class="po-col-head-row">
                 <th>ITEM NO.</th>
                 <th>QTY.</th>
                 <th>UNIT</th>
@@ -274,6 +292,16 @@
         </article>
       </div>
     `;
+
+    if (editable && containerEl.dataset && !containerEl.dataset.poPrintMirrorBound && typeof containerEl.addEventListener === 'function') {
+      containerEl.dataset.poPrintMirrorBound = '1';
+      containerEl.addEventListener('input', (ev) => {
+        const inp = ev.target?.closest?.('.po-print-field-wrap > input');
+        if (!inp) return;
+        const mirror = inp.parentElement?.querySelector?.('.po-print-val');
+        if (mirror) mirror.textContent = inp.value || '';
+      });
+    }
   }
 
   global.renderPurchaseOrderForm = renderPurchaseOrderForm;
