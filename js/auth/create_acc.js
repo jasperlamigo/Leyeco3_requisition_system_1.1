@@ -7,8 +7,6 @@
   const themeIcon = document.getElementById("themeIcon");
   const themeLabel = document.getElementById("themeLabel");
 
-  const ACCOUNTS_STORAGE_KEY = "leyeco_accounts_v1";
-
 function isChristmasSeason() {
   return new Date().getMonth() === 11; // December ONLY
 }
@@ -131,53 +129,122 @@ document.querySelectorAll(".toggle-pass").forEach((btn) => {
 // 3. CREATE ACCOUNT FORM SUBMIT
 const createAccForm = document.getElementById("createAccForm");
 const authMessage = document.getElementById("regAuthMessage") || document.getElementById("authMessage");
-let regMessageTimer = null;
 
-if (authMessage && !authMessage.dataset.toastBound) {
-  authMessage.dataset.toastBound = "1";
-  authMessage.setAttribute("title", "Click to dismiss");
-  if (document.body && authMessage.parentElement !== document.body) {
-    document.body.appendChild?.(authMessage);
-  }
-  authMessage.addEventListener("click", () => {
-    clearTimeout(regMessageTimer);
-    authMessage.classList.add("hidden");
-  });
+function ensureRegHeadsUpHelper() {
+  if (window.LeyecoAuthHeadsUp) return window.LeyecoAuthHeadsUp;
+
+  const esc = (v) =>
+    String(v ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+
+  const iconSvg = (isError) =>
+    isError
+      ? `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`
+      : `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`;
+
+  const getStack = () => {
+    let stack = document.getElementById("leyecoHeadsUpStack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = "leyecoHeadsUpStack";
+      stack.className = "leyeco-headsup-stack no-print";
+      stack.setAttribute("aria-live", "polite");
+      stack.setAttribute("aria-atomic", "false");
+      document.body.appendChild(stack);
+    }
+    return stack;
+  };
+
+  window.LeyecoAuthHeadsUp = {
+    clear() {
+      const stack = document.getElementById("leyecoHeadsUpStack");
+      if (stack) stack.innerHTML = "";
+    },
+    show(text, isError = false, title = "") {
+      const cleanMsg = String(text || "").trim();
+      if (!cleanMsg) return;
+      const stack = getStack();
+      while (stack.children.length >= 2) {
+        stack.lastElementChild?.remove();
+      }
+      const type = isError ? "error" : "success";
+      const resolvedTitle = title || (isError ? "Action Required" : "LEYECO III Notification");
+      const card = document.createElement("div");
+      card.className = `leyeco-headsup-toast type-${type}`;
+      card.setAttribute("role", isError ? "alert" : "status");
+      card.innerHTML = `
+        <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
+        <div class="leyeco-headsup-body">
+          <div class="leyeco-headsup-meta">
+            <span>LEYECO III</span>
+            <span>now</span>
+          </div>
+          <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>
+          <div class="leyeco-headsup-msg">${esc(cleanMsg)}</div>
+        </div>
+        <button type="button" class="leyeco-headsup-close" aria-label="Dismiss notification" title="Close">&#10005;</button>
+      `;
+
+      let timer = null;
+      const dismiss = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (card.classList.contains("leaving")) return;
+        card.classList.add("leaving");
+        setTimeout(() => card.remove(), 220);
+      };
+
+      card.querySelector(".leyeco-headsup-close")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dismiss();
+      });
+      card.addEventListener("click", dismiss);
+
+      let touchStartY = 0;
+      card.addEventListener("touchstart", (e) => {
+        touchStartY = e.touches?.[0]?.clientY || 0;
+      }, { passive: true });
+      card.addEventListener("touchend", (e) => {
+        const endY = e.changedTouches?.[0]?.clientY || 0;
+        if (touchStartY && touchStartY - endY > 24) dismiss();
+      }, { passive: true });
+
+      stack.prepend(card);
+      timer = setTimeout(dismiss, isError ? 6000 : 4500);
+    },
+  };
+  return window.LeyecoAuthHeadsUp;
 }
 
 function showMessage(text, isError = false) {
-  if (!authMessage) return;
-  if (document.body && authMessage.parentElement !== document.body) {
-    document.body.appendChild?.(authMessage);
-  }
-  authMessage.textContent = text;
-  authMessage.classList.remove("hidden", "error", "success");
-  authMessage.classList.add(isError ? "error" : "success");
-  clearTimeout(regMessageTimer);
-  regMessageTimer = setTimeout(() => {
+  if (authMessage) {
     authMessage.classList.add("hidden");
-  }, isError ? 6000 : 4500);
-}
-
-function hasFallbackNonSeedAdmin(accounts) {
-  return (accounts || []).some(
-    (a) =>
-      a &&
-      !(Number(a.id) === 1 && String(a.email || "").trim().toLowerCase() === "admin@leyeco.com") &&
-      Boolean(a.dbBootstrappedAdmin || a.dbBacked || a.uid) &&
-      String(a.status || "").toLowerCase() === "active" &&
-      (String(a.role || "").toLowerCase() === "admin" || String(a.role || "").toLowerCase() === "super_admin")
-  );
+  }
+  ensureRegHeadsUpHelper().show(text, isError, isError ? "Registration Notice" : "Account Registration");
 }
 
 const regRoleSelect = document.getElementById("regRole");
-const regAdminSetupHint = document.getElementById("regAdminSetupHint");
+const regSecondaryRoleSelect = document.getElementById("regSecondaryRole");
 const cachedAdminOptionEl =
   regRoleSelect?.querySelector?.('option[data-admin-role-option], option[value="Admin"]') || null;
+const cachedSecAdminOptionEl =
+  regSecondaryRoleSelect?.querySelector?.('option[data-admin-role-option], option[value="Admin"]') || null;
 let knownHasDatabaseAdmin = null;
 
 function applyAdminRoleVisibility(hasDbAdmin) {
   knownHasDatabaseAdmin = Boolean(hasDbAdmin);
+  if (regSecondaryRoleSelect) {
+    const secAdminOpt = regSecondaryRoleSelect.querySelector?.('option[data-admin-role-option], option[value="Admin"]');
+    if (regSecondaryRoleSelect.value === "Admin") {
+      regSecondaryRoleSelect.value = "";
+    }
+    if (secAdminOpt) secAdminOpt.remove?.();
+  }
   if (!regRoleSelect) return;
   const existingOpt = regRoleSelect.querySelector?.('option[data-admin-role-option], option[value="Admin"]');
   if (hasDbAdmin) {
@@ -185,17 +252,13 @@ function applyAdminRoleVisibility(hasDbAdmin) {
       regRoleSelect.value = "";
     }
     if (existingOpt) existingOpt.remove?.();
-    if (regAdminSetupHint) {
-      regAdminSetupHint.textContent = "";
-      regAdminSetupHint.classList.add("hidden");
-    }
   } else {
     if (!existingOpt && cachedAdminOptionEl) {
       regRoleSelect.appendChild?.(cachedAdminOptionEl);
     }
-    if (regAdminSetupHint) {
-      regAdminSetupHint.textContent = "Initial setup: No Admin account in database yet — Admin role is visible until created.";
-      regAdminSetupHint.classList.remove("hidden");
+    if (regSecondaryRoleSelect && cachedSecAdminOptionEl && !hasDbAdmin) {
+      // Admin cannot be assigned as a secondary role
+      cachedSecAdminOptionEl.remove?.();
     }
   }
 }
@@ -218,17 +281,9 @@ async function syncAdminRoleVisibility() {
       }
     }
   } catch (e) {
-    // Fall back to direct non-seed check below
+    // Fall back to no admin detected if server/cloud check failed
   }
 
-  try {
-    const accounts = window.LeyecoAuthCrypto?.getLocalAccounts
-      ? window.LeyecoAuthCrypto.getLocalAccounts()
-      : JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || "[]");
-    hasDbAdmin = hasFallbackNonSeedAdmin(accounts);
-  } catch (e) {
-    hasDbAdmin = false;
-  }
   applyAdminRoleVisibility(hasDbAdmin);
   return hasDbAdmin;
 }
@@ -240,113 +295,310 @@ if (regRoleSelect) {
   });
 }
 
-function registerLocalAccount({ full_name, department, gender = "male", role = "", secondary_role = "", email, password }) {
-  const accounts = window.LeyecoAuthCrypto?.getLocalAccounts
-    ? window.LeyecoAuthCrypto.getLocalAccounts()
-    : JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || "[]");
-  if (accounts.some((a) => (a.email || "").toLowerCase() === email.toLowerCase())) {
-    return { ok: false, error: "An account with this email already exists." };
-  }
-  const wantsAdmin = String(role || "").trim().toLowerCase() === "admin" || String(role || "").trim().toLowerCase() === "super_admin";
-  const adminExists = hasFallbackNonSeedAdmin(accounts);
-  if (wantsAdmin && adminExists) {
-    return { ok: false, error: "An Administrator account already exists in the database." };
-  }
-  const isBootstrapAdmin = wantsAdmin && !adminExists;
-  const nowStr = new Date().toISOString().slice(0, 19).replace("T", " ");
-  accounts.push({
-    id: Date.now(),
-    full_name,
-    email,
-    password_hash: window.LeyecoAuthCrypto ? window.LeyecoAuthCrypto.hashPassword(email, password) : "",
-    department,
-    gender: gender === "female" ? "female" : "male",
-    role: isBootstrapAdmin ? "Admin" : (role || ""),
-    secondary_role: isBootstrapAdmin ? "" : (secondary_role || ""),
-    status: isBootstrapAdmin ? "active" : "pending",
-    dbBootstrappedAdmin: isBootstrapAdmin,
-    created_at: nowStr,
-  });
-  if (window.LeyecoAuthCrypto?.saveLocalAccounts) {
-    window.LeyecoAuthCrypto.saveLocalAccounts(accounts);
-  } else {
-    localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(accounts));
-  }
+// 3B. REAL EMAIL VERIFICATION (6-DIGIT CODE SENT TO REAL INBOX)
+const regEmailInput = document.getElementById("regEmail");
+const regSendCodeBtn = document.getElementById("regSendCodeBtn");
+const regEmailVerifyBox = document.getElementById("regEmailVerifyBox");
+const regEmailCodeInput = document.getElementById("regEmailCode");
+const regVerifyCodeBtn = document.getElementById("regVerifyCodeBtn");
+const regEmailVerifiedBadge = document.getElementById("regEmailVerifiedBadge");
+const regEmailVerifyStatus = document.getElementById("regEmailVerifyStatus");
 
+const BASIC_EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+let verifiedEmailAddress = "";
+let emailVerificationToken = "";
+let codeRequestedForEmail = "";
+let resendCooldownTimer = null;
+let resendCooldownRemaining = 0;
+
+function setEmailVerifyStatus(text, tone = "info") {
+  if (!regEmailVerifyStatus) return;
+  if (!text) {
+    regEmailVerifyStatus.textContent = "";
+    regEmailVerifyStatus.className = "reg-verify-status hidden";
+    return;
+  }
+  regEmailVerifyStatus.textContent = text;
+  regEmailVerifyStatus.className = `reg-verify-status is-${tone}`;
+}
+
+function stopResendCooldown() {
+  if (resendCooldownTimer) {
+    clearInterval(resendCooldownTimer);
+    resendCooldownTimer = null;
+  }
+  resendCooldownRemaining = 0;
+}
+
+function updateSendCodeButtonState() {
+  if (!regSendCodeBtn) return;
+  const currentEmail = String(regEmailInput?.value || "").trim().toLowerCase();
+  if (verifiedEmailAddress && emailVerificationToken && currentEmail === verifiedEmailAddress) {
+    regSendCodeBtn.textContent = "Verified ✓";
+    regSendCodeBtn.disabled = true;
+    regSendCodeBtn.classList.add("is-verified");
+    return;
+  }
+  regSendCodeBtn.classList.remove("is-verified");
+  if (resendCooldownRemaining > 0) {
+    regSendCodeBtn.textContent = `Resend (${resendCooldownRemaining}s)`;
+    regSendCodeBtn.disabled = true;
+  } else {
+    regSendCodeBtn.textContent = codeRequestedForEmail && codeRequestedForEmail === currentEmail ? "Resend Code" : "Send Code";
+    regSendCodeBtn.disabled = false;
+  }
+}
+
+function startResendCooldown(seconds = 45) {
+  stopResendCooldown();
+  resendCooldownRemaining = Math.max(1, Number(seconds) || 45);
+  updateSendCodeButtonState();
+  resendCooldownTimer = setInterval(() => {
+    resendCooldownRemaining -= 1;
+    if (resendCooldownRemaining <= 0) {
+      stopResendCooldown();
+    }
+    updateSendCodeButtonState();
+  }, 1000);
+}
+
+function resetEmailVerification({ keepStatus = false, resetCooldown = false } = {}) {
+  verifiedEmailAddress = "";
+  emailVerificationToken = "";
+  codeRequestedForEmail = "";
+  if (resetCooldown) stopResendCooldown();
+  if (regEmailVerifiedBadge) regEmailVerifiedBadge.classList.add("hidden");
+  if (regEmailVerifyBox) regEmailVerifyBox.classList.add("hidden");
+  if (regEmailCodeInput) regEmailCodeInput.value = "";
+  if (!keepStatus) setEmailVerifyStatus("");
+  updateSendCodeButtonState();
+}
+
+async function callEmailVerificationRoute(route, serverFallbackPath, payload) {
+  if (window.LeyecoData?.fetch) {
+    try {
+      const res = await window.LeyecoData.fetch(route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
+        body: JSON.stringify(payload),
+      });
+      const ct = res.headers?.get?.("content-type") || "";
+      if (ct.includes("application/json")) {
+        const data = await res.json();
+        if (!(res.status === 503 && data?.fallbackRetry)) {
+          return { ok: res.ok, status: res.status, data };
+        }
+      }
+    } catch (_err) {
+      // fall through to direct fetch
+    }
+  }
+  const directRes = await fetch(serverFallbackPath, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
+    body: JSON.stringify(payload),
+  });
+  const data = await directRes.json().catch(() => ({ success: false, error: "Unexpected server response." }));
+  return { ok: directRes.ok, status: directRes.status, data };
+}
+
+if (regEmailInput) {
+  regEmailInput.addEventListener("input", () => {
+    const cur = regEmailInput.value.trim().toLowerCase();
+    if (verifiedEmailAddress && cur !== verifiedEmailAddress) {
+      resetEmailVerification({ keepStatus: true });
+      setEmailVerifyStatus("Email changed. Please verify your new email address before registering.", "info");
+    } else if (codeRequestedForEmail && cur !== codeRequestedForEmail) {
+      resetEmailVerification({ keepStatus: false });
+    }
+  });
+}
+
+if (regEmailCodeInput) {
+  regEmailCodeInput.addEventListener("input", () => {
+    regEmailCodeInput.value = regEmailCodeInput.value.replace(/\D/g, "").slice(0, 6);
+  });
+  regEmailCodeInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      regVerifyCodeBtn?.click?.();
+    }
+  });
+}
+
+if (regSendCodeBtn) {
+  regSendCodeBtn.addEventListener("click", async () => {
+    const email = String(regEmailInput?.value || "").trim().toLowerCase();
+    if (!BASIC_EMAIL_RE.test(email)) {
+      setEmailVerifyStatus("Please enter a valid real email address first (e.g. yourname@gmail.com).", "error");
+      showMessage("Please enter a valid real email address first.", true);
+      regEmailInput?.focus?.();
+      return;
+    }
+
+    regSendCodeBtn.disabled = true;
+    regSendCodeBtn.textContent = "Checking...";
+    setEmailVerifyStatus("Validating email domain and sending 6-digit verification code...", "info");
+
+    try {
+      const { ok, data } = await callEmailVerificationRoute("auth/send_reg_code", "/api/db/auth/send-reg-code", { email });
+      if (!ok || !data?.success) {
+        const errMsg = data?.error || "Unable to send verification code to this email address.";
+        setEmailVerifyStatus(errMsg, "error");
+        showMessage(errMsg, true);
+        if (Number(data?.retryAfterSec) > 0) {
+          startResendCooldown(Number(data.retryAfterSec));
+        } else {
+          updateSendCodeButtonState();
+        }
+        return;
+      }
+
+      verifiedEmailAddress = "";
+      emailVerificationToken = "";
+      codeRequestedForEmail = email;
+      if (regEmailVerifiedBadge) regEmailVerifiedBadge.classList.add("hidden");
+      if (regEmailVerifyBox) regEmailVerifyBox.classList.remove("hidden");
+      if (regEmailCodeInput) {
+        regEmailCodeInput.value = "";
+        regEmailCodeInput.focus();
+      }
+      const okMsg = data.message || `A 6-digit verification code was sent to ${email}.`;
+      setEmailVerifyStatus(okMsg, "info");
+      showMessage(okMsg, false);
+      startResendCooldown(Number(data.cooldownSec) || 45);
+    } catch (err) {
+      const errMsg = "Unable to connect to the email verification service. Please try again.";
+      setEmailVerifyStatus(errMsg, "error");
+      showMessage(errMsg, true);
+      updateSendCodeButtonState();
+    }
+  });
+}
+
+if (regVerifyCodeBtn) {
+  regVerifyCodeBtn.addEventListener("click", async () => {
+    const email = String(regEmailInput?.value || "").trim().toLowerCase();
+    const code = String(regEmailCodeInput?.value || "").replace(/\D/g, "").trim();
+
+    if (!BASIC_EMAIL_RE.test(email)) {
+      setEmailVerifyStatus("Please enter a valid email address.", "error");
+      regEmailInput?.focus?.();
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setEmailVerifyStatus("Please enter the exact 6-digit verification code from your email inbox.", "error");
+      regEmailCodeInput?.focus?.();
+      return;
+    }
+
+    regVerifyCodeBtn.disabled = true;
+    regVerifyCodeBtn.textContent = "Verifying...";
+
+    try {
+      const { ok, data } = await callEmailVerificationRoute("auth/verify_reg_code", "/api/db/auth/verify-reg-code", {
+        email,
+        code,
+      });
+      if (!ok || !data?.success || !data?.verification_token) {
+        const errMsg = data?.error || "Invalid or expired verification code.";
+        setEmailVerifyStatus(errMsg, "error");
+        showMessage(errMsg, true);
+        return;
+      }
+
+      verifiedEmailAddress = email;
+      emailVerificationToken = String(data.verification_token);
+      stopResendCooldown();
+      if (regEmailVerifyBox) regEmailVerifyBox.classList.add("hidden");
+      if (regEmailVerifiedBadge) regEmailVerifiedBadge.classList.remove("hidden");
+      updateSendCodeButtonState();
+      const okMsg = data.message || "Email address verified! You can now complete your registration.";
+      setEmailVerifyStatus(okMsg, "success");
+      showMessage(okMsg, false);
+    } catch (err) {
+      const errMsg = "Unable to verify code right now. Please try again.";
+      setEmailVerifyStatus(errMsg, "error");
+      showMessage(errMsg, true);
+    } finally {
+      regVerifyCodeBtn.disabled = false;
+      regVerifyCodeBtn.textContent = "Verify";
+    }
+  });
+}
+
+const REG_DRAFT_STORAGE_KEY = "leyeco_reg_draft_v1";
+const regNameInputEl = document.getElementById("regName");
+const regDepartmentSelectEl = document.getElementById("regDepartment");
+const regGenderSelectEl = document.getElementById("regGender");
+
+function saveRegistrationDraft() {
+  if (!createAccForm) return;
   try {
-    const notifKey = "leyeco_notifications_v1";
-    const list = JSON.parse(localStorage.getItem(notifKey) || "[]");
-    list.unshift({
-      id: Date.now() + 1,
-      targetRole: "Admin",
-      title: "New Account Registration",
-      message: `${full_name} (${department}) registered with status Pending Approval. Assign role to activate.`,
-      type: "info",
-      ref: email,
-      timestamp: nowStr,
-      read: false,
-    });
-    localStorage.setItem(notifKey, JSON.stringify(list.slice(0, 50)));
+    const draft = {
+      full_name: String(regNameInputEl?.value || "").trim(),
+      department: String(regDepartmentSelectEl?.value || ""),
+      gender: String(regGenderSelectEl?.value || ""),
+      role: String(regRoleSelect?.value || ""),
+      secondary_role: String(regSecondaryRoleSelect?.value || ""),
+      email: String(regEmailInput?.value || "").trim(),
+    };
+    sessionStorage.setItem(REG_DRAFT_STORAGE_KEY, JSON.stringify(draft));
   } catch (e) {
     // ignore storage errors
   }
+}
 
+function clearRegistrationDraft() {
   try {
-    const adminEmails = accounts
-      .filter((a) => a && a.email && String(a.status || '').toLowerCase() === 'active' && String(a.role || '').toLowerCase() === 'admin')
-      .map((a) => String(a.email).trim().toLowerCase());
-    const emailParam = encodeURIComponent(email);
-    if (adminEmails.length) {
-      fetch("/api/notifications/email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
-        body: JSON.stringify({
-          to: adminEmails,
-          title: "New Account Registration Pending Approval",
-          message: `${full_name} (${department}) registered with email ${email} requesting the ${role || "Staff"} role. Please review in the Admin Portal.`,
-          ref: email,
-          stage: "Pending Admin Approval",
-          actions: [
-            {
-              label: "✓ Review & Accept",
-              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=accept`,
-              variant: "approve",
-            },
-            {
-              label: "✕ Review & Reject",
-              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=reject`,
-              variant: "reject",
-            },
-          ],
-        }),
-      }).catch(() => {});
-    }
-    fetch("/api/notifications/email", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Requested-With": "LeyecoApp" },
-      body: JSON.stringify({
-        to: [email],
-        title: "Registration Received — Pending Admin Approval",
-        message: `Hi ${full_name}, your LEYECO III Requisition System registration (${department}) has been submitted and is pending Administrator approval.`,
-        ref: email,
-        stage: "Pending Admin Approval",
-        actions: [
-          {
-            label: "Open Login Portal",
-            url: "/html/auth/index.html",
-            variant: "primary",
-          },
-        ],
-      }),
-    }).catch(() => {});
+    sessionStorage.removeItem(REG_DRAFT_STORAGE_KEY);
   } catch (e) {
-    // ignore network errors
+    // ignore
   }
+}
 
-  return { ok: true };
+function restoreRegistrationDraft() {
+  if (!createAccForm) return;
+  try {
+    const raw = sessionStorage.getItem(REG_DRAFT_STORAGE_KEY);
+    if (!raw) return;
+    const draft = JSON.parse(raw);
+    if (!draft || typeof draft !== "object") return;
+    if (regNameInputEl && !regNameInputEl.value && draft.full_name) {
+      regNameInputEl.value = draft.full_name;
+    }
+    if (regDepartmentSelectEl && !regDepartmentSelectEl.value && draft.department) {
+      const hasOpt = Array.from(regDepartmentSelectEl.options || []).some((o) => o.value === draft.department);
+      if (hasOpt) regDepartmentSelectEl.value = draft.department;
+    }
+    if (regGenderSelectEl && !regGenderSelectEl.value && draft.gender) {
+      const hasOpt = Array.from(regGenderSelectEl.options || []).some((o) => o.value === draft.gender);
+      if (hasOpt) regGenderSelectEl.value = draft.gender;
+    }
+    if (regRoleSelect && !regRoleSelect.value && draft.role) {
+      const hasOpt = Array.from(regRoleSelect.options || []).some((o) => o.value === draft.role);
+      if (hasOpt) regRoleSelect.value = draft.role;
+    }
+    if (regSecondaryRoleSelect && !regSecondaryRoleSelect.value && draft.secondary_role) {
+      const hasOpt = Array.from(regSecondaryRoleSelect.options || []).some((o) => o.value === draft.secondary_role);
+      if (hasOpt) regSecondaryRoleSelect.value = draft.secondary_role;
+    }
+    if (regEmailInput && !regEmailInput.value && draft.email) {
+      regEmailInput.value = draft.email;
+    }
+  } catch (e) {
+    // ignore invalid draft JSON
+  }
 }
 
 if (createAccForm) {
+  restoreRegistrationDraft();
+  [regNameInputEl, regDepartmentSelectEl, regGenderSelectEl, regRoleSelect, regSecondaryRoleSelect, regEmailInput].forEach((el) => {
+    el?.addEventListener("input", saveRegistrationDraft);
+    el?.addEventListener("change", saveRegistrationDraft);
+  });
+
   createAccForm.addEventListener("submit", async (e) => {
     e.preventDefault();
 
@@ -357,12 +609,31 @@ if (createAccForm) {
     const role = roleEl ? roleEl.value : "";
     const secRoleEl = document.getElementById("regSecondaryRole");
     const secondaryRole = secRoleEl && secRoleEl.value !== role ? secRoleEl.value : "";
-    const email = document.getElementById("regEmail").value.trim();
+    const email = document.getElementById("regEmail").value.trim().toLowerCase();
     const password = document.getElementById("regPassword").value;
     const confirmPassword = document.getElementById("regConfirmPassword").value;
 
     if (!department || !gender || !role) {
       showMessage("Please select your Department, Gender, and Role.", true);
+      return;
+    }
+
+    if (!BASIC_EMAIL_RE.test(email)) {
+      setEmailVerifyStatus("Please enter a valid real email address.", "error");
+      showMessage("Please enter a valid real email address.", true);
+      regEmailInput?.focus?.();
+      return;
+    }
+
+    if (!emailVerificationToken || verifiedEmailAddress !== email) {
+      const verifyRequiredMsg = "Please verify your real email address first. Click 'Send Code' and enter the 6-digit code sent to your inbox.";
+      setEmailVerifyStatus(verifyRequiredMsg, "error");
+      showMessage(verifyRequiredMsg, true);
+      if (regEmailVerifyBox && !regEmailVerifyBox.classList.contains("hidden")) {
+        regEmailCodeInput?.focus?.();
+      } else {
+        regSendCodeBtn?.focus?.();
+      }
       return;
     }
 
@@ -382,7 +653,7 @@ if (createAccForm) {
       (submitBtn.querySelector(".auth-btn-label") || submitBtn).textContent = "Submitting Registration...";
     }
 
-    const pendingMsg = `Registration submitted for ${name} (${department}). Status: Pending Approval until an Administrator activates your account and assigns your role.`;
+    const pendingMsg = `Registration submitted for ${name} (${department}). Status: Pending Approval. Once approved by the Administrator, you can sign in on the Login page using your password or Continue with Google.`;
 
     try {
       const res = await window.LeyecoData.fetch("auth/register", {
@@ -396,6 +667,7 @@ if (createAccForm) {
           secondary_role: secondaryRole,
           email,
           password,
+          email_verification_token: emailVerificationToken,
         }),
       });
 
@@ -403,44 +675,25 @@ if (createAccForm) {
       if (contentType.includes("application/json")) {
         const data = await res.json();
         if (!res.ok || !data.success) {
-          if (res.status >= 500) {
-            const localFallback = registerLocalAccount({ full_name: name, department, gender, role, secondary_role: secondaryRole, email, password });
-            if (!localFallback.ok) {
-              showMessage(localFallback.error, true);
-              return;
-            }
-            showMessage(role === "Admin" ? `Administrator account created for ${name}. Admin role is now hidden.` : pendingMsg);
-            createAccForm.reset();
-            await syncAdminRoleVisibility();
-            return;
+          if (data?.emailVerificationRequired) {
+            resetEmailVerification({ keepStatus: true, resetCooldown: true });
+            setEmailVerifyStatus(data.error || "Email verification expired. Please request a new code.", "error");
           }
-          showMessage(data.error || "Registration failed.", true);
+          showMessage(data?.error || "Registration failed.", true);
           await syncAdminRoleVisibility();
           return;
         }
         showMessage(data.message || pendingMsg);
+        clearRegistrationDraft();
         createAccForm.reset();
+        resetEmailVerification({ keepStatus: false, resetCooldown: true });
         await syncAdminRoleVisibility();
         return;
       }
 
-      const localResult = registerLocalAccount({ full_name: name, department, gender, role, secondary_role: secondaryRole, email, password });
-      if (!localResult.ok) {
-        showMessage(localResult.error, true);
-        return;
-      }
-      showMessage(role === "Admin" ? `Administrator account created for ${name}. Admin role is now hidden.` : pendingMsg);
-      createAccForm.reset();
-      await syncAdminRoleVisibility();
+      showMessage("Unable to complete registration. Email verification server did not respond properly.", true);
     } catch (err) {
-      const localResult = registerLocalAccount({ full_name: name, department, gender, role, secondary_role: secondaryRole, email, password });
-      if (!localResult.ok) {
-        showMessage(localResult.error, true);
-        return;
-      }
-      showMessage(role === "Admin" ? `Administrator account created for ${name}. Admin role is now hidden.` : pendingMsg);
-      createAccForm.reset();
-      await syncAdminRoleVisibility();
+      showMessage("Unable to complete registration right now. Please check your connection and try again.", true);
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;

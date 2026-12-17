@@ -1,5 +1,8 @@
 {
   "name": "LEYECO III Requisition System",
   "description": "LEYECO III Digital Requisition, Approval, BAC Canvassing, Procurement, and Warehouse System",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

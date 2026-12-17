@@ -44,6 +44,7 @@
   const approverReqBanner = document.getElementById('approverReqBanner');
   const approverReqForm = document.getElementById('approverReqForm');
   const approverReqName = document.getElementById('approverReqName');
+  const approverReqRole = document.getElementById('approverReqRole');
   const approverReqDept = document.getElementById('approverReqDept');
   const approverReqPurpose = document.getElementById('approverReqPurpose');
   const approverAddItemBtn = document.getElementById('approverAddItemBtn');
@@ -113,16 +114,7 @@
   }
 
   function showBanner(el, msg, isError = false, opts = {}) {
-    const isModalBanner = Boolean(el && el.closest && el.closest('.sig-modal-card, .modal-card'));
-    if (el) {
-      if (isModalBanner && isError) {
-        el.textContent = msg;
-        el.classList.remove('hidden', 'error');
-        el.classList.add('error');
-      } else {
-        el.classList.add('hidden');
-      }
-    }
+    if (el) el.classList.add('hidden');
     if (window.LeyecoUserPopover?.notifyBanner) {
       window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
     } else if (el) {
@@ -159,7 +151,7 @@
     } catch (e) {
       // ignore storage errors
     }
-    return document.body?.dataset?.userName || 'Engr. Thomas John C. Bureres';
+    return document.body?.dataset?.userName || document.body?.dataset?.userRole || 'BAC Secretary';
   }
 
   function isPoInlineFocused() {
@@ -380,28 +372,53 @@
       // ignore
     }
     return {
-      full_name: document.body?.dataset?.userName || 'Engr. Thomas John C. Bureres',
+      full_name: document.body?.dataset?.userName || '',
       role: document.body?.dataset?.userRole || 'BAC Secretary',
       department: document.body?.dataset?.userDept || 'BAC',
     };
   }
 
-  function loadCreateIdentityFields() {
+  function formatCanvassRoleSummary(u) {
+    const primary = String(u?.role || 'Canvasing').trim();
+    const sec = String(u?.secondary_role || u?.secondaryRole || '').trim();
+    if (sec && sec.toLowerCase() !== primary.toLowerCase()) {
+      return `${primary} / ${sec}`;
+    }
+    return primary;
+  }
+
+  function loadCreateIdentityFields(forceUpdate = false) {
     const u = resolveCurrentUserObj();
     const fullName = String(u.full_name || u.name || 'Canvasing Staff').trim();
-    const dept = String(u.department || 'BAC').trim();
-    if (approverReqName && !approverReqName.value) {
+    const roleLabel = formatCanvassRoleSummary(u);
+    const dept = String(u.department || '').trim();
+    if (approverReqName && (forceUpdate || !approverReqName.value.trim())) {
       approverReqName.value = fullName;
     }
-    if (approverReqDept && !approverReqDept.value && dept) {
-      const hasOpt = Array.from(approverReqDept.options).some((o) => o.value === dept);
-      if (!hasOpt) {
+    if (approverReqRole && (forceUpdate || !approverReqRole.value.trim())) {
+      approverReqRole.value = roleLabel;
+    }
+    if (approverReqDept && (forceUpdate || !approverReqDept.value) && dept) {
+      const options = Array.from(approverReqDept.options || []);
+      const lowerDept = dept.toLowerCase();
+      const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
+      let match =
+        options.find((o) => o.value === dept) ||
+        options.find((o) => o.value.toLowerCase() === lowerDept) ||
+        (deptCode
+          ? options.find((o) => {
+              const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
+              return optCode && optCode === deptCode;
+            })
+          : null);
+      if (!match) {
         const opt = document.createElement('option');
         opt.value = dept;
         opt.textContent = dept;
         approverReqDept.appendChild(opt);
+        match = opt;
       }
-      approverReqDept.value = dept;
+      approverReqDept.value = match.value;
     }
     updateCreateLiveSigPreview();
   }
@@ -481,7 +498,7 @@
   function resetApproverReqForm() {
     editingOwnReqId = null;
     if (approverReqForm) approverReqForm.reset();
-    loadCreateIdentityFields();
+    loadCreateIdentityFields(true);
     if (approverItemsBody) {
       approverItemsBody.innerHTML = '';
       approverItemsBody.appendChild(createApproverItemRow());
@@ -527,6 +544,9 @@
     switchView('create');
 
     if (approverReqName) approverReqName.value = req.requestor || '';
+    if (approverReqRole) {
+      approverReqRole.value = req.requestor_role || req.submitted_by_role || formatCanvassRoleSummary(resolveCurrentUserObj());
+    }
     if (approverReqDept) approverReqDept.value = req.department || '';
     if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
 
@@ -960,11 +980,12 @@
 
     const u = resolveCurrentUserObj();
     const requestorName = (approverReqName?.value || u.full_name || '').trim();
+    const requestorRole = (approverReqRole?.value || formatCanvassRoleSummary(u)).trim();
     const department = (approverReqDept?.value || u.department || '').trim();
     const purpose = (approverReqPurpose?.value || '').trim();
 
-    if (!requestorName || !department || !purpose) {
-      showBanner(approverReqBanner, 'Please fill in Name, Department, and Purpose.', true);
+    if (!requestorName || !requestorRole || !department || !purpose) {
+      showBanner(approverReqBanner, 'Please fill in Name, Role, Department, and Purpose.', true);
       return;
     }
 
@@ -1004,6 +1025,7 @@
       const updated = Store.resubmitRequisition({
         reqId: editingOwnReqId,
         requestorName,
+        requestorRole,
         department,
         purpose,
         items,
@@ -1025,6 +1047,7 @@
 
     const created = Store.createRequisition({
       requestorName,
+      requestorRole,
       department,
       purpose,
       items,
@@ -1302,6 +1325,13 @@
   }
   const viewParam = (params.get('view') || '').trim();
   if (viewParam) switchView(viewParam);
+
+  const handleCanvassIdentityUpdate = () => {
+    if (!editingOwnReqId) loadCreateIdentityFields(true);
+    renderWorkspace({ preserveInlineFocus: true });
+  };
+  window.addEventListener('leyeco:user-updated', handleCanvassIdentityUpdate);
+  window.addEventListener('leyeco:firebase-auth-changed', handleCanvassIdentityUpdate);
 
   // Real-time storage & in-tab sync
   Store.ensureAllCanvassPoNumbers?.();

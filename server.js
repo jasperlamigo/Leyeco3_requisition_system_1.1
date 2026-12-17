@@ -1,6 +1,7 @@
 import express from 'express';
 import nodemailer from 'nodemailer';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,7 +42,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', true);
 app.use(express.json({ limit: '16kb' }));
 
 // Static frontend assets (explicitly scoped so server/config files are never exposed)
@@ -117,8 +118,42 @@ function getSmtpTransporter() {
     port: Number.isFinite(port) && port > 0 ? port : 587,
     secure: port === 465,
     auth: { user, pass },
+    tls: { minVersion: 'TLSv1.2' },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
   });
   return cachedTransporter;
+}
+
+function extractForwardedHosts(req) {
+  const hosts = new Set();
+  const addHost = (raw) => {
+    const cleaned = String(raw || '').trim().replace(/^["']|["']$/g, '').toLowerCase();
+    if (cleaned) hosts.add(cleaned);
+  };
+  String(req.headers['x-forwarded-host'] || '')
+    .split(',')
+    .forEach(addHost);
+  String(req.headers.host || '')
+    .split(',')
+    .forEach(addHost);
+  const forwarded = String(req.headers.forwarded || '');
+  if (forwarded) {
+    const matches = forwarded.matchAll(/host=([^;,\s]+)/gi);
+    for (const m of matches) {
+      addHost(m[1]);
+    }
+  }
+  [process.env.PUBLIC_APP_URL, process.env.APP_URL].forEach((u) => {
+    if (!u) return;
+    try {
+      addHost(new URL(String(u).trim()).host);
+    } catch {
+      // ignore invalid env url
+    }
+  });
+  return hosts;
 }
 
 function isSameOriginRequest(req) {
@@ -126,11 +161,8 @@ function isSameOriginRequest(req) {
   if (!origin) return true;
   try {
     const originHost = new URL(origin).host.toLowerCase();
-    const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-      .split(',')[0]
-      .trim()
-      .toLowerCase();
-    return Boolean(expectedHost && originHost === expectedHost);
+    const allowedHosts = extractForwardedHosts(req);
+    return Boolean(originHost && allowedHosts.has(originHost));
   } catch {
     return false;
   }
@@ -150,24 +182,35 @@ function checkEmailRateLimit(ipKey) {
 }
 
 function resolveRequestOrigin(req) {
-  const envBase = String(process.env.PUBLIC_APP_URL || '').trim();
-  if (envBase) {
+  const originHdr = String(req.headers.origin || '').trim();
+  if (originHdr && isSameOriginRequest(req)) {
     try {
-      return new URL(envBase).origin;
+      return new URL(originHdr).origin;
     } catch {
-      // fall through to request headers
+      // fall through
     }
   }
-  const protoRaw = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const proto = protoRaw === 'https' ? 'https' : 'http';
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+  const xHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
     .split(',')[0]
     .trim();
-  if (!host) return `http://localhost:${PORT}`;
-  return `${proto}://${host}`;
+  if (xHost) {
+    const protoRaw = String(req.headers['x-forwarded-proto'] || req.protocol || 'http')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const proto = protoRaw === 'https' ? 'https' : 'http';
+    return `${proto}://${xHost}`;
+  }
+  for (const envUrl of [process.env.PUBLIC_APP_URL, process.env.APP_URL]) {
+    const raw = String(envUrl || '').trim();
+    if (!raw) continue;
+    try {
+      return new URL(raw).origin;
+    } catch {
+      // ignore invalid env url
+    }
+  }
+  return `http://localhost:${PORT}`;
 }
 
 function sanitizeEmailActions(rawActions, origin) {
@@ -258,29 +301,85 @@ function renderNotificationEmailHtml({ title, message, ref = '', stage = '', act
   return { safeTitle, htmlBody, textBody };
 }
 
-async function deliverEmailBatch(transporter, { recipients, title, message, ref = '', stage = '', actions = [] }) {
+let lastSmtpDeliveryDiag = null;
+
+function extractEmailFromHeader(val) {
+  const s = String(val || '').trim();
+  const angleMatch = s.match(/<([^<>]+)>/);
+  const candidate = (angleMatch ? angleMatch[1] : s).trim().toLowerCase();
+  return EMAIL_RE.test(candidate) ? candidate : '';
+}
+
+async function deliverEmailBatch(transporter, { recipients, title, message, ref = '', stage = '', actions = [], customSubject = '' }) {
+  const smtpHost = String(process.env.SMTP_HOST || '').trim().toLowerCase();
   const smtpUser = String(process.env.SMTP_USER || '').trim();
-  const fromAddress = sanitizeHeaderText(process.env.SMTP_FROM || `LEYECO III Requisition System <${smtpUser}>`, 200);
+  const rawFrom = String(process.env.SMTP_FROM || '').trim();
+  const rawFromEmail = extractEmailFromHeader(rawFrom);
+  const isGmailSmtp = smtpHost.includes('gmail.com');
+  const fromMismatchOnGmail = isGmailSmtp && rawFrom && (!rawFromEmail || rawFromEmail !== smtpUser.toLowerCase());
+  const fromAddress = sanitizeHeaderText(
+    fromMismatchOnGmail || !rawFrom
+      ? `"LEYECO III Requisition System" <${smtpUser}>`
+      : rawFrom,
+    200
+  );
   const { safeTitle, htmlBody, textBody } = renderNotificationEmailHtml({ title, message, ref, stage, actions });
-  const subject = sanitizeHeaderText(`[LEYECO III] ${safeTitle}`, 180);
-  await transporter.sendMail({
+  const subject = sanitizeHeaderText(customSubject || `[LEYECO III] ${safeTitle}`, 180);
+  const info = await transporter.sendMail({
     from: fromAddress,
+    replyTo: smtpUser || undefined,
     to: recipients.join(', '),
     subject,
     text: textBody,
     html: htmlBody,
+    headers: {
+      'X-Auto-Response-Suppress': 'All',
+    },
   });
+  const acceptedCount = Array.isArray(info?.accepted) ? info.accepted.length : 0;
+  const rejectedCount = Array.isArray(info?.rejected) ? info.rejected.length : 0;
+  const responseStr = String(info?.response || '').slice(0, 120);
+  lastSmtpDeliveryDiag = {
+    ok: acceptedCount > 0 && rejectedCount === 0,
+    acceptedCount,
+    rejectedCount,
+    response: responseStr,
+    messageId: info?.messageId ? String(info.messageId).slice(0, 80) : null,
+    at: dbNowIso(),
+  };
+  if (acceptedCount === 0 || rejectedCount > 0) {
+    throw new Error(`SMTP rejected recipients (accepted=${acceptedCount}, rejected=${rejectedCount}, response=${responseStr})`);
+  }
+  return info;
 }
 
-app.get('/api/notifications/email/status', (_req, res) => {
+app.get('/api/notifications/email/status', async (req, res) => {
   const host = String(process.env.SMTP_HOST || '').trim();
+  const port = Number(process.env.SMTP_PORT || 587);
   const user = String(process.env.SMTP_USER || '').trim();
-  const configured = Boolean(getSmtpTransporter());
-  res.status(200).json({
+  const rawFrom = String(process.env.SMTP_FROM || '').trim();
+  const rawFromEmail = extractEmailFromHeader(rawFrom);
+  const transporter = getSmtpTransporter();
+  const configured = Boolean(transporter);
+  const payload = {
     configured,
     host: host || null,
+    port: Number.isFinite(port) && port > 0 ? port : 587,
     userHint: user ? user.replace(/(^.{2}).*(@.*$)/, '$1***$2') : null,
-  });
+    hasCustomFrom: Boolean(rawFrom),
+    fromMatchesUser: !rawFrom || rawFromEmail === user.toLowerCase(),
+    lastDelivery: lastSmtpDeliveryDiag,
+  };
+  if (configured && String(req.query?.verify || '') === '1') {
+    try {
+      await transporter.verify();
+      payload.verified = true;
+    } catch (err) {
+      payload.verified = false;
+      payload.errorCode = String(err?.code || 'SMTP_VERIFY_FAILED');
+    }
+  }
+  res.status(200).json(payload);
 });
 
 app.post('/api/notifications/email', async (req, res) => {
@@ -338,10 +437,14 @@ app.post('/api/notifications/email', async (req, res) => {
 const ACCOUNTS_DB_PATH = process.env.LEYECO_ACCOUNTS_DB_PATH
   ? path.resolve(process.env.LEYECO_ACCOUNTS_DB_PATH)
   : path.join(__dirname, 'data', 'leyeco_accounts_db.json');
+const WORKFLOW_DB_PATH = process.env.LEYECO_WORKFLOW_DB_PATH
+  ? path.resolve(process.env.LEYECO_WORKFLOW_DB_PATH)
+  : path.join(path.dirname(ACCOUNTS_DB_PATH), 'leyeco_workflow_db.json');
 const SESSION_COOKIE_NAME = 'leyeco_sid';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const dbLargeJsonParser = express.json({ limit: '256kb' });
+const dbWorkflowJsonParser = express.json({ limit: '2mb' });
 
 const ALLOWED_PRIMARY_ROLES = new Set([
   '',
@@ -392,19 +495,20 @@ function ensureDbDir() {
 function loadAccountsDb() {
   try {
     if (!fs.existsSync(ACCOUNTS_DB_PATH)) {
-      return { users: [], loginHistory: [], passwordResets: {}, sessions: {}, updatedAt: '' };
+      return { users: [], loginHistory: [], notifications: [], passwordResets: {}, sessions: {}, updatedAt: '' };
     }
     const raw = fs.readFileSync(ACCOUNTS_DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     return {
       users: Array.isArray(parsed?.users) ? parsed.users : [],
       loginHistory: Array.isArray(parsed?.loginHistory) ? parsed.loginHistory : [],
+      notifications: Array.isArray(parsed?.notifications) ? parsed.notifications : [],
       passwordResets: parsed?.passwordResets && typeof parsed.passwordResets === 'object' ? parsed.passwordResets : {},
       sessions: parsed?.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
       updatedAt: String(parsed?.updatedAt || ''),
     };
   } catch {
-    return { users: [], loginHistory: [], passwordResets: {}, sessions: {}, updatedAt: '' };
+    return { users: [], loginHistory: [], notifications: [], passwordResets: {}, sessions: {}, updatedAt: '' };
   }
 }
 
@@ -413,6 +517,7 @@ function saveAccountsDb(db) {
   const payload = {
     users: Array.isArray(db.users) ? db.users : [],
     loginHistory: Array.isArray(db.loginHistory) ? db.loginHistory.slice(0, 300) : [],
+    notifications: Array.isArray(db.notifications) ? db.notifications.slice(0, 300) : [],
     passwordResets: db.passwordResets || {},
     sessions: db.sessions || {},
     updatedAt: dbNowIso(),
@@ -420,6 +525,175 @@ function saveAccountsDb(db) {
   const tmpPath = `${ACCOUNTS_DB_PATH}.tmp.${process.pid}`;
   fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
   fs.renameSync(tmpPath, ACCOUNTS_DB_PATH);
+}
+
+function loadWorkflowDb() {
+  try {
+    if (!fs.existsSync(WORKFLOW_DB_PATH)) {
+      return {
+        requisitions: [],
+        aocs: [],
+        purchaseOrders: [],
+        changeRequests: [],
+        sigHistory: [],
+        profiles: {},
+        userSignatures: {},
+        updatedAt: '',
+      };
+    }
+    const raw = fs.readFileSync(WORKFLOW_DB_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    return {
+      requisitions: Array.isArray(parsed?.requisitions) ? parsed.requisitions : [],
+      aocs: Array.isArray(parsed?.aocs) ? parsed.aocs : [],
+      purchaseOrders: Array.isArray(parsed?.purchaseOrders) ? parsed.purchaseOrders : [],
+      changeRequests: Array.isArray(parsed?.changeRequests) ? parsed.changeRequests : [],
+      sigHistory: Array.isArray(parsed?.sigHistory) ? parsed.sigHistory : [],
+      profiles: parsed?.profiles && typeof parsed.profiles === 'object' ? parsed.profiles : {},
+      userSignatures: parsed?.userSignatures && typeof parsed.userSignatures === 'object' ? parsed.userSignatures : {},
+      updatedAt: String(parsed?.updatedAt || ''),
+    };
+  } catch {
+    return {
+      requisitions: [],
+      aocs: [],
+      purchaseOrders: [],
+      changeRequests: [],
+      sigHistory: [],
+      profiles: {},
+      userSignatures: {},
+      updatedAt: '',
+    };
+  }
+}
+
+function saveWorkflowDb(wf) {
+  ensureDbDir();
+  const payload = {
+    requisitions: Array.isArray(wf.requisitions) ? wf.requisitions.slice(0, 200) : [],
+    aocs: Array.isArray(wf.aocs) ? wf.aocs.slice(0, 200) : [],
+    purchaseOrders: Array.isArray(wf.purchaseOrders) ? wf.purchaseOrders.slice(0, 200) : [],
+    changeRequests: Array.isArray(wf.changeRequests) ? wf.changeRequests.slice(0, 150) : [],
+    sigHistory: Array.isArray(wf.sigHistory) ? wf.sigHistory.slice(0, 200) : [],
+    profiles: wf.profiles && typeof wf.profiles === 'object' ? wf.profiles : {},
+    userSignatures: wf.userSignatures && typeof wf.userSignatures === 'object' ? wf.userSignatures : {},
+    updatedAt: dbNowIso(),
+  };
+  const tmpPath = `${WORKFLOW_DB_PATH}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+  fs.renameSync(tmpPath, WORKFLOW_DB_PATH);
+}
+
+function matchesDbRoleAlias(targetRole, actorRole) {
+  const nRole = String(targetRole || '').trim().toLowerCase();
+  const r = String(actorRole || '').trim().toLowerCase();
+  if (!nRole || !r) return false;
+  if (nRole === r) return true;
+  if ((r === 'warehouse head' || r === 'warehouse section head') && (nRole === 'warehouse head' || nRole === 'warehouse section head')) {
+    return true;
+  }
+  if ((r === 'auditor' || r === 'internal auditor') && (nRole === 'auditor' || nRole === 'internal auditor')) {
+    return true;
+  }
+  if (
+    (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') &&
+    (nRole === 'canvasing' || nRole === 'canvassing' || nRole === 'canvasser' || nRole === 'bac secretary' || nRole === 'purchaser')
+  ) {
+    return true;
+  }
+  if (r.includes('bac') && nRole.includes('bac')) return true;
+  return false;
+}
+
+function isActorApproverOrAdmin(actor) {
+  if (!actor) return false;
+  const check = (val) => {
+    const r = String(val || '').trim().toLowerCase();
+    if (!r) return false;
+    return r !== 'requestor';
+  };
+  return check(actor.role) || check(actor.secondary_role);
+}
+
+function upsertWorkflowList(list, item, keyFn, limitCount = 200) {
+  if (!item || typeof item !== 'object') return list;
+  const key = String(keyFn(item) || '').trim();
+  if (!key) return list;
+  const idx = list.findIndex((x) => String(keyFn(x) || '').trim() === key);
+  if (idx >= 0) {
+    list[idx] = Object.assign({}, list[idx], item);
+  } else {
+    list.unshift(item);
+  }
+  return list.slice(0, limitCount);
+}
+
+function addDbUserNotification(db, { targetUid = '', targetEmail = '', targetRole = 'User', title, message, type = 'info', ref = '' } = {}) {
+  if (!db || !title || !message) return null;
+  if (!Array.isArray(db.notifications)) db.notifications = [];
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  const cleanUid = String(targetUid || '').trim();
+  const cleanTitle = String(title || '').trim().slice(0, 160);
+  if (cleanTitle.toLowerCase().includes('account activated')) {
+    // Keep one fresh Account Activated notification per target user so duplicates never pile up
+    db.notifications = db.notifications.filter((existing) => {
+      if (!existing || !String(existing.title || '').toLowerCase().includes('account activated')) return true;
+      const exEmail = String(existing.targetEmail || existing.ref || '').trim().toLowerCase();
+      const exUid = String(existing.targetUid || '').trim();
+      if (cleanUid && exUid && exUid === cleanUid) return false;
+      if (cleanEmail && exEmail && exEmail === cleanEmail) return false;
+      return true;
+    });
+  }
+  const entry = {
+    id: Date.now() + Math.floor(Math.random() * 1000),
+    targetRole: String(targetRole || 'User').slice(0, 60),
+    targetUid: cleanUid.slice(0, 128),
+    targetEmail: cleanEmail.slice(0, 200),
+    title: cleanTitle,
+    message: String(message || '').trim().slice(0, 600),
+    type: String(type || 'info').slice(0, 32),
+    ref: String(ref || cleanEmail || '').trim().slice(0, 120),
+    timestamp: dbDisplayNow(),
+    read: false,
+    readAt: null,
+    created_at: dbNowIso(),
+  };
+  db.notifications.unshift(entry);
+  db.notifications = db.notifications.slice(0, 300);
+  return entry;
+}
+
+function isDbNotificationOwnedByActor(notif, actor) {
+  if (!notif || !actor) return false;
+  const actorUid = String(actor.uid || '').trim();
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  const actorRole = String(actor.role || '').trim().toLowerCase();
+  const actorSecRole = String(actor.secondary_role || '').trim().toLowerCase();
+  const isActorAdmin = actorRole === 'admin' || actorRole === 'super_admin';
+
+  const nUid = String(notif.targetUid || '').trim();
+  const nEmail = String(notif.targetEmail || '').trim().toLowerCase();
+  const nRef = String(notif.ref || '').trim().toLowerCase();
+  const nRole = String(notif.targetRole || '').trim().toLowerCase();
+  const nTitle = String(notif.title || '').trim().toLowerCase();
+
+  // Strictly match direct user ownership first
+  if (nUid) {
+    return Boolean(actorUid && nUid === actorUid) || Boolean(nEmail && actorEmail && nEmail === actorEmail);
+  }
+  if (nEmail) {
+    return Boolean(actorEmail && nEmail === actorEmail);
+  }
+  if (nRole === 'user' || nTitle.includes('account activated') || nTitle.includes('account approved')) {
+    return Boolean(actorEmail && nRef && nRef === actorEmail);
+  }
+
+  // Admin alerts
+  if (nRole === 'admin') return isActorAdmin;
+  if (nRole === 'all') return true;
+  if (matchesDbRoleAlias(nRole, actorRole) || matchesDbRoleAlias(nRole, actorSecRole)) return true;
+  return false;
 }
 
 function appendDbLoginHistory(db, entry = {}) {
@@ -439,6 +713,10 @@ function appendDbLoginHistory(db, entry = {}) {
   db.loginHistory = db.loginHistory.slice(0, 300);
 }
 
+const BOOTSTRAP_ADMIN_EMAIL = String(process.env.BOOTSTRAP_ADMIN_EMAIL || 'jaspernarido75@gmail.com')
+  .trim()
+  .toLowerCase();
+
 function getActiveDbAdmins(db) {
   return (db?.users || []).filter(
     (u) =>
@@ -450,6 +728,25 @@ function getActiveDbAdmins(db) {
 
 function hasDatabaseAdmin(db) {
   return getActiveDbAdmins(db).length > 0;
+}
+
+function getAdminNotificationEmails(db) {
+  const set = new Set();
+  const addEmail = (raw) => {
+    const cleaned = String(raw || '').trim().toLowerCase();
+    if (cleaned && cleaned.length <= 200 && !/[\r\n,;]/.test(cleaned) && EMAIL_RE.test(cleaned)) {
+      set.add(cleaned);
+    }
+  };
+  getActiveDbAdmins(db).forEach((a) => addEmail(a.email));
+  String(process.env.ADMIN_NOTIFICATION_EMAIL || '')
+    .split(/[,;\s]+/)
+    .forEach(addEmail);
+  // Always ensure the configured bootstrap Admin receives registration alerts even on fresh containers or Google-only Admin sessions
+  if (BOOTSTRAP_ADMIN_EMAIL) {
+    addEmail(BOOTSTRAP_ADMIN_EMAIL);
+  }
+  return Array.from(set);
 }
 
 function hashDbPassword(password) {
@@ -497,6 +794,8 @@ function sanitizeDbUser(u) {
     avatarDataUrl: u.avatar_url || null,
     avatar_url: u.avatar_url || null,
     created_at: u.created_at || '',
+    updated_at: u.updated_at || u.created_at || '',
+    reviewed_via: u.reviewed_via || null,
     last_login_at: u.last_login_at || null,
     dbBacked: true,
   };
@@ -564,7 +863,17 @@ function pruneExpiredSessions(db) {
   db.sessions = Object.fromEntries(entries.slice(-100));
 }
 
-function issueSessionCookie(res, db, user) {
+function buildSessionCookieString(req, value, maxAgeSec) {
+  const isHttps =
+    Boolean(req?.secure) ||
+    String(req?.headers?.['x-forwarded-proto'] || '')
+      .toLowerCase()
+      .includes('https');
+  const sameSitePart = isHttps ? 'SameSite=None; Secure; Partitioned' : 'SameSite=Lax';
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}; HttpOnly; Path=/; ${sameSitePart}; Max-Age=${maxAgeSec}`;
+}
+
+function issueSessionCookie(req, res, db, user) {
   pruneExpiredSessions(db);
   const sid = crypto.randomBytes(24).toString('hex');
   db.sessions[sid] = {
@@ -572,10 +881,7 @@ function issueSessionCookie(res, db, user) {
     email: String(user.email || '').toLowerCase(),
     expiresAt: Date.now() + SESSION_TTL_MS,
   };
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sid)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`
-  );
+  res.setHeader('Set-Cookie', buildSessionCookieString(req, sid, Math.floor(SESSION_TTL_MS / 1000)));
 }
 
 function clearSessionCookie(req, res, db) {
@@ -585,10 +891,7 @@ function clearSessionCookie(req, res, db) {
     delete db.sessions[sid];
     saveAccountsDb(db);
   }
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`
-  );
+  res.setHeader('Set-Cookie', buildSessionCookieString(req, '', 0));
 }
 
 function resolveDbSessionUser(req, db) {
@@ -605,7 +908,338 @@ function resolveDbSessionUser(req, db) {
   return user;
 }
 
-async function sendServerNotificationEmail(req, { to, title, message, ref = '', stage = '', actions = [] }) {
+const sseAdminClients = new Map();
+
+function broadcastAdminEvent(eventName, payload = {}) {
+  if (!sseAdminClients.size) return;
+  const safeName = sanitizeHeaderText(eventName || 'update', 40).replace(/[^a-zA-Z0-9_:-]/g, '') || 'update';
+  const line = `event: ${safeName}\ndata: ${JSON.stringify(Object.assign({ at: Date.now() }, payload))}\n\n`;
+  for (const [clientRes, meta] of Array.from(sseAdminClients.entries())) {
+    if (!meta?.isAdmin) continue;
+    try {
+      clientRes.write(line);
+    } catch {
+      if (meta?.timer) clearInterval(meta.timer);
+      sseAdminClients.delete(clientRes);
+    }
+  }
+}
+
+function broadcastWorkflowEvent(eventName, payload = {}) {
+  if (!sseAdminClients.size) return;
+  const safeName = sanitizeHeaderText(eventName || 'workflow_changed', 40).replace(/[^a-zA-Z0-9_:-]/g, '') || 'workflow_changed';
+  const line = `event: ${safeName}\ndata: ${JSON.stringify(Object.assign({ at: Date.now() }, payload))}\n\n`;
+  for (const [clientRes, meta] of Array.from(sseAdminClients.entries())) {
+    try {
+      clientRes.write(line);
+    } catch {
+      if (meta?.timer) clearInterval(meta.timer);
+      sseAdminClients.delete(clientRes);
+    }
+  }
+}
+
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ ok: true, port: PORT, uptime: process.uptime() });
+});
+
+app.get('/api/db/events', (req, res) => {
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const roleLower = String(actor.role || '').toLowerCase();
+  const isAdmin = roleLower === 'admin' || roleLower === 'super_admin';
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(`: ping ${Date.now()}\n\n`);
+    } catch {
+      clearInterval(heartbeat);
+      sseAdminClients.delete(res);
+    }
+  }, 25000);
+  if (typeof heartbeat.unref === 'function') heartbeat.unref();
+
+  sseAdminClients.set(res, {
+    timer: heartbeat,
+    isAdmin,
+    uid: String(actor.uid || ''),
+    email: String(actor.email || '').toLowerCase(),
+    role: String(actor.role || ''),
+    secondaryRole: String(actor.secondary_role || ''),
+  });
+  try {
+    res.write(`retry: 3000\nevent: connected\ndata: ${JSON.stringify({ ok: true, isAdmin, at: Date.now() })}\n\n`);
+  } catch {
+    clearInterval(heartbeat);
+    sseAdminClients.delete(res);
+    return;
+  }
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    sseAdminClients.delete(res);
+  });
+});
+
+app.get('/api/db/notifications', (req, res) => {
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const list = (db.notifications || []).filter((n) => isDbNotificationOwnedByActor(n, actor)).slice(0, 50);
+  return res.status(200).json({ success: true, notifications: list });
+});
+
+app.post('/api/db/notifications/read', (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const targetId = body.id !== undefined && body.id !== null ? Number(body.id) : null;
+  const markAll = Boolean(body.all);
+  const nowText = dbDisplayNow();
+  let changed = false;
+  (db.notifications || []).forEach((n) => {
+    if (!isDbNotificationOwnedByActor(n, actor)) return;
+    if (markAll || (targetId !== null && Number(n.id) === targetId)) {
+      if (!n.read) {
+        n.read = true;
+        n.readAt = nowText;
+        changed = true;
+      }
+    }
+  });
+  if (changed) saveAccountsDb(db);
+  const list = (db.notifications || []).filter((n) => isDbNotificationOwnedByActor(n, actor)).slice(0, 50);
+  return res.status(200).json({ success: true, notifications: list });
+});
+
+app.post('/api/db/notifications/clear-read', (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+  const before = (db.notifications || []).length;
+  db.notifications = (db.notifications || []).filter((n) => {
+    if (!n.read) return true;
+    return !isDbNotificationOwnedByActor(n, actor);
+  });
+  if (db.notifications.length !== before) saveAccountsDb(db);
+  const list = (db.notifications || []).filter((n) => isDbNotificationOwnedByActor(n, actor)).slice(0, 50);
+  return res.status(200).json({ success: true, notifications: list });
+});
+
+app.get('/api/db/workflow/state', (req, res) => {
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+
+  const wf = loadWorkflowDb();
+  const actorRoleLower = String(actor.role || '').trim().toLowerCase();
+  const isAdmin = actorRoleLower === 'admin' || actorRoleLower === 'super_admin';
+  const canViewAllWorkflow = isAdmin || isActorApproverOrAdmin(actor);
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  const actorUid = String(actor.uid || '').trim();
+  const actorId = Number(actor.id) || 0;
+
+  const isOwnRequisition = (r) => {
+    if (!r) return false;
+    if (actorUid && r.ownerUid && String(r.ownerUid) === actorUid) return true;
+    if (actorId && r.created_by_id && Number(r.created_by_id) === actorId) return true;
+    if (actorEmail && r.requestor_email && String(r.requestor_email).trim().toLowerCase() === actorEmail) return true;
+    return false;
+  };
+
+  const requisitions = canViewAllWorkflow
+    ? wf.requisitions
+    : wf.requisitions.filter(isOwnRequisition);
+  const ownReqNos = new Set(requisitions.map((r) => String(r?.rf_control_no || '').trim().toUpperCase()).filter(Boolean));
+  const isOwnLinkedDoc = (doc) => {
+    if (!doc) return false;
+    if (canViewAllWorkflow) return true;
+    if (actorUid && (doc.reqOwnerUid === actorUid || doc.ownerUid === actorUid)) return true;
+    const rn = String(doc.reqNo || '').trim().toUpperCase();
+    return Boolean(rn && ownReqNos.has(rn));
+  };
+
+  const aocs = canViewAllWorkflow ? wf.aocs : wf.aocs.filter(isOwnLinkedDoc);
+  const purchaseOrders = canViewAllWorkflow ? wf.purchaseOrders : wf.purchaseOrders.filter(isOwnLinkedDoc);
+  const changeRequests = isAdmin
+    ? wf.changeRequests
+    : wf.changeRequests.filter((cr) => {
+        if (!cr) return false;
+        if (actorUid && cr.ownerUid && String(cr.ownerUid) === actorUid) return true;
+        if (actorEmail && cr.email && String(cr.email).trim().toLowerCase() === actorEmail) return true;
+        return matchesDbRoleAlias(cr.roleKey || cr.role, actor.role) || matchesDbRoleAlias(cr.roleKey || cr.role, actor.secondary_role);
+      });
+  const sigHistory = isAdmin
+    ? wf.sigHistory
+    : wf.sigHistory.filter((sh) => {
+        if (!sh) return false;
+        if (actorUid && sh.ownerUid && String(sh.ownerUid) === actorUid) return true;
+        if (actorEmail && sh.email && String(sh.email).trim().toLowerCase() === actorEmail) return true;
+        return matchesDbRoleAlias(sh.roleKey || sh.role, actor.role) || matchesDbRoleAlias(sh.roleKey || sh.role, actor.secondary_role);
+      });
+
+  const scopedUserSignatures = isAdmin
+    ? wf.userSignatures
+    : actorEmail && wf.userSignatures[actorEmail]
+      ? { [actorEmail]: wf.userSignatures[actorEmail] }
+      : {};
+
+  const notifications = (db.notifications || [])
+    .filter((n) => isDbNotificationOwnedByActor(n, actor))
+    .slice(0, 60);
+
+  return res.status(200).json({
+    success: true,
+    requisitions,
+    aocs,
+    purchaseOrders,
+    changeRequests,
+    sigHistory,
+    profiles: wf.profiles || {},
+    userSignatures: scopedUserSignatures,
+    notifications,
+    updatedAt: wf.updatedAt || '',
+  });
+});
+
+app.post('/api/db/workflow/sync', dbWorkflowJsonParser, (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, error: 'Sign in required.' });
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const wf = loadWorkflowDb();
+  const actorUid = String(actor.uid || '').trim();
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  const actorId = Number(actor.id) || 0;
+  let wfChanged = false;
+  let notifChanged = false;
+
+  const stampAndUpsertReq = (r) => {
+    if (!r || typeof r !== 'object' || !r.rf_control_no) return;
+    const copy = Object.assign({}, r);
+    if (!copy.ownerUid && actorUid && String(body.action || '').includes('create')) copy.ownerUid = actorUid;
+    if (!copy.created_by_id && actorId && String(body.action || '').includes('create')) copy.created_by_id = actorId;
+    if (!copy.requestor_email && actorEmail && String(body.action || '').includes('create')) copy.requestor_email = actorEmail;
+    wf.requisitions = upsertWorkflowList(wf.requisitions, copy, (x) => x?.id || x?.rf_control_no, 200);
+    wf.requisitions.sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+    wfChanged = true;
+  };
+
+  if (body.requisition) stampAndUpsertReq(body.requisition);
+  if (Array.isArray(body.requisitions)) body.requisitions.forEach(stampAndUpsertReq);
+
+  if (body.aoc && typeof body.aoc === 'object') {
+    wf.aocs = upsertWorkflowList(wf.aocs, body.aoc, (x) => x?.reqNo || x?.id, 200);
+    wfChanged = true;
+  }
+  if (body.purchaseOrder && typeof body.purchaseOrder === 'object') {
+    wf.purchaseOrders = upsertWorkflowList(wf.purchaseOrders, body.purchaseOrder, (x) => x?.reqNo || x?.id, 200);
+    wfChanged = true;
+  }
+  if (body.changeRequest && typeof body.changeRequest === 'object') {
+    const cr = Object.assign({}, body.changeRequest);
+    if (!cr.ownerUid && actorUid) cr.ownerUid = actorUid;
+    if (!cr.email && actorEmail) cr.email = actorEmail;
+    wf.changeRequests = upsertWorkflowList(wf.changeRequests, cr, (x) => x?.id, 150);
+    wfChanged = true;
+  }
+  if (body.sigHistoryEntry && typeof body.sigHistoryEntry === 'object') {
+    const sh = Object.assign({}, body.sigHistoryEntry);
+    if (!sh.ownerUid && actorUid) sh.ownerUid = actorUid;
+    if (!sh.email && actorEmail) sh.email = actorEmail;
+    wf.sigHistory = upsertWorkflowList(wf.sigHistory, sh, (x) => x?.id, 200);
+    wfChanged = true;
+  }
+  if (body.profile && typeof body.profile === 'object' && body.profileKey) {
+    wf.profiles[String(body.profileKey)] = Object.assign({}, wf.profiles[String(body.profileKey)] || {}, body.profile);
+    wfChanged = true;
+  }
+  if (body.userSignature && typeof body.userSignature === 'object') {
+    const sigEmail = String(body.userSignature.email || actorEmail).trim().toLowerCase();
+    if (sigEmail) {
+      wf.userSignatures[sigEmail] = Object.assign({}, wf.userSignatures[sigEmail] || {}, body.userSignature, {
+        email: sigEmail,
+      });
+      wfChanged = true;
+    }
+  }
+
+  if (Array.isArray(body.notifications)) {
+    if (!Array.isArray(db.notifications)) db.notifications = [];
+    const seenIds = new Set(db.notifications.map((n) => String(n?.id || '')));
+    body.notifications.forEach((item) => {
+      if (!item || !item.title || !item.message) return;
+      const nid = String(item.id || Date.now());
+      if (seenIds.has(nid)) return;
+      seenIds.add(nid);
+      db.notifications.unshift({
+        id: Number(item.id) || Date.now(),
+        targetRole: String(item.targetRole || 'All').slice(0, 60),
+        targetUid: String(item.targetUid || '').slice(0, 128),
+        targetEmail: String(item.targetEmail || '').trim().toLowerCase().slice(0, 200),
+        title: String(item.title || '').trim().slice(0, 160),
+        message: String(item.message || '').trim().slice(0, 600),
+        type: String(item.type || 'info').slice(0, 32),
+        ref: String(item.ref || '').trim().slice(0, 120),
+        timestamp: String(item.timestamp || dbDisplayNow()).slice(0, 64),
+        read: false,
+        readAt: null,
+        created_at: dbNowIso(),
+      });
+      notifChanged = true;
+    });
+    if (notifChanged) {
+      db.notifications = db.notifications.slice(0, 300);
+      saveAccountsDb(db);
+    }
+  }
+
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+  }
+
+  if (wfChanged || notifChanged) {
+    broadcastWorkflowEvent('workflow_changed', {
+      reason: String(body.action || 'update'),
+      ref: String(body.ref || body.requisition?.rf_control_no || ''),
+      actorEmail,
+    });
+  }
+
+  return res.status(200).json({ success: true, synced: Boolean(wfChanged || notifChanged) });
+});
+
+async function sendServerNotificationEmail(req, { to, title, message, ref = '', stage = '', actions = [], customSubject = '' }) {
   const transporter = getSmtpTransporter();
   if (!transporter) return { sent: false, configured: false };
   const recipients = Array.from(
@@ -618,10 +1252,64 @@ async function sendServerNotificationEmail(req, { to, title, message, ref = '', 
   if (!recipients.length || !message) return { sent: false, configured: true };
   const safeActions = sanitizeEmailActions(actions, resolveRequestOrigin(req));
   try {
-    await deliverEmailBatch(transporter, { recipients, title, message, ref, stage, actions: safeActions });
+    await deliverEmailBatch(transporter, { recipients, title, message, ref, stage, actions: safeActions, customSubject });
     return { sent: true, configured: true };
+  } catch (err) {
+    console.error('Server notification email failed:', err?.code || '', err?.message || err);
+    return { sent: false, configured: true, errorCode: String(err?.code || 'SMTP_ERROR') };
+  }
+}
+
+let cachedFirebaseApiKey = null;
+function getFirebaseWebApiKey() {
+  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey;
+  try {
+    const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      cachedFirebaseApiKey = String(cfg?.apiKey || '').trim();
+      return cachedFirebaseApiKey;
+    }
   } catch {
-    return { sent: false, configured: true };
+    // ignore read failure
+  }
+  cachedFirebaseApiKey = String(process.env.FIREBASE_API_KEY || '').trim();
+  return cachedFirebaseApiKey;
+}
+
+async function verifyFirebaseIdToken(idToken) {
+  const token = String(idToken || '').trim();
+  const apiKey = getFirebaseWebApiKey();
+  if (!token || !apiKey) return null;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: token }),
+          signal: ctrl ? ctrl.signal : undefined,
+        }
+      );
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      const fbUser = Array.isArray(data?.users) ? data.users[0] : null;
+      if (!fbUser || !fbUser.email || !fbUser.emailVerified) return null;
+      return {
+        uid: String(fbUser.localId || '').trim(),
+        email: String(fbUser.email || '').trim().toLowerCase(),
+        displayName: String(fbUser.displayName || '').trim(),
+        photoUrl: String(fbUser.photoUrl || '').trim(),
+        emailVerified: Boolean(fbUser.emailVerified),
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return null;
   }
 }
 
@@ -636,10 +1324,380 @@ app.get('/api/db/auth/admin-status', (_req, res) => {
   });
 });
 
-app.post('/api/db/auth/register', (req, res) => {
+// ---------------------------------------------------------------------------
+// Real Email Verification for Account Registration (Syntax + Disposable + MX + 6-Digit OTP)
+// ---------------------------------------------------------------------------
+const REG_OTP_TTL_MS = 10 * 60 * 1000;
+const REG_OTP_RESEND_COOLDOWN_MS = 45 * 1000;
+const REG_OTP_MAX_ATTEMPTS = 5;
+const REG_VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000;
+const REG_OTP_IP_WINDOW_MS = 10 * 60 * 1000;
+const REG_OTP_IP_MAX = 50;
+const REG_OTP_PEPPER = crypto.randomBytes(32).toString('hex');
+
+const regEmailOtpMap = new Map();
+const regVerifiedTokenMap = new Map();
+const regOtpIpRateMap = new Map();
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'mailinator.com',
+  'mailinator.net',
+  'tempmail.com',
+  'temp-mail.org',
+  'temp-mail.io',
+  '10minutemail.com',
+  '10minutemail.net',
+  'guerrillamail.com',
+  'guerrillamail.net',
+  'guerrillamail.org',
+  'guerrillamail.biz',
+  'guerrillamailblock.com',
+  'sharklasers.com',
+  'grr.la',
+  'pokemail.net',
+  'spam4.me',
+  'yopmail.com',
+  'yopmail.fr',
+  'yopmail.net',
+  'trashmail.com',
+  'trashmail.net',
+  'dispostable.com',
+  'getnada.com',
+  'nada.email',
+  'maildrop.cc',
+  'fakeinbox.com',
+  'mohmal.com',
+  'throwawaymail.com',
+  'mintemail.com',
+  'getairmail.com',
+  'emailondeck.com',
+  'dropmail.me',
+  'burnermail.io',
+  'mailnesia.com',
+  'mytemp.email',
+  'tempr.email',
+  'discard.email',
+  'example.com',
+  'example.org',
+  'example.net',
+  'test.com',
+  'invalid.com',
+  'localhost',
+]);
+
+const COMMON_EMAIL_DOMAIN_TYPOS = new Map([
+  ['gmal.com', 'gmail.com'],
+  ['gmial.com', 'gmail.com'],
+  ['gamil.com', 'gmail.com'],
+  ['gnail.com', 'gmail.com'],
+  ['gmaill.com', 'gmail.com'],
+  ['gmail.con', 'gmail.com'],
+  ['gmail.co', 'gmail.com'],
+  ['gmail.cm', 'gmail.com'],
+  ['yaho.com', 'yahoo.com'],
+  ['yahooo.com', 'yahoo.com'],
+  ['yahoo.con', 'yahoo.com'],
+  ['outlok.com', 'outlook.com'],
+  ['outlook.con', 'outlook.com'],
+  ['hotmial.com', 'hotmail.com'],
+  ['hotmail.con', 'hotmail.com'],
+]);
+
+function hmacRegToken(value) {
+  return crypto.createHmac('sha256', REG_OTP_PEPPER).update(String(value || '')).digest('hex');
+}
+
+function safeHexEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function pruneRegVerificationMaps() {
+  const now = Date.now();
+  for (const [k, rec] of regEmailOtpMap.entries()) {
+    if (!rec || Number(rec.expiresAt) <= now) regEmailOtpMap.delete(k);
+  }
+  for (const [k, rec] of regVerifiedTokenMap.entries()) {
+    if (!rec || Number(rec.expiresAt) <= now) regVerifiedTokenMap.delete(k);
+  }
+}
+
+function checkRegOtpIpRateLimit(ipKey) {
+  const now = Date.now();
+  const prev = regOtpIpRateMap.get(ipKey) || [];
+  const fresh = prev.filter((ts) => now - ts < REG_OTP_IP_WINDOW_MS);
+  if (fresh.length >= REG_OTP_IP_MAX) {
+    regOtpIpRateMap.set(ipKey, fresh);
+    return false;
+  }
+  fresh.push(now);
+  regOtpIpRateMap.set(ipKey, fresh);
+  return true;
+}
+
+function isDisposableOrReservedDomain(domain) {
+  const d = String(domain || '').trim().toLowerCase();
+  if (!d) return true;
+  if (DISPOSABLE_EMAIL_DOMAINS.has(d)) return true;
+  if (d.endsWith('.example') || d.endsWith('.test') || d.endsWith('.invalid') || d.endsWith('.local') || d.endsWith('.localhost')) {
+    return true;
+  }
+  for (const blocked of DISPOSABLE_EMAIL_DOMAINS) {
+    if (d.endsWith(`.${blocked}`)) return true;
+  }
+  return false;
+}
+
+async function resolveMxWithTimeout(domain, timeoutMs = 4000) {
+  return await Promise.race([
+    dns.resolveMx(domain),
+    new Promise((_, reject) => {
+      const err = new Error('DNS MX lookup timed out');
+      err.code = 'ETIMEOUT';
+      setTimeout(() => reject(err), timeoutMs);
+    }),
+  ]);
+}
+
+async function validateRealEmailAddress(rawEmail) {
+  const email = String(rawEmail || '').trim().toLowerCase();
+  if (!email || email.length > 200 || /[\r\n,; ]/.test(email) || !EMAIL_RE.test(email)) {
+    return { valid: false, error: 'Please enter a valid email address (e.g. yourname@gmail.com).' };
+  }
+  const atIdx = email.lastIndexOf('@');
+  const localPart = email.slice(0, atIdx);
+  const domain = email.slice(atIdx + 1);
+  if (!localPart || localPart.length > 64 || localPart.startsWith('.') || localPart.endsWith('.') || localPart.includes('..')) {
+    return { valid: false, error: 'Please enter a valid email address.' };
+  }
+  if (!domain || domain.length > 190 || domain.startsWith('.') || domain.endsWith('.') || domain.includes('..')) {
+    return { valid: false, error: 'Please enter a valid email domain.' };
+  }
+  const suggestedDomain = COMMON_EMAIL_DOMAIN_TYPOS.get(domain);
+  if (suggestedDomain) {
+    return {
+      valid: false,
+      error: `Did you mean "${localPart}@${suggestedDomain}"? Please check your email spelling.`,
+    };
+  }
+  if (isDisposableOrReservedDomain(domain)) {
+    return {
+      valid: false,
+      error: 'Temporary, disposable, or placeholder email addresses are not allowed. Please use your real email address.',
+    };
+  }
+  try {
+    const mxRecords = await resolveMxWithTimeout(domain, 5000);
+    const hasValidMx = Array.isArray(mxRecords) && mxRecords.some((r) => {
+      const ex = String(r?.exchange || '').trim();
+      return Boolean(ex && ex !== '.');
+    });
+    if (!hasValidMx) {
+      return {
+        valid: false,
+        error: `The email domain "${domain}" does not accept emails. Please use a real email address (e.g. Gmail, Yahoo, Outlook).`,
+      };
+    }
+    return { valid: true, email, domain };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code === 'ENOTFOUND' || code === 'ENODATA' || code === 'ESERVFAIL' || code === 'EREFUSED') {
+      return {
+        valid: false,
+        error: `The email domain "${domain}" cannot receive emails or does not exist. Please enter a real email address.`,
+      };
+    }
+    // Transient DNS MX timeout: fallback check A/AAAA record before failing
+    try {
+      const v4 = await Promise.race([
+        dns.resolve4(domain),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      ]);
+      if (Array.isArray(v4) && v4.length > 0) {
+        return { valid: true, email, domain };
+      }
+    } catch {
+      // fall through
+    }
+    return {
+      valid: false,
+      error: 'Unable to verify your email domain right now. Please check your connection and try again.',
+    };
+  }
+}
+
+app.post('/api/db/auth/send-reg-code', async (req, res) => {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
   }
+  pruneRegVerificationMaps();
+  const clientIp = String(req.ip || req.socket?.remoteAddress || 'unknown');
+  if (!checkRegOtpIpRateLimit(clientIp)) {
+    return res.status(429).json({
+      success: false,
+      error: 'Too many verification code requests. Please wait a few minutes before trying again.',
+    });
+  }
+
+  const emailCheck = await validateRealEmailAddress(req.body?.email);
+  if (!emailCheck.valid) {
+    return res.status(400).json({ success: false, error: emailCheck.error });
+  }
+  const email = emailCheck.email;
+
+  const db = loadAccountsDb();
+  const existingUser = db.users.find((u) => String(u?.email || '').toLowerCase() === email);
+  if (existingUser && String(existingUser.status || '').toLowerCase() !== 'rejected') {
+    const isPending = String(existingUser.status || '').toLowerCase() === 'pending';
+    return res.status(409).json({
+      success: false,
+      error: isPending
+        ? 'An account with this email is already registered and pending Administrator approval.'
+        : 'An account with this email already exists.',
+    });
+  }
+
+  const existingOtp = regEmailOtpMap.get(email);
+  const now = Date.now();
+  if (existingOtp && now - Number(existingOtp.lastSentAt || 0) < REG_OTP_RESEND_COOLDOWN_MS) {
+    const retryAfterSec = Math.ceil((REG_OTP_RESEND_COOLDOWN_MS - (now - Number(existingOtp.lastSentAt || 0))) / 1000);
+    return res.status(429).json({
+      success: false,
+      retryAfterSec,
+      error: `Please wait ${retryAfterSec}s before requesting a new verification code.`,
+    });
+  }
+
+  const transporter = getSmtpTransporter();
+  if (!transporter) {
+    return res.status(503).json({
+      success: false,
+      smtpConfigured: false,
+      error:
+        'Real email verification requires SMTP to be configured on the server (SMTP_HOST, SMTP_USER, SMTP_PASS). Please complete SMTP setup so verification codes can be sent to your inbox.',
+    });
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = hmacRegToken(`${email}:${code}`);
+
+  try {
+    const mailInfo = await deliverEmailBatch(transporter, {
+      recipients: [email],
+      title: 'Email Verification Code',
+      customSubject: 'Your LEYECO III Verification Code',
+      message: `Your LEYECO III Requisition System verification code is ${code}. Enter this 6-digit code on the Create Account form within 10 minutes to verify your email address. If you did not request this, you can safely ignore this email.`,
+      ref: email,
+      stage: 'Account Email Verification',
+      actions: [],
+    });
+    console.info(
+      'Registration verification email accepted:',
+      JSON.stringify({
+        domain: email.split('@')[1] || '',
+        accepted: Array.isArray(mailInfo?.accepted) ? mailInfo.accepted.length : 0,
+        messageId: mailInfo?.messageId ? String(mailInfo.messageId).slice(0, 80) : null,
+        response: mailInfo?.response ? String(mailInfo.response).slice(0, 100) : null,
+      })
+    );
+  } catch (err) {
+    console.error('Registration verification email failed:', err && err.message ? err.message : err);
+    return res.status(502).json({
+      success: false,
+      error: `Could not deliver a verification code to "${email}". Please verify that this email address exists and is reachable.`,
+    });
+  }
+
+  regEmailOtpMap.set(email, {
+    codeHash,
+    expiresAt: now + REG_OTP_TTL_MS,
+    attempts: 0,
+    lastSentAt: now,
+  });
+
+  return res.status(200).json({
+    success: true,
+    expiresInSec: Math.floor(REG_OTP_TTL_MS / 1000),
+    cooldownSec: Math.floor(REG_OTP_RESEND_COOLDOWN_MS / 1000),
+    message: `A 6-digit verification code was sent to ${email}. Please check your Inbox, Spam, or All Mail (and verify the spelling of your email address).`,
+  });
+});
+
+app.post('/api/db/auth/verify-reg-code', (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  pruneRegVerificationMaps();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').replace(/\s+/g, '');
+  if (!EMAIL_RE.test(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Please enter your email address and the 6-digit verification code sent to your inbox.',
+    });
+  }
+
+  const rec = regEmailOtpMap.get(email);
+  const now = Date.now();
+  if (!rec || Number(rec.expiresAt) <= now) {
+    regEmailOtpMap.delete(email);
+    return res.status(400).json({
+      success: false,
+      error: 'Verification code has expired or was not requested. Please click "Send Code" again.',
+    });
+  }
+
+  if (Number(rec.attempts) >= REG_OTP_MAX_ATTEMPTS) {
+    regEmailOtpMap.delete(email);
+    return res.status(429).json({
+      success: false,
+      error: 'Too many incorrect attempts. Please request a new verification code.',
+    });
+  }
+
+  rec.attempts = Number(rec.attempts) + 1;
+  const candidateHash = hmacRegToken(`${email}:${code}`);
+  if (!safeHexEqual(rec.codeHash, candidateHash)) {
+    const remaining = Math.max(0, REG_OTP_MAX_ATTEMPTS - rec.attempts);
+    if (remaining <= 0) {
+      regEmailOtpMap.delete(email);
+      return res.status(400).json({
+        success: false,
+        error: 'Incorrect verification code. Maximum attempts reached — please request a new code.',
+      });
+    }
+    return res.status(400).json({
+      success: false,
+      error: `Incorrect verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} left.`,
+    });
+  }
+
+  regEmailOtpMap.delete(email);
+  const verificationToken = crypto.randomBytes(24).toString('hex');
+  regVerifiedTokenMap.set(hmacRegToken(verificationToken), {
+    email,
+    expiresAt: now + REG_VERIFIED_TOKEN_TTL_MS,
+  });
+
+  return res.status(200).json({
+    success: true,
+    verified: true,
+    email,
+    verification_token: verificationToken,
+    expiresInSec: Math.floor(REG_VERIFIED_TOKEN_TTL_MS / 1000),
+    message: 'Email address verified! You can now complete your registration.',
+  });
+});
+
+app.post('/api/db/auth/register', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  pruneRegVerificationMaps();
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const fullName = String(body.full_name || body.name || '').trim().slice(0, 120);
   const department = String(body.department || '').trim().slice(0, 120);
@@ -648,6 +1706,7 @@ app.post('/api/db/auth/register', (req, res) => {
   const rawSecRole = String(body.secondary_role || '').trim();
   const email = String(body.email || '').trim().toLowerCase();
   const password = String(body.password || '');
+  const verificationToken = String(body.email_verification_token || '').trim();
 
   if (!fullName || !department || !EMAIL_RE.test(email) || password.length < 6) {
     return res.status(400).json({
@@ -656,9 +1715,42 @@ app.post('/api/db/auth/register', (req, res) => {
     });
   }
 
+  const domainPart = email.slice(email.lastIndexOf('@') + 1);
+  if (isDisposableOrReservedDomain(domainPart)) {
+    return res.status(400).json({
+      success: false,
+      emailVerificationRequired: true,
+      error: 'Temporary or disposable email addresses are not allowed. Please use a real email address.',
+    });
+  }
+
+  const tokenHash = verificationToken ? hmacRegToken(verificationToken) : '';
+  const verifiedRec = tokenHash ? regVerifiedTokenMap.get(tokenHash) : null;
+  if (!verifiedRec || Number(verifiedRec.expiresAt) <= Date.now() || verifiedRec.email !== email) {
+    if (tokenHash && verifiedRec && Number(verifiedRec.expiresAt) <= Date.now()) {
+      regVerifiedTokenMap.delete(tokenHash);
+    }
+    return res.status(400).json({
+      success: false,
+      emailVerificationRequired: true,
+      error: 'Please verify your real email address first using the 6-digit code sent to your inbox.',
+    });
+  }
+
   const db = loadAccountsDb();
-  if (db.users.some((u) => String(u?.email || '').toLowerCase() === email)) {
-    return res.status(409).json({ success: false, error: 'An account with this email already exists.' });
+  const existingIdx = db.users.findIndex((u) => String(u?.email || '').toLowerCase() === email);
+  if (existingIdx >= 0) {
+    const existingStatus = String(db.users[existingIdx]?.status || '').toLowerCase();
+    if (existingStatus !== 'rejected') {
+      return res.status(409).json({
+        success: false,
+        error:
+          existingStatus === 'pending'
+            ? 'An account with this email is already registered and pending Administrator approval.'
+            : 'An account with this email already exists.',
+      });
+    }
+    db.users.splice(existingIdx, 1);
   }
 
   const adminExists = hasDatabaseAdmin(db);
@@ -690,6 +1782,8 @@ app.post('/api/db/auth/register', (req, res) => {
     uid: null,
     full_name: fullName,
     email,
+    email_verified: true,
+    email_verified_at: dbNowIso(),
     password_hash: hashDbPassword(password),
     department,
     gender,
@@ -700,11 +1794,12 @@ app.post('/api/db/auth/register', (req, res) => {
     created_at: dbNowIso(),
     last_login_at: null,
   };
+  regVerifiedTokenMap.delete(tokenHash);
   db.users.push(newUser);
   saveAccountsDb(db);
 
   if (isBootstrapAdmin) {
-    sendServerNotificationEmail(req, {
+    await sendServerNotificationEmail(req, {
       to: [email],
       title: 'Administrator Account Created & Activated',
       message: `Hi ${fullName}, your LEYECO III Administrator account is now active in the database. The Admin role is now hidden on the registration page for future users.`,
@@ -712,6 +1807,11 @@ app.post('/api/db/auth/register', (req, res) => {
       stage: 'Administrator Active',
       actions: [{ label: 'Open Admin Portal', url: '/html/auth/index.html', variant: 'approve' }],
     }).catch(() => {});
+
+    broadcastAdminEvent('users_changed', {
+      reason: 'admin_bootstrapped',
+      user: sanitizeDbUser(newUser),
+    });
 
     return res.status(201).json({
       success: true,
@@ -723,38 +1823,194 @@ app.post('/api/db/auth/register', (req, res) => {
     });
   }
 
-  const adminEmails = getActiveDbAdmins(db)
-    .map((a) => String(a.email || '').trim().toLowerCase())
-    .filter(Boolean);
-  const emailParam = encodeURIComponent(email);
-  if (adminEmails.length) {
+  broadcastAdminEvent('users_changed', {
+    reason: 'registration_pending',
+    user: sanitizeDbUser(newUser),
+  });
+
+  const adminEmails = getAdminNotificationEmails(db);
+  const acceptToken = createAdminEmailActionToken(email, 'accept');
+  const rejectToken = createAdminEmailActionToken(email, 'reject');
+  const [adminMailSettled] = await Promise.allSettled([
+    adminEmails.length
+      ? sendServerNotificationEmail(req, {
+          to: adminEmails,
+          title: 'New Account Registration Pending Approval',
+          message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Review & Approve or Reject directly below.`,
+          ref: email,
+          stage: 'Pending Admin Approval',
+          actions: [
+            { label: '✓ Review & Accept', url: `/api/db/admin/email-decision?t=${encodeURIComponent(acceptToken)}`, variant: 'approve' },
+            { label: '✕ Review & Reject', url: `/api/db/admin/email-decision?t=${encodeURIComponent(rejectToken)}`, variant: 'reject' },
+          ],
+        })
+      : Promise.resolve({ sent: false, configured: false }),
     sendServerNotificationEmail(req, {
-      to: adminEmails,
-      title: 'New Account Registration Pending Approval',
-      message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Please review in the Admin Portal.`,
+      to: [email],
+      title: 'Registration Received — Pending Admin Approval',
+      message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval.`,
       ref: email,
       stage: 'Pending Admin Approval',
-      actions: [
-        { label: '✓ Review & Accept', url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=accept`, variant: 'approve' },
-        { label: '✕ Review & Reject', url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=reject`, variant: 'reject' },
-      ],
-    }).catch(() => {});
-  }
-  sendServerNotificationEmail(req, {
-    to: [email],
-    title: 'Registration Received — Pending Admin Approval',
-    message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval.`,
-    ref: email,
-    stage: 'Pending Admin Approval',
-    actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'primary' }],
-  }).catch(() => {});
+      actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'primary' }],
+    }),
+  ]);
+
+  const adminNotified =
+    adminMailSettled.status === 'fulfilled' && Boolean(adminMailSettled.value?.sent);
 
   return res.status(201).json({
     success: true,
     adminCreated: false,
+    adminNotified,
     hasDatabaseAdmin: adminExists,
     user_id: newUser.id,
     message: `Registration submitted for ${fullName} (${department}). Status: Pending Approval until an Administrator activates your account and assigns your role.`,
+  });
+});
+
+app.post('/api/db/auth/google-pending-notify', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const clientIp = String(req.ip || req.socket?.remoteAddress || 'unknown');
+  if (!checkEmailRateLimit(clientIp)) {
+    return res.status(429).json({ success: false, error: 'Too many requests. Please try again shortly.' });
+  }
+
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const verified = await verifyFirebaseIdToken(body.idToken);
+  if (!verified || !verified.email) {
+    return res.status(401).json({ success: false, error: 'Unable to verify Google/Firebase authentication token.' });
+  }
+
+  const email = verified.email;
+  const fullName = String(body.full_name || verified.displayName || email.split('@')[0]).trim().slice(0, 120);
+  const department = String(body.department || 'OGM (OFFICE OF THE GENERAL MANAGER)').trim().slice(0, 120);
+  const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
+  const role = 'Requestor';
+
+  const db = loadAccountsDb();
+  let existing = db.users.find((u) => String(u?.email || '').toLowerCase() === email);
+  if (!existing) {
+    existing = {
+      id: Number(body.numericId) || Date.now() + Math.floor(Math.random() * 1000),
+      uid: verified.uid || null,
+      full_name: fullName,
+      email,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: '',
+      department,
+      gender,
+      role,
+      secondary_role: '',
+      status: 'pending',
+      avatar_url: verified.photoUrl ? String(verified.photoUrl).slice(0, 150000) : null,
+      created_at: dbNowIso(),
+      updated_at: dbNowIso(),
+      last_login_at: null,
+    };
+    db.users.push(existing);
+    saveAccountsDb(db);
+    broadcastAdminEvent('users_changed', {
+      reason: 'registration_pending',
+      user: sanitizeDbUser(existing),
+    });
+  } else if (!existing.uid && verified.uid) {
+    existing.uid = verified.uid;
+    saveAccountsDb(db);
+  }
+
+  const adminEmails = getAdminNotificationEmails(db);
+  const acceptToken = createAdminEmailActionToken(email, 'accept');
+  const rejectToken = createAdminEmailActionToken(email, 'reject');
+  const [adminMailSettled] = await Promise.allSettled([
+    adminEmails.length
+      ? sendServerNotificationEmail(req, {
+          to: adminEmails,
+          title: 'New Google Account Registration Pending Approval',
+          message: `${fullName} (${department}) registered via Google (${email}) requesting the ${role} role. Review & Approve or Reject directly below.`,
+          ref: email,
+          stage: 'Pending Admin Approval',
+          actions: [
+            { label: '✓ Review & Accept', url: `/api/db/admin/email-decision?t=${encodeURIComponent(acceptToken)}`, variant: 'approve' },
+            { label: '✕ Review & Reject', url: `/api/db/admin/email-decision?t=${encodeURIComponent(rejectToken)}`, variant: 'reject' },
+          ],
+        })
+      : Promise.resolve({ sent: false, configured: false }),
+    sendServerNotificationEmail(req, {
+      to: [email],
+      title: 'Registration Received — Pending Admin Approval',
+      message: `Hi ${fullName}, your LEYECO III Requisition System registration via Google (${department} — ${role}) has been submitted and is currently pending Administrator approval.`,
+      ref: email,
+      stage: 'Pending Admin Approval',
+      actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'primary' }],
+    }),
+  ]);
+
+  const adminNotified =
+    adminMailSettled.status === 'fulfilled' && Boolean(adminMailSettled.value?.sent);
+
+  return res.status(200).json({
+    success: true,
+    adminNotified,
+    user: sanitizeDbUser(existing),
+  });
+});
+
+app.post('/api/db/auth/firebase-session', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const verified = await verifyFirebaseIdToken(body.idToken);
+  if (!verified || !verified.email) {
+    return res.status(401).json({ success: false, error: 'Invalid Firebase authentication token.' });
+  }
+
+  const db = loadAccountsDb();
+  let user = db.users.find((u) => String(u?.email || '').toLowerCase() === verified.email);
+
+  if (!user && verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+    user = {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      uid: verified.uid,
+      full_name: verified.displayName || 'System Administrator',
+      email: verified.email,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: '',
+      department: 'Administration',
+      gender: 'male',
+      role: 'Admin',
+      secondary_role: '',
+      status: 'active',
+      avatar_url: verified.photoUrl ? String(verified.photoUrl).slice(0, 150000) : null,
+      created_at: dbNowIso(),
+      updated_at: dbNowIso(),
+      last_login_at: dbNowIso(),
+    };
+    db.users.push(user);
+  } else if (user) {
+    if (!user.uid && verified.uid) user.uid = verified.uid;
+    user.last_login_at = dbNowIso();
+  }
+
+  if (!user || String(user.status || '').toLowerCase() !== 'active' || !String(user.role || '').trim()) {
+    return res.status(200).json({
+      success: true,
+      sessionIssued: false,
+      status: user ? String(user.status || 'pending') : null,
+    });
+  }
+
+  issueSessionCookie(req, res, db, user);
+  saveAccountsDb(db);
+  return res.status(200).json({
+    success: true,
+    sessionIssued: true,
+    user: sanitizeDbUser(user),
+    redirect: roleRedirectForDb(user.role),
   });
 });
 
@@ -798,7 +2054,7 @@ app.post('/api/db/auth/login', (req, res) => {
     method: 'Credentials',
     status: 'Success',
   });
-  issueSessionCookie(res, db, user);
+  issueSessionCookie(req, res, db, user);
   saveAccountsDb(db);
   const safeUser = sanitizeDbUser(user);
   return res.status(200).json({
@@ -940,10 +2196,54 @@ app.post('/api/db/auth/profile', dbLargeJsonParser, (req, res) => {
     return res.status(200).json({ success: true, user: sanitizeDbUser(user), message: 'Profile updated.' });
   }
   if (action === 'delete_account') {
-    db.users = db.users.filter((u) => Number(u.id) !== Number(user.id));
+    const targetId = Number(user.id);
+    const targetEmail = String(user.email || '').trim().toLowerCase();
+
+    db.users = (db.users || []).filter(
+      (u) => Number(u?.id) !== targetId && String(u?.email || '').trim().toLowerCase() !== targetEmail
+    );
+
+    if (db.sessions && typeof db.sessions === 'object') {
+      for (const [sidKey, sess] of Object.entries(db.sessions)) {
+        if (
+          Number(sess?.userId) === targetId ||
+          String(sess?.email || '').trim().toLowerCase() === targetEmail
+        ) {
+          delete db.sessions[sidKey];
+        }
+      }
+    }
+
+    if (db.passwordResets && typeof db.passwordResets === 'object' && targetEmail) {
+      delete db.passwordResets[targetEmail];
+    }
+
+    if (Array.isArray(db.loginHistory) && targetEmail) {
+      db.loginHistory = db.loginHistory.filter(
+        (h) => String(h?.email || '').trim().toLowerCase() !== targetEmail
+      );
+    }
+
+    if (targetEmail) {
+      regEmailOtpMap.delete(targetEmail);
+      for (const [tokKey, rec] of regVerifiedTokenMap.entries()) {
+        if (String(rec?.email || '').trim().toLowerCase() === targetEmail) {
+          regVerifiedTokenMap.delete(tokKey);
+        }
+      }
+    }
+
     clearSessionCookie(req, res, db);
     saveAccountsDb(db);
-    return res.status(200).json({ success: true, redirect: '../auth/index.html', message: 'Account permanently removed.' });
+    broadcastAdminEvent('users_changed', {
+      reason: 'account_deleted',
+      email: targetEmail,
+    });
+    return res.status(200).json({
+      success: true,
+      redirect: '../auth/index.html',
+      message: 'Account and all associated records permanently removed.',
+    });
   }
   return res.status(400).json({ success: false, error: 'Unsupported profile action.' });
 });
@@ -1002,7 +2302,340 @@ app.get('/api/db/admin/users', (req, res) => {
   });
 });
 
-app.post('/api/db/admin/approve-user', (req, res) => {
+// ---------------------------------------------------------------------------
+// Signed Admin Email Action Flow (Accept / Reject Directly From Admin Email)
+// ---------------------------------------------------------------------------
+const EMAIL_ACTION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function getEmailActionSecret() {
+  const explicit = String(process.env.EMAIL_ACTION_SECRET || process.env.SESSION_SECRET || '').trim();
+  if (explicit) return explicit;
+  const smtpPass = String(process.env.SMTP_PASS || '').trim();
+  if (smtpPass) {
+    return crypto.createHash('sha256').update(`leyeco-email-action-v1:${smtpPass}`).digest('hex');
+  }
+  return REG_OTP_PEPPER;
+}
+
+function createAdminEmailActionToken(email, action) {
+  const payload = {
+    e: String(email || '').trim().toLowerCase(),
+    a: action === 'reject' ? 'reject' : 'accept',
+    exp: Date.now() + EMAIL_ACTION_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getEmailActionSecret()).update(payloadB64).digest('hex');
+  return `${payloadB64}.${sig}`;
+}
+
+function verifyAdminEmailActionToken(token) {
+  const raw = String(token || '').trim();
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payloadB64 = raw.slice(0, dotIdx);
+  const sigHex = raw.slice(dotIdx + 1);
+  if (!payloadB64 || !/^[0-9a-f]{64}$/i.test(sigHex)) return null;
+  const expectedSig = crypto.createHmac('sha256', getEmailActionSecret()).update(payloadB64).digest('hex');
+  if (!safeHexEqual(expectedSig, sigHex.toLowerCase())) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    const email = String(parsed?.e || '').trim().toLowerCase();
+    const action = parsed?.a === 'reject' ? 'reject' : parsed?.a === 'accept' ? 'accept' : '';
+    const exp = Number(parsed?.exp || 0);
+    if (!email || !EMAIL_RE.test(email) || !action || !Number.isFinite(exp) || exp <= Date.now()) {
+      return null;
+    }
+    return { email, action, exp };
+  } catch {
+    return null;
+  }
+}
+
+async function sendApplicantAccountStatusEmail(req, target, nextStatus, note = '') {
+  if (!target?.email) return { sent: false, configured: false };
+  const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+  const cleanNote = String(note || '').trim().slice(0, 300);
+  if (nextStatus === 'active') {
+    return await sendServerNotificationEmail(req, {
+      to: [target.email],
+      title: 'Account Approved & Activated',
+      customSubject: 'Your LEYECO III Account Is Now Approved',
+      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account has been approved and activated with role: ${roleLabel}. You may now sign in.`,
+      ref: target.email,
+      stage: 'Account Active',
+      actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'approve' }],
+    });
+  }
+  if (nextStatus === 'rejected') {
+    return await sendServerNotificationEmail(req, {
+      to: [target.email],
+      title: 'Account Registration Update',
+      customSubject: 'LEYECO III Account Registration Update',
+      message: `Hi ${target.full_name || 'User'}, your LEYECO III account registration was not approved.${cleanNote ? ` Reason: ${cleanNote}` : ''} Please contact your Administrator if you need assistance.`,
+      ref: target.email,
+      stage: 'Registration Rejected',
+      actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'neutral' }],
+    });
+  }
+  if (nextStatus === 'deactivated' || nextStatus === 'inactive') {
+    return await sendServerNotificationEmail(req, {
+      to: [target.email],
+      title: 'Account Status Updated',
+      customSubject: 'LEYECO III Account Status Update',
+      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account status is now ${nextStatus}.`,
+      ref: target.email,
+      stage: `Account ${nextStatus}`,
+    });
+  }
+  return { sent: false, configured: true };
+}
+
+function renderEmailDecisionHtml({ title, subtitle = '', bodyHtml = '', badgeText = '', badgeTone = 'info' }) {
+  const palette = {
+    info: { bg: '#eff6ff', fg: '#1d4ed8', border: '#bfdbfe' },
+    success: { bg: '#ecfdf5', fg: '#047857', border: '#a7f3d0' },
+    danger: { bg: '#fef2f2', fg: '#b91c1c', border: '#fecaca' },
+    warn: { bg: '#fffbeb', fg: '#b45309', border: '#fde68a' },
+  };
+  const badge = palette[badgeTone] || palette.info;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(title)} — LEYECO III</title>
+</head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;">
+  <main style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;padding:24px;box-shadow:0 16px 40px rgba(15,23,42,0.08);">
+    <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;margin-bottom:6px;">
+      LEYECO III Requisition System
+    </div>
+    ${badgeText ? `<div style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:${badge.bg};color:${badge.fg};border:1px solid ${badge.border};margin-bottom:10px;">${escapeHtml(badgeText)}</div>` : ''}
+    <h1 style="margin:0 0 6px;font-size:20px;line-height:1.3;color:#0f172a;">${escapeHtml(title)}</h1>
+    ${subtitle ? `<p style="margin:0 0 18px;font-size:13.5px;line-height:1.5;color:#475569;">${escapeHtml(subtitle)}</p>` : ''}
+    ${bodyHtml}
+  </main>
+</body>
+</html>`;
+}
+
+function buildRoleSelectOptionsHtml(selected, includeNone = false) {
+  const roles = includeNone
+    ? Array.from(ALLOWED_SECONDARY_ROLES)
+    : Array.from(ALLOWED_PRIMARY_ROLES).filter((r) => r && r.toLowerCase() !== 'admin');
+  const first = includeNone ? '<option value="">None</option>' : '';
+  const opts = roles
+    .map((r) => `<option value="${escapeHtml(r)}"${r === selected ? ' selected' : ''}>${escapeHtml(r)}</option>`)
+    .join('');
+  return first + opts;
+}
+
+app.get('/api/db/admin/email-decision', (req, res) => {
+  const verified = verifyAdminEmailActionToken(req.query?.t);
+  if (!verified) {
+    return res.status(400).type('html').send(
+      renderEmailDecisionHtml({
+        title: 'Invalid or Expired Link',
+        subtitle: 'This email approval link is invalid or has expired. Open the Admin Dashboard to manage pending registrations.',
+        badgeText: 'Link Expired',
+        badgeTone: 'danger',
+        bodyHtml: `<a href="/html/admin/dashboard.html?view=approvals" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>`,
+      })
+    );
+  }
+
+  const db = loadAccountsDb();
+  const target = db.users.find((u) => String(u.email || '').trim().toLowerCase() === verified.email);
+  if (!target) {
+    return res.status(404).type('html').send(
+      renderEmailDecisionHtml({
+        title: 'Account Not Found',
+        subtitle: `No account registration was found for ${verified.email}.`,
+        badgeText: 'Not Found',
+        badgeTone: 'warn',
+        bodyHtml: `<a href="/html/admin/dashboard.html?view=approvals" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>`,
+      })
+    );
+  }
+
+  const statusLower = String(target.status || 'pending').toLowerCase();
+  if (statusLower === 'active' || statusLower === 'rejected') {
+    const isActive = statusLower === 'active';
+    const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+    return res.status(200).type('html').send(
+      renderEmailDecisionHtml({
+        title: isActive ? 'Account Already Approved' : 'Registration Already Rejected',
+        subtitle: `${target.full_name || target.email} (${target.email}) is already ${isActive ? `active with role ${roleLabel}` : 'marked rejected'}.`,
+        badgeText: isActive ? 'Active' : 'Rejected',
+        badgeTone: isActive ? 'success' : 'danger',
+        bodyHtml: `<a href="/html/admin/dashboard.html?view=${isActive ? 'active-users' : 'approvals'}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>`,
+      })
+    );
+  }
+
+  const isReject = verified.action === 'reject';
+  const defaultRole = target.role || 'Requestor';
+  const defaultSec = target.secondary_role || '';
+  const bodyHtml = `
+    <div style="background:#f1f5f9;border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.55;margin-bottom:18px;">
+      <div><strong>Name:</strong> ${escapeHtml(target.full_name || '-')}</div>
+      <div><strong>Email:</strong> ${escapeHtml(target.email)}</div>
+      <div><strong>Department:</strong> ${escapeHtml(target.department || '-')}</div>
+      <div><strong>Requested Role:</strong> ${escapeHtml(defaultRole)}${defaultSec ? ` + ${escapeHtml(defaultSec)}` : ''}</div>
+    </div>
+    <form method="POST" action="/api/db/admin/email-decision" style="display:flex;flex-direction:column;gap:12px;">
+      <input type="hidden" name="t" value="${escapeHtml(String(req.query?.t || ''))}" />
+      ${isReject ? `
+        <label style="font-size:13px;font-weight:600;color:#334155;">
+          Rejection Reason (optional)
+          <input type="text" name="note" maxlength="300" placeholder="Enter reason to send to applicant..." style="width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;" />
+        </label>
+        <button type="submit" name="decision" value="rejected" style="padding:12px 18px;border:none;border-radius:10px;background:#dc2626;color:#ffffff;font-weight:700;font-size:14px;cursor:pointer;">
+          Confirm Reject Registration
+        </button>
+        <button type="submit" name="decision" value="active" style="padding:10px 16px;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;color:#0f172a;font-weight:600;font-size:13.5px;cursor:pointer;">
+          Approve &amp; Activate Instead
+        </button>
+      ` : `
+        <label style="font-size:13px;font-weight:600;color:#334155;">
+          Assign Primary Role
+          <select name="role" style="width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;background:#ffffff;">
+            ${buildRoleSelectOptionsHtml(defaultRole, false)}
+          </select>
+        </label>
+        <label style="font-size:13px;font-weight:600;color:#334155;">
+          Secondary Role (Optional)
+          <select name="secondary_role" style="width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:14px;background:#ffffff;">
+            ${buildRoleSelectOptionsHtml(defaultSec, true)}
+          </select>
+        </label>
+        <button type="submit" name="decision" value="active" style="padding:12px 18px;border:none;border-radius:10px;background:#16a34a;color:#ffffff;font-weight:700;font-size:14px;cursor:pointer;">
+          Confirm Approve &amp; Activate Account
+        </button>
+        <button type="submit" name="decision" value="rejected" style="padding:10px 16px;border:1px solid #fecaca;border-radius:10px;background:#fef2f2;color:#b91c1c;font-weight:600;font-size:13.5px;cursor:pointer;">
+          Reject Registration Instead
+        </button>
+      `}
+    </form>
+  `;
+
+  return res.status(200).type('html').send(
+    renderEmailDecisionHtml({
+      title: isReject ? 'Reject Registration?' : 'Approve & Activate Account?',
+      subtitle: 'Confirm your decision below. This updates the Admin Dashboard live and sends an email notification to the applicant.',
+      badgeText: 'Admin Email Review',
+      badgeTone: isReject ? 'danger' : 'warn',
+      bodyHtml,
+    })
+  );
+});
+
+app.post(
+  '/api/db/admin/email-decision',
+  express.urlencoded({ extended: false }),
+  async (req, res) => {
+    const wantsJson = String(req.headers.accept || '').includes('application/json');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const verified = verifyAdminEmailActionToken(body.t);
+    if (!verified) {
+      if (wantsJson) return res.status(400).json({ success: false, error: 'Invalid or expired action link.' });
+      return res.status(400).type('html').send(
+        renderEmailDecisionHtml({
+          title: 'Invalid or Expired Link',
+          subtitle: 'This action link is invalid or expired. Please approve or reject from the Admin Dashboard.',
+          badgeText: 'Link Expired',
+          badgeTone: 'danger',
+          bodyHtml: `<a href="/html/admin/dashboard.html?view=approvals" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>`,
+        })
+      );
+    }
+
+    const db = loadAccountsDb();
+    const target = db.users.find((u) => String(u.email || '').trim().toLowerCase() === verified.email);
+    if (!target) {
+      if (wantsJson) return res.status(404).json({ success: false, error: 'User account not found.' });
+      return res.status(404).type('html').send(
+        renderEmailDecisionHtml({
+          title: 'Account Not Found',
+          subtitle: `No account found for ${verified.email}.`,
+          badgeText: 'Not Found',
+          badgeTone: 'warn',
+          bodyHtml: `<a href="/html/admin/dashboard.html?view=approvals" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>`,
+        })
+      );
+    }
+
+    const requestedDecision = String(body.decision || (verified.action === 'reject' ? 'rejected' : 'active')).toLowerCase();
+    const nextStatus = requestedDecision === 'rejected' ? 'rejected' : 'active';
+    const rawRole = String(body.role || target.role || 'Requestor').trim();
+    const nextRole =
+      ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
+        ? rawRole
+        : target.role || 'Requestor';
+    const rawSec = body.secondary_role !== undefined ? String(body.secondary_role).trim() : (target.secondary_role || '');
+    const nextSec = ALLOWED_SECONDARY_ROLES.has(rawSec) && rawSec !== nextRole ? rawSec : '';
+    const note = String(body.note || '').trim().slice(0, 300);
+
+    target.status = nextStatus;
+    if (nextStatus === 'active') {
+      target.role = nextRole;
+      target.secondary_role = nextSec;
+      const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+      addDbUserNotification(db, {
+        targetUid: target.uid || '',
+        targetEmail: target.email,
+        targetRole: 'User',
+        title: 'Account Activated',
+        message: `Administrator activated your account and assigned role ${roleLabel}.`,
+        type: 'info',
+        ref: target.email,
+      });
+    }
+    target.updated_at = dbNowIso();
+    target.reviewed_via = 'email';
+    saveAccountsDb(db);
+
+    const mailRes = await sendApplicantAccountStatusEmail(req, target, nextStatus, note).catch(() => ({ sent: false }));
+    const emailNotified = Boolean(mailRes?.sent);
+
+    broadcastAdminEvent('users_changed', {
+      reason: nextStatus === 'active' ? 'email_approved' : 'email_rejected',
+      emailNotified,
+      user: sanitizeDbUser(target),
+    });
+
+    if (wantsJson) {
+      return res.status(200).json({
+        success: true,
+        emailNotified,
+        user: sanitizeDbUser(target),
+      });
+    }
+
+    const isApproved = nextStatus === 'active';
+    const roleLabel = `${target.role || 'Requestor'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+    return res.status(200).type('html').send(
+      renderEmailDecisionHtml({
+        title: isApproved ? 'Account Approved & Activated' : 'Registration Rejected',
+        subtitle: isApproved
+          ? `${target.full_name || target.email} (${target.email}) is now active with role ${roleLabel}. Your Admin Dashboard updated live.`
+          : `${target.full_name || target.email} (${target.email}) has been rejected. Your Admin Dashboard updated live.`,
+        badgeText: emailNotified ? 'Email Notification Sent to Applicant' : 'Updated in Database',
+        badgeTone: isApproved ? 'success' : 'danger',
+        bodyHtml: `
+          <div style="font-size:13px;color:#475569;margin-bottom:18px;">
+            ${emailNotified
+              ? `An automatic notification email was sent to <strong>${escapeHtml(target.email)}</strong>.`
+              : `Account status was saved, though the email notification to ${escapeHtml(target.email)} could not be sent right now.`}
+          </div>
+          <a href="/html/admin/dashboard.html?view=${isApproved ? 'active-users' : 'approvals'}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#1d4ed8;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;">Open Admin Dashboard</a>
+        `,
+      })
+    );
+  }
+);
+
+app.post('/api/db/admin/approve-user', async (req, res) => {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
   }
@@ -1015,8 +2648,34 @@ app.post('/api/db/admin/approve-user', (req, res) => {
     return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
   }
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const target = db.users.find((u) => Number(u.id) === Number(body.user_id));
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  let target =
+    db.users.find((u) => Number(u.id) === Number(body.user_id)) ||
+    (targetEmail ? db.users.find((u) => String(u.email || '').trim().toLowerCase() === targetEmail) : null);
+
+  if (!target && targetEmail && EMAIL_RE.test(targetEmail)) {
+    target = {
+      id: Number(body.user_id) || Date.now() + Math.floor(Math.random() * 1000),
+      uid: body.uid ? String(body.uid).trim().slice(0, 128) : null,
+      full_name: String(body.full_name || targetEmail.split('@')[0]).trim().slice(0, 120),
+      email: targetEmail,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: '',
+      department: String(body.department || 'Administration').trim().slice(0, 120),
+      gender: String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male',
+      role: 'Requestor',
+      secondary_role: '',
+      status: 'pending',
+      avatar_url: null,
+      created_at: dbNowIso(),
+      updated_at: dbNowIso(),
+      last_login_at: null,
+    };
+    db.users.push(target);
+  }
   if (!target) return res.status(404).json({ success: false, error: 'User account not found.' });
+
   const nextStatus = ['pending', 'active', 'inactive', 'deactivated', 'rejected'].includes(String(body.status || ''))
     ? String(body.status)
     : target.status;
@@ -1027,50 +2686,45 @@ app.post('/api/db/admin/approve-user', (req, res) => {
   const rawSec = body.secondary_role !== undefined ? String(body.secondary_role).trim() : (target.secondary_role || '');
   const nextSec = ALLOWED_SECONDARY_ROLES.has(rawSec) && rawSec !== nextRole ? rawSec : '';
 
+  if (body.uid && !target.uid) target.uid = String(body.uid).trim().slice(0, 128);
   target.status = nextStatus;
   target.role = nextRole;
   target.secondary_role = nextSec;
+  target.updated_at = dbNowIso();
+  target.reviewed_via = 'dashboard';
+  if (nextStatus === 'active') {
+    const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+    addDbUserNotification(db, {
+      targetUid: target.uid || '',
+      targetEmail: target.email,
+      targetRole: 'User',
+      title: 'Account Activated',
+      message: `Administrator activated your account and assigned role ${roleLabel}.`,
+      type: 'info',
+      ref: target.email,
+    });
+  }
   saveAccountsDb(db);
 
-  if (target.email) {
-    const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
-    const note = String(body.note || '').trim();
-    if (nextStatus === 'active') {
-      sendServerNotificationEmail(req, {
-        to: [target.email],
-        title: 'Account Approved & Activated',
-        message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account has been approved and activated with role: ${roleLabel}. You may now sign in.`,
-        ref: target.email,
-        stage: 'Account Active',
-        actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'approve' }],
-      }).catch(() => {});
-    } else if (nextStatus === 'rejected') {
-      sendServerNotificationEmail(req, {
-        to: [target.email],
-        title: 'Account Registration Update',
-        message: `Hi ${target.full_name || 'User'}, your LEYECO III account registration was not approved.${note ? ` Reason: ${note}` : ''}`,
-        ref: target.email,
-        stage: 'Registration Rejected',
-      }).catch(() => {});
-    } else if (nextStatus === 'deactivated' || nextStatus === 'inactive') {
-      sendServerNotificationEmail(req, {
-        to: [target.email],
-        title: 'Account Status Updated',
-        message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account status is now ${nextStatus}.`,
-        ref: target.email,
-        stage: `Account ${nextStatus}`,
-      }).catch(() => {});
-    }
-  }
+  const note = String(body.note || '').trim();
+  const mailRes = await sendApplicantAccountStatusEmail(req, target, nextStatus, note).catch(() => ({ sent: false }));
+  const emailNotified = Boolean(mailRes?.sent);
+
+  broadcastAdminEvent('users_changed', {
+    reason: nextStatus === 'active' ? 'dashboard_approved' : `dashboard_${nextStatus}`,
+    emailNotified,
+    user: sanitizeDbUser(target),
+  });
 
   return res.status(200).json({
     success: true,
+    emailNotified,
     user: sanitizeDbUser(target),
-    message: `Updated ${target.full_name} to '${nextStatus}'${nextRole ? ` (${nextRole})` : ''}.`,
+    message: `Updated ${target.full_name} to '${nextStatus}'${nextRole ? ` (${nextRole})` : ''}${emailNotified ? ' — email sent to applicant.' : '.'}`,
   });
 });
 
-app.post('/api/db/admin/update-role', (req, res) => {
+app.post('/api/db/admin/update-role', async (req, res) => {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
   }
@@ -1083,7 +2737,32 @@ app.post('/api/db/admin/update-role', (req, res) => {
     return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
   }
   const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const target = db.users.find((u) => Number(u.id) === Number(body.user_id));
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  let target =
+    db.users.find((u) => Number(u.id) === Number(body.user_id)) ||
+    (targetEmail ? db.users.find((u) => String(u.email || '').trim().toLowerCase() === targetEmail) : null);
+
+  if (!target && targetEmail && EMAIL_RE.test(targetEmail)) {
+    target = {
+      id: Number(body.user_id) || Date.now() + Math.floor(Math.random() * 1000),
+      uid: body.uid ? String(body.uid).trim().slice(0, 128) : null,
+      full_name: String(body.full_name || targetEmail.split('@')[0]).trim().slice(0, 120),
+      email: targetEmail,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: '',
+      department: String(body.department || 'Administration').trim().slice(0, 120),
+      gender: String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male',
+      role: 'Requestor',
+      secondary_role: '',
+      status: 'active',
+      avatar_url: null,
+      created_at: dbNowIso(),
+      updated_at: dbNowIso(),
+      last_login_at: null,
+    };
+    db.users.push(target);
+  }
   if (!target) return res.status(404).json({ success: false, error: 'User account not found.' });
   if (body.role !== undefined && ALLOWED_PRIMARY_ROLES.has(String(body.role).trim())) {
     target.role = String(body.role).trim();
@@ -1092,9 +2771,33 @@ app.post('/api/db/admin/update-role', (req, res) => {
     const rawSec = String(body.secondary_role).trim();
     target.secondary_role = ALLOWED_SECONDARY_ROLES.has(rawSec) && rawSec !== target.role ? rawSec : '';
   }
+  target.updated_at = dbNowIso();
   saveAccountsDb(db);
+
+  let emailNotified = false;
+  if (target.email) {
+    const roleLabel = `${target.role}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+    const mailRes = await sendServerNotificationEmail(req, {
+      to: [target.email],
+      title: 'System Role Updated',
+      customSubject: 'Your LEYECO III System Role Was Updated',
+      message: `Hi ${target.full_name || 'User'}, the Administrator updated your LEYECO III system role assignment to: ${roleLabel}.`,
+      ref: target.email,
+      stage: 'Role Assignment',
+      actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'primary' }],
+    }).catch(() => ({ sent: false }));
+    emailNotified = Boolean(mailRes?.sent);
+  }
+
+  broadcastAdminEvent('users_changed', {
+    reason: 'role_updated',
+    emailNotified,
+    user: sanitizeDbUser(target),
+  });
+
   return res.status(200).json({
     success: true,
+    emailNotified,
     user: sanitizeDbUser(target),
     message: `Updated ${target.full_name} role to ${target.role}.`,
   });
@@ -1109,6 +2812,40 @@ app.use((_req, res) => {
   res.status(404).type('text/plain').send('Not found');
 });
 
-app.listen(PORT, HOST, () => {
+const httpServer = app.listen(PORT, HOST, () => {
   console.log(`LEYECO III Requisition System listening on http://${HOST}:${PORT}`);
 });
+
+httpServer.on('error', (err) => {
+  console.error('Server listen error:', err?.message || err);
+  process.exit(1);
+});
+
+let isShuttingDown = false;
+function gracefulShutdown() {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  for (const [clientRes, timer] of Array.from(sseAdminClients.entries())) {
+    if (timer) clearInterval(timer);
+    try {
+      clientRes.end();
+    } catch {
+      // ignore
+    }
+    sseAdminClients.delete(clientRes);
+  }
+  try {
+    if (typeof httpServer.closeAllConnections === 'function') {
+      httpServer.closeAllConnections();
+    }
+    httpServer.close(() => process.exit(0));
+  } catch {
+    process.exit(0);
+  }
+  const forceTimer = setTimeout(() => process.exit(0), 500);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+}
+
+process.on('SIGTERM', gracefulShutdown);
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGHUP', gracefulShutdown);

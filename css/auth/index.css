@@ -549,73 +549,258 @@ body {
   color: #7dd3fc;
 }
 
-/* LEYECO III Brand-Uniform CTA Button: Golden Yellow in Light Mode, Crimson-Red in Dark Mode */
+/* Inline Real Email Verification (Create Account) */
+.reg-email-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.reg-email-label-row label {
+  margin-bottom: 0 !important;
+}
+
+.reg-verified-tag {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #15803d;
+}
+
+[data-theme="dark"] .reg-verified-tag {
+  color: #4ade80;
+}
+
+.reg-email-row,
+.reg-code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.45rem;
+}
+
+.reg-email-row input,
+.reg-code-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reg-verify-box {
+  margin-top: 0.48rem;
+}
+
+.reg-code-row input {
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-form-area button.reg-verify-btn {
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 0.95rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-top: 1px solid rgba(255, 255, 255, 0.7);
+  border-bottom: 3px solid rgba(15, 23, 42, 0.25);
+  background: var(--surface-solid);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: normal;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.12);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease,
+    filter 0.2s ease,
+    opacity 0.16s ease;
+}
+
+.auth-form-area button.reg-verify-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+}
+
+.auth-form-area button.reg-verify-btn:hover:not(:disabled) {
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(56, 189, 248, 0.6);
+  animation: btnGlowSoft 2s ease-in-out infinite;
+}
+
+.auth-form-area button.reg-verify-btn:hover:not(:disabled)::after {
+  animation: btnShineSweep 0.7s ease-out;
+}
+
+.auth-form-area button.reg-verify-btn:active:not(:disabled) {
+  transform: translate3d(0, 2px, 0);
+  border-bottom-width: 1px;
+  animation: none;
+}
+
+.auth-form-area button.reg-verify-btn:disabled {
+  opacity: 0.62;
+  cursor: not-allowed;
+}
+
+.auth-form-area button.reg-verify-btn.is-verified {
+  border-color: rgba(21, 128, 61, 0.45);
+  border-bottom-color: rgba(21, 128, 61, 0.6);
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  opacity: 1;
+}
+
+.auth-form-area button.reg-verify-confirm-btn {
+  border-color: rgba(21, 128, 61, 0.5);
+  border-bottom-color: rgba(20, 83, 45, 0.68);
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+[data-theme="dark"] .auth-form-area button.reg-verify-btn {
+  border-color: rgba(245, 215, 127, 0.42);
+  border-bottom-color: rgba(94, 12, 16, 0.85);
+  background: linear-gradient(180deg, rgba(166, 28, 34, 0.92) 0%, rgba(110, 16, 21, 0.96) 100%);
+  color: #fef08a;
+}
+
+[data-theme="dark"] .auth-form-area button.reg-verify-btn.is-verified {
+  border-color: rgba(74, 222, 128, 0.48);
+  border-bottom-color: rgba(22, 101, 52, 0.8);
+  background: rgba(22, 163, 74, 0.22);
+  color: #86efac;
+}
+
+[data-theme="dark"] .auth-form-area button.reg-verify-confirm-btn {
+  border-color: rgba(74, 222, 128, 0.48);
+  border-bottom-color: rgba(20, 83, 45, 0.9);
+  background: linear-gradient(180deg, #16a34a 0%, #15803d 100%);
+  color: #f0fdf4;
+}
+
+.reg-verify-status {
+  display: block;
+  margin-top: 0.34rem;
+  font-size: 0.73rem;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
+.reg-verify-status.is-error {
+  color: #dc2626;
+}
+
+[data-theme="dark"] .reg-verify-status.is-error {
+  color: #fca5a5;
+}
+
+.reg-verify-status.is-success {
+  color: #15803d;
+}
+
+[data-theme="dark"] .reg-verify-status.is-success {
+  color: #4ade80;
+}
+
+.reg-verify-status.is-info {
+  color: #0369a1;
+}
+
+[data-theme="dark"] .reg-verify-status.is-info {
+  color: #7dd3fc;
+}
+
+/* Exact Continue with Google 3D Button Design in Light Mode, Crimson-Red in Dark Mode */
 .auth-form-area button.primary-btn.auth-lightning-btn {
   position: relative;
+  overflow: hidden;
   width: 100%;
-  background: linear-gradient(180deg, #fde047 0%, #f5b81d 52%, #d97706 100%);
-  color: #5e0c10;
-  border: 1px solid #b45309;
-  border-top: 1px solid #fef08a;
-  border-bottom: 3px solid #92400e;
+  min-height: 0 !important;
+  background: var(--surface-solid);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-top: 1px solid rgba(255, 255, 255, 0.7);
+  border-bottom: 3px solid rgba(15, 23, 42, 0.25);
   border-radius: 12px;
-  padding: 0.56rem 1rem;
+  padding: 0.5rem 0.95rem;
   margin-top: 0.75rem;
-  font-weight: 800;
-  font-size: 0.85rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.82rem;
+  line-height: 1.25;
+  letter-spacing: normal;
+  text-transform: none;
   cursor: pointer;
-  box-shadow:
-    0 5px 12px -6px rgba(180, 83, 9, 0.45),
-    inset 0 1px 0 rgba(255, 251, 235, 0.55);
-  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease, border-color 0.2s ease;
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.12);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease,
+    filter 0.2s ease;
+}
+
+.auth-form-area button.primary-btn.auth-lightning-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
 }
 
 .auth-form-area button.primary-btn.auth-lightning-btn .auth-btn-label {
   display: inline-block;
-  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  background: linear-gradient(
-    180deg,
-    #881318 0%,
-    #6b0f13 55%,
-    #45070a 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 0 rgba(255, 251, 235, 0.45));
+  font-family: inherit;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: var(--text);
+  color: var(--text);
+  filter: none;
 }
 
 .auth-form-area button.primary-btn.auth-lightning-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
-  border-color: #92400e;
-  transform: translate3d(0, -1px, 0);
-  box-shadow:
-    0 0 10px rgba(245, 184, 29, 0.42),
-    0 6px 14px -6px rgba(180, 83, 9, 0.5),
-    inset 0 1px 0 rgba(255, 251, 235, 0.65);
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(56, 189, 248, 0.6);
+  animation: btnGlowSoft 2s ease-in-out infinite;
+}
+
+.auth-form-area button.primary-btn.auth-lightning-btn:hover:not(:disabled)::after {
+  animation: btnShineSweep 0.7s ease-out;
 }
 
 .auth-form-area button.primary-btn.auth-lightning-btn:active:not(:disabled) {
-  filter: brightness(1.02);
-  border-color: #78350f;
-  transform: translate3d(0, 1px, 0);
-  border-bottom-width: 2px;
-  box-shadow:
-    0 0 12px rgba(245, 184, 29, 0.48),
-    0 3px 8px -4px rgba(180, 83, 9, 0.45),
-    inset 0 1px 3px rgba(254, 240, 138, 0.45);
+  transform: translate3d(0, 2px, 0);
+  border-bottom-width: 1px;
+  animation: none;
 }
 
 .auth-form-area button.primary-btn.auth-lightning-btn:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2.5px rgba(217, 119, 6, 0.42),
-    0 0 10px rgba(245, 184, 29, 0.35);
+    0 0 0 2.5px rgba(56, 189, 248, 0.38),
+    0 6px 14px rgba(15, 23, 42, 0.12);
 }
 
 [data-theme="dark"] .auth-form-area button.primary-btn.auth-lightning-btn {
@@ -630,6 +815,9 @@ body {
 }
 
 [data-theme="dark"] .auth-form-area button.primary-btn.auth-lightning-btn .auth-btn-label {
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   background: linear-gradient(
     180deg,
     #fffbeb 0%,
@@ -645,6 +833,7 @@ body {
 }
 
 [data-theme="dark"] .auth-form-area button.primary-btn.auth-lightning-btn:hover:not(:disabled) {
+  animation: none;
   filter: brightness(1.07);
   border-color: #facc15;
   transform: translate3d(0, -1px, 0);
@@ -693,23 +882,24 @@ body {
 
 /* `.auth-message` inherits unified floating pop-up toast styling from css/theme.css */
 
-/* Quick View Accounts Trigger Button & Modal with Hover Login History */
-.quick-view-btn {
-  width: 100%;
-  margin-top: 0.65rem;
+#loginForm button.primary-btn.auth-lightning-btn,
+[data-theme="dark"] #loginForm button.primary-btn.auth-lightning-btn {
+  display: block;
+  margin-top: 1.65rem;
+  margin-bottom: 0;
 }
 
 .auth-form-area button.ghost-3d-btn.google-auth-btn {
   width: 100%;
   min-height: 0 !important;
-  margin: 0.65rem 0 0;
+  margin: 1.65rem 0 0;
   padding: 0.5rem 0.95rem;
   border-radius: 12px;
   font-family: inherit;
   font-size: 0.82rem;
   font-weight: 700;
   line-height: 1.25;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
@@ -725,198 +915,14 @@ body {
   cursor: wait;
 }
 
-#quickViewModal.modal-backdrop {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-}
-
-.quick-view-modal-card {
-  max-width: 740px !important;
-  max-height: calc(100dvh - 2rem);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden !important;
-}
-
-.quick-view-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 1rem;
-  margin-bottom: 0.85rem;
-  flex-shrink: 0;
-}
-
-.quick-view-head h3 {
-  margin: 0 0 0.25rem;
-}
-
-.quick-view-head p {
-  margin: 0;
-}
-
-.quick-accounts-grid {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.65rem;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
-  align-content: start;
-  padding: 0.2rem 0.35rem 1.25rem 0.1rem;
-}
-
-.quick-acc-item {
-  position: relative;
-}
-
-.demo-acc-pill {
-  width: 100%;
-  text-align: left;
-  padding: 0.65rem 0.8rem;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  border-bottom: 3px solid rgba(15, 23, 42, 0.18);
-  background: var(--input-bg);
-  color: var(--text);
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.18s ease;
-}
-
-.demo-acc-pill:hover {
-  border-color: rgba(56, 189, 248, 0.65);
-  transform: translate3d(0, -2px, 0);
-  box-shadow:
-    0 10px 20px -6px rgba(29, 78, 216, 0.24),
-    0 0 14px rgba(56, 189, 248, 0.22);
-}
-
-.demo-acc-pill strong {
-  display: block;
-  font-size: 0.8rem;
-  font-weight: 800;
-}
-
-.demo-acc-pill small {
-  display: block;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-}
-
-.quick-role-tag {
-  font-size: 0.68rem;
-  font-weight: 700;
-  padding: 0.18rem 0.52rem;
-  border-radius: 999px;
-  background: rgba(29, 78, 216, 0.12);
-  color: var(--primary);
-  white-space: nowrap;
-}
-
-/* Hover Login History Card */
-.quick-history-hover-card {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  width: 100%;
-  min-width: 265px;
-  z-index: 40;
-  background: var(--surface-solid);
-  color: var(--text);
-  border: 1px solid rgba(56, 189, 248, 0.5);
-  border-radius: 16px;
-  padding: 0.8rem 0.9rem;
-  box-shadow:
-    0 18px 38px rgba(15, 23, 42, 0.26),
-    0 0 18px rgba(29, 78, 216, 0.18);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translate3d(0, 6px, 0);
-  transition: opacity 0.18s ease, transform 0.2s ease, visibility 0.18s ease;
-}
-
-[data-theme="dark"] .quick-history-hover-card {
-  box-shadow:
-    0 20px 42px rgba(2, 6, 23, 0.75),
-    0 0 22px rgba(56, 189, 248, 0.24);
-}
-
-.quick-acc-item:hover .quick-history-hover-card,
-.quick-acc-item:focus-within .quick-history-hover-card {
-  opacity: 1;
-  visibility: visible;
-  transform: translate3d(0, 0, 0);
-}
-
-.quick-acc-item:nth-last-child(-n+2) .quick-history-hover-card {
-  top: auto;
-  bottom: calc(100% + 8px);
-}
-
-.qhc-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  padding-bottom: 0.45rem;
-  margin-bottom: 0.45rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.qhc-head strong {
-  font-size: 0.78rem;
-}
-
-.qhc-status {
-  font-size: 0.66rem;
-  font-weight: 800;
-  padding: 0.12rem 0.45rem;
-  border-radius: 999px;
-  background: rgba(22, 163, 74, 0.15);
-  color: #16a34a;
-}
-
-.qhc-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.32rem;
-  font-size: 0.72rem;
-}
-
-.qhc-entry {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
-  color: var(--text-muted);
-}
-
-.qhc-entry strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.qhc-foot {
-  margin-top: 0.45rem;
-  padding-top: 0.4rem;
-  border-top: 1px dashed var(--border);
-  font-size: 0.68rem;
-  color: var(--primary);
-  font-weight: 700;
-}
-
 .mobile-only-switch {
   display: block;
   text-align: center;
   margin-top: 0.9rem;
+}
+
+#loginForm .mobile-only-switch {
+  margin-top: 1.25rem;
 }
 
 .mobile-switch-btn {
@@ -959,6 +965,74 @@ body {
   display: flex;
 }
 
+/* Uniform compact sizing & even spacing across all Create Account fields */
+#createAccForm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+#createAccForm .input-group {
+  margin-bottom: 0;
+  width: 100%;
+  min-width: 0;
+}
+
+#createAccForm .input-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 0.75rem;
+  row-gap: 0.85rem;
+  align-items: end;
+  margin-bottom: 0;
+}
+
+#createAccForm .input-group label,
+#createAccForm .reg-email-label-row {
+  margin-bottom: 0.32rem;
+  line-height: 1.25;
+}
+
+#createAccForm .input-group input,
+#createAccForm .input-group select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 38px !important;
+  min-height: 38px !important;
+  padding: 0 0.78rem;
+  font-size: 0.84rem;
+  line-height: 1.25;
+  border-radius: 10px;
+  box-sizing: border-box;
+}
+
+#createAccForm .input-group select {
+  padding-right: 1.7rem;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+#createAccForm .password-box input {
+  padding-right: 2.5rem !important;
+}
+
+#createAccForm .reg-email-row button.reg-verify-btn,
+#createAccForm .reg-code-row button.reg-verify-btn {
+  height: 38px !important;
+  min-height: 38px !important;
+  border-radius: 10px;
+}
+
+#createAccForm button.primary-btn.auth-lightning-btn {
+  margin-top: 0.35rem;
+}
+
+#createAccForm .mobile-only-switch {
+  margin-top: 0.15rem;
+}
+
 @media (max-width: 860px) {
   .auth-card {
     grid-template-columns: 1fr;
@@ -967,17 +1041,9 @@ body {
   .bento-steps,
   .social-grid,
   .input-row,
-  .quick-accounts-grid {
+  #createAccForm .input-row {
     grid-template-columns: 1fr;
-  }
-
-  .quick-view-modal-card {
-    max-height: calc(100dvh - 1.5rem);
-    padding: 1.15rem;
-  }
-
-  .quick-history-hover-card {
-    display: none;
+    column-gap: 0;
   }
 }
 
@@ -1078,19 +1144,17 @@ body {
 
   .auth-form-area button.primary-btn.auth-lightning-btn,
   [data-theme="dark"] .auth-form-area button.primary-btn.auth-lightning-btn {
-    min-height: 0;
-    margin-top: 0.65rem;
-    padding: 0.46rem 0.85rem;
-    font-size: 0.78rem;
-    border-radius: 10px;
-  }
-
-  .auth-form-area button.ghost-3d-btn.quick-view-btn {
     min-height: 0 !important;
+    margin-top: 0.65rem;
     padding: 0.42rem 0.75rem;
     font-size: 0.76rem;
     border-radius: 10px;
-    margin-top: 0.5rem;
+  }
+
+  #loginForm button.primary-btn.auth-lightning-btn,
+  [data-theme="dark"] #loginForm button.primary-btn.auth-lightning-btn {
+    margin-top: 1.35rem;
+    margin-bottom: 0;
   }
 
   .auth-form-area button.ghost-3d-btn.google-auth-btn {
@@ -1098,14 +1162,85 @@ body {
     padding: 0.42rem 0.75rem;
     font-size: 0.76rem;
     border-radius: 10px;
-    margin: 0.55rem 0 0.6rem;
+    margin: 1.35rem 0 0;
   }
 
   .mobile-only-switch {
     margin-top: 0.65rem;
   }
 
+  #loginForm .mobile-only-switch {
+    margin-top: 1.05rem;
+  }
+
   .mobile-switch-btn {
     font-size: 0.78rem;
+  }
+
+  .reg-email-row,
+  .reg-code-row {
+    gap: 0.35rem;
+  }
+
+  .auth-form-area button.reg-verify-btn {
+    padding: 0 0.72rem;
+    font-size: 0.76rem;
+    border-radius: 10px;
+  }
+
+  #createAccForm {
+    gap: 0.65rem;
+  }
+
+  #createAccForm .input-group {
+    margin-bottom: 0;
+  }
+
+  #createAccForm .input-row {
+    grid-template-columns: 1fr;
+    row-gap: 0.65rem;
+    column-gap: 0;
+  }
+
+  #createAccForm .input-group label,
+  #createAccForm .reg-email-label-row {
+    margin-bottom: 0.24rem;
+  }
+
+  #createAccForm .input-group input,
+  #createAccForm .input-group select {
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 0.65rem;
+    font-size: 0.78rem;
+    line-height: 1.25;
+    border-radius: 9px;
+  }
+
+  #createAccForm .input-group select {
+    padding-right: 1.45rem;
+  }
+
+  #createAccForm .password-box input {
+    padding-right: 2.15rem !important;
+  }
+
+  #createAccForm .reg-email-row button.reg-verify-btn,
+  #createAccForm .reg-code-row button.reg-verify-btn {
+    height: 32px !important;
+    min-height: 32px !important;
+    border-radius: 9px;
+  }
+
+  #createAccForm button.primary-btn.auth-lightning-btn {
+    margin-top: 0.3rem;
+  }
+
+  #createAccForm .mobile-only-switch {
+    margin-top: 0.1rem;
+  }
+
+  .reg-verify-status {
+    font-size: 0.69rem;
   }
 }

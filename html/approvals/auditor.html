@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#d97706" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
-  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
   <title>Auditor Review Portal — LEYECO III Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
@@ -233,10 +238,15 @@
         <div id="approverReqBanner" class="alert-banner hidden"></div>
 
         <form id="approverReqForm" class="req-form">
-          <div class="form-grid-2">
+          <div class="form-grid-3">
             <div class="field-group">
               <label for="approverReqName">Name</label>
               <input type="text" id="approverReqName" placeholder="Approver Full Name" required />
+            </div>
+
+            <div class="field-group">
+              <label for="approverReqRole">Role</label>
+              <input type="text" id="approverReqRole" placeholder="e.g., Internal Auditor" required />
             </div>
 
             <div class="field-group">
@@ -534,5 +544,6 @@
   <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/approvals/role_approver.js"></script>
+  <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

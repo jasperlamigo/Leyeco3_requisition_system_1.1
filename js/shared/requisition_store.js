@@ -14,6 +14,51 @@
     NOTIFICATIONS: 'leyeco_notifications_v1',
   };
 
+  (function ensureCleanRealStorage() {
+    try {
+      if (global.LeyecoAuthCrypto?.purgeLegacySeedLocalStorageOnce) {
+        global.LeyecoAuthCrypto.purgeLegacySeedLocalStorageOnce();
+        return;
+      }
+      if (!global.localStorage) return;
+      global.localStorage.removeItem('leyeco_accounts_v1');
+      global.localStorage.removeItem('leyeco_login_history_v1');
+      global.localStorage.removeItem('leyeco_offline_reset_v1');
+      if (global.localStorage.getItem('leyeco_real_mode_v2') !== '1') {
+        [
+          'leyeco_accounts_v1',
+          'leyeco_firebase_mirror_v1',
+          'leyeco_firebase_db_v1',
+          'leyeco_requisitions',
+          'leyeco_requisitions_v1',
+          'leyeco_users_signatures',
+          'leyeco_user_signatures_v1',
+          'leyeco_sig_change_requests_v1',
+          'leyeco_sig_history_v1',
+          'leyeco_aocs_v1',
+          'leyeco_pos_v1',
+          'leyeco_archive_v1',
+          'leyeco_notifications_v1',
+          'leyeco_login_history_v1',
+          'leyeco_offline_reset_v1',
+          'leyeco_avatars_v1',
+          'leyeco_current_user',
+          'leyeco_current_user_v1',
+          'leyeco_firebase_session_v1',
+        ].forEach((k) => {
+          try {
+            global.localStorage.removeItem(k);
+          } catch (e) {
+            // ignore
+          }
+        });
+        global.localStorage.setItem('leyeco_real_mode_v2', '1');
+      }
+    } catch (e) {
+      // ignore storage access errors
+    }
+  })();
+
   /**
    * Official FM-PUR-05 6-slot signatory workflow order.
    */
@@ -74,61 +119,11 @@
     'General Manager': 'approved_by',
   };
 
-  /**
-   * Generates a crisp transparent-background cursive SVG signature data URL
-   * so it floats cleanly right above the printed uppercase name on FM-PUR-05.
-   */
-  function makeSampleSignatureSvg(strokePath) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96" viewBox="0 0 320 96">
-      <path d="${strokePath}" fill="none" stroke="#0f172a" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>`;
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  }
-
-  const SAMPLE_SIGS = {
-    requestor: makeSampleSignatureSvg(
-      'M22,66 C38,20 58,24 52,68 C64,46 88,42 104,60 C120,76 144,30 168,54 C186,70 218,38 248,56 C272,68 292,46 304,50'
-    ),
-    deptHead: makeSampleSignatureSvg(
-      'M20,68 C38,16 56,22 50,72 C52,82 76,36 96,46 C112,56 100,76 122,66 C144,54 162,24 176,62 C192,76 226,42 258,54 C280,62 296,48 308,44'
-    ),
-    warehouse: makeSampleSignatureSvg(
-      'M18,64 C32,26 48,70 62,26 C74,66 94,24 110,64 C126,50 152,48 176,60 C200,72 232,34 264,54 C284,64 298,48 308,52'
-    ),
-    budgetOfficer: makeSampleSignatureSvg(
-      'M24,62 C44,14 66,22 54,68 C64,46 92,42 108,62 C122,78 146,30 168,50 C186,68 210,36 234,60 C260,72 286,46 306,54'
-    ),
-    budgetOfficerNew: makeSampleSignatureSvg(
-      'M20,66 C40,14 70,18 58,70 C70,38 100,42 118,62 C136,78 158,24 186,52 C204,68 232,30 258,60 C278,74 298,40 312,48'
-    ),
-    auditor: makeSampleSignatureSvg(
-      'M18,70 C32,18 52,24 58,68 C74,28 92,26 104,66 C118,46 146,50 170,62 C198,74 232,32 268,56 C290,68 302,44 312,52'
-    ),
-    gm: makeSampleSignatureSvg(
-      'M26,70 C50,14 72,18 78,68 C62,52 106,46 132,58 C158,70 176,28 200,60 C222,76 254,34 284,58 C298,68 308,44 314,50'
-    ),
-    bacSec: makeSampleSignatureSvg(
-      'M22,64 C36,24 58,20 56,66 C66,46 92,42 110,58 C132,74 162,28 190,56 C214,68 250,36 296,54'
-    ),
-    bacMem1: makeSampleSignatureSvg(
-      'M18,68 C40,18 62,28 54,68 C68,42 96,38 114,60 C138,76 170,28 206,58 C236,70 270,38 306,48'
-    ),
-    bacMem2: makeSampleSignatureSvg(
-      'M24,62 C44,18 68,26 60,64 C74,40 104,48 124,62 C150,74 182,30 220,56 C252,70 282,42 308,52'
-    ),
-    bacChair: makeSampleSignatureSvg(
-      'M20,70 C38,16 66,18 66,68 C82,38 112,34 134,58 C160,76 196,24 232,56 C262,74 288,36 312,48'
-    ),
-    purchaser: makeSampleSignatureSvg(
-      'M20,66 C42,20 62,24 58,64 C74,40 100,36 118,56 C140,74 174,26 208,54 C236,70 272,38 306,50'
-    ),
-  };
-
   const BAC_COMMITTEE_SLOTS = [
-    { key: 'BAC Secretary', label: 'BAC Secretary / TWG', defaultName: 'Engr. Thomas John C. Bureres' },
-    { key: 'BAC Member', label: 'BAC Committee Member 1', defaultName: 'ABDON B. BRIT JR., MPM' },
-    { key: 'BAC Member 2', label: 'BAC Committee Member 2', defaultName: 'FILOMENO TABADA JR.' },
-    { key: 'BAC Chairperson', label: 'BAC Chairperson', defaultName: 'ENGR. DENNIS J. GASPANG' },
+    { key: 'BAC Secretary', label: 'BAC Secretary / TWG', defaultName: '' },
+    { key: 'BAC Member', label: 'BAC Committee Member 1', defaultName: '' },
+    { key: 'BAC Member 2', label: 'BAC Committee Member 2', defaultName: '' },
+    { key: 'BAC Chairperson', label: 'BAC Chairperson', defaultName: '' },
   ];
 
   function formatNow() {
@@ -159,35 +154,35 @@
         status: 'pending',
       },
       recommending_approval: {
-        name: 'Engr. Roberto Mendoza',
+        name: '',
         role_label: 'Section Head/ Div. Head/Department Head',
         signature_data_url: null,
         signed_at: null,
         status: 'pending',
       },
       inventory_checked: {
-        name: 'Ramonito Villanueva',
+        name: '',
         role_label: 'Warehouse Head',
         signature_data_url: null,
         signed_at: null,
         status: 'pending',
       },
       budget_approved: {
-        name: 'Elena Bautista',
+        name: '',
         role_label: 'Acctg. Div. Supervisor/Budget Officer',
         signature_data_url: null,
         signed_at: null,
         status: 'pending',
       },
       checked_by: {
-        name: 'Atty. Marco Navarro',
+        name: '',
         role_label: 'Internal Auditor',
         signature_data_url: null,
         signed_at: null,
         status: 'pending',
       },
       approved_by: {
-        name: 'Dir. Arturo Villanueva',
+        name: '',
         role_label: 'General Manager',
         signature_data_url: null,
         signed_at: null,
@@ -205,803 +200,26 @@
   }
 
   function defaultUsersSignatures() {
-    return {
-      'Department Head': {
-        key: 'Department Head',
-        fullName: 'Engr. Roberto Mendoza',
-        role: 'Department Head',
-        roleLabel: 'Section Head/ Div. Head/Department Head',
-        department: 'Engineering',
-        gender: 'male',
-        email: 'depthead@leyeco.com',
-        specimenSignature: null, // Null initially so First-Login modal showcases on dept_head.html
-        registeredAt: null,
-        simulateFirstLogin: false,
-      },
-      'Warehouse Section Head': {
-        key: 'Warehouse Section Head',
-        fullName: 'Ramonito Villanueva',
-        role: 'Warehouse Head',
-        roleLabel: 'Warehouse Head',
-        department: 'Warehouse',
-        gender: 'male',
-        email: 'warehouse@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.warehouse,
-        registeredAt: 'Nov 14, 2026, 09:45 AM',
-        simulateFirstLogin: false,
-      },
-      'Budget Officer': {
-        key: 'Budget Officer',
-        fullName: 'Elena Bautista',
-        role: 'Budget Officer',
-        roleLabel: 'Acctg. Div. Supervisor/Budget Officer',
-        department: 'Finance',
-        gender: 'female',
-        email: 'budget@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.budgetOfficer,
-        registeredAt: 'Nov 15, 2026, 09:10 AM',
-        simulateFirstLogin: false,
-      },
-      Auditor: {
-        key: 'Auditor',
-        fullName: 'Atty. Marco Navarro',
-        role: 'Auditor',
-        roleLabel: 'Internal Auditor',
-        department: 'Finance',
-        gender: 'male',
-        email: 'auditor@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.auditor,
-        registeredAt: 'Nov 16, 2026, 02:20 PM',
-        simulateFirstLogin: false,
-      },
-      'General Manager': {
-        key: 'General Manager',
-        fullName: 'Dir. Arturo Villanueva',
-        role: 'General Manager',
-        roleLabel: 'General Manager',
-        department: 'Administration',
-        gender: 'male',
-        email: 'gm@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.gm,
-        registeredAt: 'Nov 14, 2026, 08:30 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Secretary': {
-        key: 'BAC Secretary',
-        fullName: 'Engr. Thomas John C. Bureres',
-        role: 'BAC Secretary',
-        roleLabel: 'BAC Secretary / TWG',
-        department: 'BAC',
-        gender: 'male',
-        email: 'bacsec@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacSec,
-        registeredAt: 'Dec 07, 2026, 09:05 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Member': {
-        key: 'BAC Member',
-        fullName: 'ABDON B. BRIT JR., MPM',
-        role: 'BAC Member',
-        roleLabel: 'BAC Committee Member 1',
-        department: 'BAC',
-        gender: 'male',
-        email: 'bacmember1@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacMem1,
-        registeredAt: 'Nov 14, 2026, 08:40 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Member 2': {
-        key: 'BAC Member 2',
-        fullName: 'FILOMENO TABADA JR.',
-        role: 'BAC Member',
-        roleLabel: 'BAC Committee Member 2',
-        department: 'BAC',
-        gender: 'male',
-        email: 'bacmember2@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacMem2,
-        registeredAt: 'Nov 14, 2026, 08:45 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Member 3': {
-        key: 'BAC Member 3',
-        fullName: 'HAIDE M. MORANTE, CPA',
-        role: 'BAC Member',
-        roleLabel: 'BAC Committee Member 3',
-        department: 'BAC',
-        gender: 'female',
-        email: 'bacmember3@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacMem1,
-        registeredAt: 'Nov 14, 2026, 08:46 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Vice-Chairperson': {
-        key: 'BAC Vice-Chairperson',
-        fullName: 'EDUARDO QUILAQUIL',
-        role: 'BAC Vice-Chairperson',
-        roleLabel: 'BAC Vice -Chairperson',
-        department: 'BAC',
-        gender: 'male',
-        email: 'bacvicechair@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacMem2,
-        registeredAt: 'Nov 14, 2026, 08:47 AM',
-        simulateFirstLogin: false,
-      },
-      'BAC Chairperson': {
-        key: 'BAC Chairperson',
-        fullName: 'ENGR. DENNIS J. GASPANG',
-        role: 'BAC Chairperson',
-        roleLabel: 'BAC Chairperson',
-        department: 'BAC',
-        gender: 'male',
-        email: 'bacchair@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.bacChair,
-        registeredAt: 'Nov 14, 2026, 08:55 AM',
-        simulateFirstLogin: false,
-      },
-      Purchaser: {
-        key: 'Purchaser',
-        fullName: 'Lorna Mercado',
-        role: 'Purchaser',
-        roleLabel: 'Procurement Officer',
-        department: 'Procurement',
-        gender: 'female',
-        email: 'purchaser@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.purchaser,
-        registeredAt: 'Nov 14, 2026, 08:58 AM',
-        simulateFirstLogin: false,
-      },
-      'Warehouse Head': {
-        key: 'Warehouse Head',
-        fullName: 'Ramonito Villanueva',
-        role: 'Warehouse Head',
-        roleLabel: 'Warehouse Head',
-        department: 'Warehouse',
-        gender: 'male',
-        email: 'warehouse@leyeco.com',
-        specimenSignature: SAMPLE_SIGS.warehouse,
-        registeredAt: 'Nov 14, 2026, 09:00 AM',
-        simulateFirstLogin: false,
-      },
-    };
+    return {};
   }
 
   function defaultRequisitions() {
-    return [
-      {
-        id: 101,
-        rf_control_no: 'RF-2026-001',
-        date: 'Dec 07, 2026',
-        department: 'Engineering',
-        requestor: 'Engr. Carlo Reyes',
-        purpose: 'Distribution line preventive maintenance and Feeder 3 conductor replacement',
-        current_stage: 'Department Head',
-        status: 'Pending Approval',
-        items: [
-          {
-            qty: 120,
-            unit: 'meter',
-            description: 'ACSR Conductor Wire #2 AWG',
-            est_unit_cost: 95,
-            warehouse_inventory: '',
-            balance_for_purchase: '',
-            remarks: 'Urgent line rehab',
-          },
-          {
-            qty: 20,
-            unit: 'pc',
-            description: 'Suspension Clamp Heavy Duty Aluminum',
-            est_unit_cost: 240,
-            warehouse_inventory: '',
-            balance_for_purchase: '',
-            remarks: 'Standard NEA spec',
-          },
-          {
-            qty: 15,
-            unit: 'pc',
-            description: 'Pin Insulator 15kV Porcelain',
-            est_unit_cost: 420,
-            warehouse_inventory: '',
-            balance_for_purchase: '',
-            remarks: 'Replacement spares',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Engr. Carlo Reyes',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 07, 2026, 09:15 AM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Engr. Carlo Reyes',
-            role: 'Requestor',
-            slotKey: 'requested_by',
-            action: 'Submitted & Signed',
-            remarks: 'Submitted official FM-PUR-05 requisition for Feeder 3 maintenance.',
-            timestamp: 'Dec 07, 2026, 09:15 AM',
-            signatureDataUrl: SAMPLE_SIGS.requestor,
-          },
-        ],
-      },
-      {
-        id: 102,
-        rf_control_no: 'RF-2026-002',
-        date: 'Dec 06, 2026',
-        department: 'Finance',
-        requestor: 'Ana Mae Cruz',
-        purpose: 'Monthly billing operations thermal receipt rolls and laser toner replenishment',
-        current_stage: 'Warehouse Section Head',
-        status: 'Pending Approval',
-        items: [
-          {
-            qty: 10,
-            unit: 'box',
-            description: 'Thermal Billing Roll 80mm x 70mm',
-            est_unit_cost: 850,
-            warehouse_inventory: '2 boxes',
-            balance_for_purchase: '8 boxes',
-            remarks: 'For main & area tellers',
-          },
-          {
-            qty: 3,
-            unit: 'pc',
-            description: 'Laser Toner Cartridge TN-2380 (Original)',
-            est_unit_cost: 3400,
-            warehouse_inventory: '0 pc',
-            balance_for_purchase: '3 pcs',
-            remarks: 'Billing printer backup',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Ana Mae Cruz',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 06, 2026, 01:40 PM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 06, 2026, 03:18 PM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Ana Mae Cruz',
-            role: 'Requestor',
-            slotKey: 'requested_by',
-            action: 'Submitted & Signed',
-            remarks: 'Submitted for Q4 billing cycle.',
-            timestamp: 'Dec 06, 2026, 01:40 PM',
-            signatureDataUrl: SAMPLE_SIGS.requestor,
-          },
-          {
-            approverName: 'Engr. Roberto Mendoza',
-            role: 'Department Head',
-            slotKey: 'recommending_approval',
-            action: 'Approved',
-            remarks: 'Verified urgent billing supplies requirement.',
-            timestamp: 'Dec 06, 2026, 03:18 PM',
-            signatureDataUrl: SAMPLE_SIGS.deptHead,
-          },
-        ],
-      },
-      {
-        id: 103,
-        rf_control_no: 'RF-2026-003',
-        date: 'Dec 05, 2026',
-        department: 'IT',
-        requestor: 'Kristine Salgado',
-        purpose: 'Uninterruptible Power Supply (UPS) units for SCADA substation monitoring terminals',
-        current_stage: 'Budget Officer',
-        status: 'Pending Approval',
-        items: [
-          {
-            qty: 3,
-            unit: 'unit',
-            description: 'Smart-UPS 1500VA / 1000W Pure Sinewave',
-            est_unit_cost: 14500,
-            warehouse_inventory: '0 unit',
-            balance_for_purchase: '3 units',
-            remarks: 'Critical SCADA uptime',
-          },
-          {
-            qty: 4,
-            unit: 'pc',
-            description: 'Heavy-Duty Surge Protector 6-Outlet',
-            est_unit_cost: 1250,
-            warehouse_inventory: '1 pc',
-            balance_for_purchase: '3 pcs',
-            remarks: 'Server rack protection',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Kristine Salgado',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 05, 2026, 10:12 AM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 05, 2026, 01:25 PM',
-            status: 'signed',
-          },
-          inventory_checked: {
-            name: 'Ramonito Villanueva',
-            signature_data_url: SAMPLE_SIGS.warehouse,
-            signed_at: 'Dec 05, 2026, 04:05 PM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Engr. Roberto Mendoza',
-            role: 'Department Head',
-            slotKey: 'recommending_approval',
-            action: 'Approved',
-            remarks: 'Endorsed for substation telemetry uptime.',
-            timestamp: 'Dec 05, 2026, 01:25 PM',
-            signatureDataUrl: SAMPLE_SIGS.deptHead,
-          },
-          {
-            approverName: 'Ramonito Villanueva',
-            role: 'Warehouse Section Head',
-            slotKey: 'inventory_checked',
-            action: 'Approved',
-            remarks: 'Checked stockroom: 0 UPS and 1 surge protector available.',
-            timestamp: 'Dec 05, 2026, 04:05 PM',
-            signatureDataUrl: SAMPLE_SIGS.warehouse,
-          },
-        ],
-      },
-      {
-        id: 104,
-        rf_control_no: 'RF-2026-004',
-        date: 'Dec 04, 2026',
-        department: 'Warehouse',
-        requestor: 'Juan Dela Cruz',
-        purpose: 'Dielectric PPE and safety equipment for distribution line maintenance crews',
-        current_stage: 'Auditor',
-        status: 'Pending Approval',
-        items: [
-          {
-            qty: 6,
-            unit: 'pair',
-            description: 'Dielectric Safety Boots (ASTM F2413)',
-            est_unit_cost: 2450,
-            warehouse_inventory: '0 pair',
-            balance_for_purchase: '6 pairs',
-            remarks: 'OSH compliance',
-          },
-          {
-            qty: 4,
-            unit: 'pair',
-            description: 'Insulated Lineman Rubber Gloves Class 2',
-            est_unit_cost: 3800,
-            warehouse_inventory: '0 pair',
-            balance_for_purchase: '4 pairs',
-            remarks: '17kV max use rating',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Juan Dela Cruz',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 04, 2026, 09:30 AM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 04, 2026, 11:45 AM',
-            status: 'signed',
-          },
-          inventory_checked: {
-            name: 'Ramonito Villanueva',
-            signature_data_url: SAMPLE_SIGS.warehouse,
-            signed_at: 'Dec 04, 2026, 02:10 PM',
-            status: 'signed',
-          },
-          budget_approved: {
-            name: 'Elena Bautista',
-            signature_data_url: SAMPLE_SIGS.budgetOfficer,
-            signed_at: 'Dec 05, 2026, 09:20 AM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Engr. Roberto Mendoza',
-            role: 'Department Head',
-            slotKey: 'recommending_approval',
-            action: 'Approved',
-            remarks: 'OSH compliance priority.',
-            timestamp: 'Dec 04, 2026, 11:45 AM',
-            signatureDataUrl: SAMPLE_SIGS.deptHead,
-          },
-          {
-            approverName: 'Ramonito Villanueva',
-            role: 'Warehouse Section Head',
-            slotKey: 'inventory_checked',
-            action: 'Approved',
-            remarks: 'Zero stock on hand; full quantity for purchase.',
-            timestamp: 'Dec 04, 2026, 02:10 PM',
-            signatureDataUrl: SAMPLE_SIGS.warehouse,
-          },
-          {
-            approverName: 'Elena Bautista',
-            role: 'Budget Officer',
-            slotKey: 'budget_approved',
-            action: 'Approved',
-            remarks: 'Charged to Safety & Welfare budget code 510-04.',
-            timestamp: 'Dec 05, 2026, 09:20 AM',
-            signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
-          },
-        ],
-      },
-      {
-        id: 105,
-        rf_control_no: 'RF-2026-005',
-        date: 'Dec 03, 2026',
-        department: 'Administration',
-        requestor: 'Juan Dela Cruz',
-        purpose: 'Annual substation transformer oil dielectric testing & filtration kit',
-        current_stage: 'General Manager',
-        status: 'Pending Approval',
-        items: [
-          {
-            qty: 2,
-            unit: 'drum',
-            description: 'Inhibited Insulating Transformer Oil (200L)',
-            est_unit_cost: 28500,
-            warehouse_inventory: '0 drum',
-            balance_for_purchase: '2 drums',
-            remarks: 'IEC 60296 compliant',
-          },
-          {
-            qty: 1,
-            unit: 'set',
-            description: 'Oil Sampling Syringe & Test Bottle Kit',
-            est_unit_cost: 6400,
-            warehouse_inventory: '0 set',
-            balance_for_purchase: '1 set',
-            remarks: 'For Tunga Substation',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Juan Dela Cruz',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 03, 2026, 08:50 AM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 03, 2026, 10:30 AM',
-            status: 'signed',
-          },
-          inventory_checked: {
-            name: 'Ramonito Villanueva',
-            signature_data_url: SAMPLE_SIGS.warehouse,
-            signed_at: 'Dec 03, 2026, 01:45 PM',
-            status: 'signed',
-          },
-          budget_approved: {
-            name: 'Elena Bautista',
-            signature_data_url: SAMPLE_SIGS.budgetOfficer,
-            signed_at: 'Dec 04, 2026, 09:15 AM',
-            status: 'signed',
-          },
-          checked_by: {
-            name: 'Atty. Marco Navarro',
-            signature_data_url: SAMPLE_SIGS.auditor,
-            signed_at: 'Dec 05, 2026, 03:40 PM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Engr. Roberto Mendoza',
-            role: 'Department Head',
-            slotKey: 'recommending_approval',
-            action: 'Approved',
-            remarks: 'Scheduled substation PM.',
-            timestamp: 'Dec 03, 2026, 10:30 AM',
-            signatureDataUrl: SAMPLE_SIGS.deptHead,
-          },
-          {
-            approverName: 'Ramonito Villanueva',
-            role: 'Warehouse Section Head',
-            slotKey: 'inventory_checked',
-            action: 'Approved',
-            remarks: 'Verified no drums remaining in warehouse.',
-            timestamp: 'Dec 03, 2026, 01:45 PM',
-            signatureDataUrl: SAMPLE_SIGS.warehouse,
-          },
-          {
-            approverName: 'Elena Bautista',
-            role: 'Budget Officer',
-            slotKey: 'budget_approved',
-            action: 'Approved',
-            remarks: 'Covered under Substation Maintenance CapEx.',
-            timestamp: 'Dec 04, 2026, 09:15 AM',
-            signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
-          },
-          {
-            approverName: 'Atty. Marco Navarro',
-            role: 'Auditor',
-            slotKey: 'checked_by',
-            action: 'Approved',
-            remarks: 'Pricing and technical specs verified compliant.',
-            timestamp: 'Dec 05, 2026, 03:40 PM',
-            signatureDataUrl: SAMPLE_SIGS.auditor,
-          },
-        ],
-      },
-      {
-        id: 106,
-        rf_control_no: 'RF-2026-006',
-        date: 'Dec 02, 2026',
-        department: 'Engineering',
-        requestor: 'Juan Dela Cruz',
-        purpose: 'Feeder 2 pole line hardware & primary distribution conductor expansion',
-        current_stage: 'BAC Canvassing',
-        status: 'Approved',
-        items: [
-          {
-            qty: 120,
-            unit: 'meter',
-            description: 'ACSR Conductor Wire #2 AWG',
-            est_unit_cost: 95,
-            warehouse_inventory: '0 meter',
-            balance_for_purchase: '120 meters',
-            remarks: 'Approved for BAC canvass',
-          },
-          {
-            qty: 20,
-            unit: 'pc',
-            description: 'Suspension Clamp Heavy Duty Aluminum',
-            est_unit_cost: 240,
-            warehouse_inventory: '0 pc',
-            balance_for_purchase: '20 pcs',
-            remarks: 'Standard NEA spec',
-          },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Juan Dela Cruz',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 02, 2026, 08:30 AM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 02, 2026, 10:15 AM',
-            status: 'signed',
-          },
-          inventory_checked: {
-            name: 'Ramonito Villanueva',
-            signature_data_url: SAMPLE_SIGS.warehouse,
-            signed_at: 'Dec 02, 2026, 01:20 PM',
-            status: 'signed',
-          },
-          budget_approved: {
-            name: 'Elena Bautista',
-            signature_data_url: SAMPLE_SIGS.budgetOfficer,
-            signed_at: 'Dec 02, 2026, 03:40 PM',
-            status: 'signed',
-          },
-          checked_by: {
-            name: 'Atty. Marco Navarro',
-            signature_data_url: SAMPLE_SIGS.auditor,
-            signed_at: 'Dec 03, 2026, 09:05 AM',
-            status: 'signed',
-          },
-          approved_by: {
-            name: 'Dir. Arturo Villanueva',
-            signature_data_url: SAMPLE_SIGS.gm,
-            signed_at: 'Dec 03, 2026, 11:10 AM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Juan Dela Cruz',
-            role: 'Requestor',
-            slotKey: 'requested_by',
-            action: 'Submitted & Signed',
-            remarks: 'Submitted for Feeder 2 expansion.',
-            timestamp: 'Dec 02, 2026, 08:30 AM',
-            signatureDataUrl: SAMPLE_SIGS.requestor,
-          },
-          {
-            approverName: 'Dir. Arturo Villanueva',
-            role: 'General Manager',
-            slotKey: 'approved_by',
-            action: 'Final Approved',
-            remarks: 'Approved for BAC canvassing & AOC processing.',
-            timestamp: 'Dec 03, 2026, 11:10 AM',
-            signatureDataUrl: SAMPLE_SIGS.gm,
-          },
-        ],
-      },
-      {
-        id: 120,
-        rf_control_no: 'RF-2026-020',
-        date: 'Dec 17, 2026',
-        department: 'TSD (TECHNICAL SERVICES DEPARTMENT)',
-        requestor: 'Juan Dela Cruz',
-        purpose:
-          '20-item bulk procurement of distribution line hardware, protection devices, and line crew materials for Feeder 1–3 rehabilitation.',
-        current_stage: 'BAC Canvassing',
-        status: 'Approved',
-        submitted_by_role: 'Requestor',
-        items: [
-          { qty: 15, unit: 'pcs', description: 'ACSR Bare Aluminum Conductor #2 AWG (per 100m coil)', est_unit_cost: 3450, source_of_fund: 'CAPEX 2026', brand: 'Phelps Dodge', warehouse_inventory: '2 pcs', balance_for_purchase: '15 pcs', remarks: 'Feeder 1' },
-          { qty: 24, unit: 'pcs', description: 'Porcelain Pin-Type Insulator 15kV ANSI 55-4', est_unit_cost: 420, source_of_fund: 'CAPEX 2026', brand: 'NGK', warehouse_inventory: '6 pcs', balance_for_purchase: '24 pcs', remarks: 'NEA Std' },
-          { qty: 20, unit: 'pcs', description: 'Suspension Insulator Polymer 15kV Dead-End', est_unit_cost: 890, source_of_fund: 'CAPEX 2026', brand: 'Hubbell', warehouse_inventory: '0 pc', balance_for_purchase: '20 pcs', remarks: 'Dead-end' },
-          { qty: 12, unit: 'sets', description: 'Galvanized Steel Crossarm 3"x4"x8ft with Braces', est_unit_cost: 1650, source_of_fund: 'CAPEX 2026', brand: 'PhilSteel', warehouse_inventory: '4 sets', balance_for_purchase: '12 sets', remarks: 'Hot-dip' },
-          { qty: 30, unit: 'pcs', description: 'Machine Bolt 5/8" x 12" Hot-Dip Galvanized w/ Nut', est_unit_cost: 95, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '10 pcs', balance_for_purchase: '30 pcs', remarks: 'Pole mtg' },
-          { qty: 18, unit: 'pcs', description: 'Double Arming Bolt 5/8" x 16" Galvanized', est_unit_cost: 145, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '5 pcs', balance_for_purchase: '18 pcs', remarks: 'Crossarm' },
-          { qty: 40, unit: 'pcs', description: 'Square Washer 2-1/4" x 2-1/4" x 3/16" HDG', est_unit_cost: 32, source_of_fund: 'CAPEX 2026', brand: 'Apex', warehouse_inventory: '20 pcs', balance_for_purchase: '40 pcs', remarks: 'Standard' },
-          { qty: 10, unit: 'sets', description: 'Fuse Cutout Assembly 15kV 100A Polymer', est_unit_cost: 2850, source_of_fund: 'CAPEX 2026', brand: 'ABB', warehouse_inventory: '2 sets', balance_for_purchase: '10 sets', remarks: 'Feeder tap' },
-          { qty: 10, unit: 'pcs', description: 'Lightning Arrester 10kV Distribution Class Polymer', est_unit_cost: 2150, source_of_fund: 'CAPEX 2026', brand: 'Cooper', warehouse_inventory: '1 pc', balance_for_purchase: '10 pcs', remarks: 'Surge prot' },
-          { qty: 50, unit: 'pcs', description: 'Fuse Link Type K 15A Universal Button Head', est_unit_cost: 85, source_of_fund: 'OPEX 2026', brand: 'S&C', warehouse_inventory: '12 pcs', balance_for_purchase: '50 pcs', remarks: 'Spare' },
-          { qty: 25, unit: 'pcs', description: 'Hot Line Clamp Bronze #2 to 2/0 ACSR', est_unit_cost: 460, source_of_fund: 'CAPEX 2026', brand: 'Burndy', warehouse_inventory: '4 pcs', balance_for_purchase: '25 pcs', remarks: 'Live tap' },
-          { qty: 35, unit: 'pcs', description: 'Parallel Groove Clamp Aluminum 2-Bolt', est_unit_cost: 165, source_of_fund: 'CAPEX 2026', brand: 'Burndy', warehouse_inventory: '8 pcs', balance_for_purchase: '35 pcs', remarks: 'Jumper' },
-          { qty: 8, unit: 'rolls', description: 'Guy Wire 3/8" High-Strength 7-Strand Galvanized (50m)', est_unit_cost: 2400, source_of_fund: 'CAPEX 2026', brand: 'Pacific', warehouse_inventory: '1 roll', balance_for_purchase: '8 rolls', remarks: 'Anchoring' },
-          { qty: 16, unit: 'pcs', description: 'Guy Grip Dead-End Preformed 3/8" Galvanized', est_unit_cost: 210, source_of_fund: 'CAPEX 2026', brand: 'PLP', warehouse_inventory: '3 pcs', balance_for_purchase: '16 pcs', remarks: 'Guying' },
-          { qty: 12, unit: 'pcs', description: 'Anchor Rod Thimble Eye 5/8" x 7ft Galvanized', est_unit_cost: 780, source_of_fund: 'CAPEX 2026', brand: 'Joslyn', warehouse_inventory: '0 pc', balance_for_purchase: '12 pcs', remarks: 'Guy anchor' },
-          { qty: 12, unit: 'pcs', description: 'Copperweld Ground Rod 5/8" x 8ft w/ Clamp', est_unit_cost: 690, source_of_fund: 'CAPEX 2026', brand: 'Erico', warehouse_inventory: '2 pcs', balance_for_purchase: '12 pcs', remarks: 'Grounding' },
-          { qty: 6, unit: 'rolls', description: 'Duplex Service Drop Wire #6 AWG Aluminum (150m)', est_unit_cost: 4950, source_of_fund: 'OPEX 2026', brand: 'Philflex', warehouse_inventory: '1 roll', balance_for_purchase: '6 rolls', remarks: 'Service' },
-          { qty: 14, unit: 'pcs', description: 'Secondary Rack 3-Wire Heavy Duty w/ Spools', est_unit_cost: 540, source_of_fund: 'CAPEX 2026', brand: 'Joslyn', warehouse_inventory: '3 pcs', balance_for_purchase: '14 pcs', remarks: 'Secondary' },
-          { qty: 30, unit: 'rolls', description: 'High-Voltage Rubber Splicing Tape 3M Scotch 23', est_unit_cost: 385, source_of_fund: 'OPEX 2026', brand: '3M', warehouse_inventory: '5 rolls', balance_for_purchase: '30 rolls', remarks: 'Insulation' },
-          { qty: 40, unit: 'rolls', description: 'Vinyl Electrical Tape Heavy Duty 19mm x 20m', est_unit_cost: 115, source_of_fund: 'OPEX 2026', brand: '3M', warehouse_inventory: '10 rolls', balance_for_purchase: '40 rolls', remarks: 'Line crew' },
-        ],
-        signatories: createEmptySignatories({
-          requested_by: {
-            name: 'Juan Dela Cruz',
-            signature_data_url: SAMPLE_SIGS.requestor,
-            signed_at: 'Dec 17, 2026, 08:05 AM',
-            status: 'signed',
-          },
-          recommending_approval: {
-            name: 'Engr. Roberto Mendoza',
-            signature_data_url: SAMPLE_SIGS.deptHead,
-            signed_at: 'Dec 17, 2026, 08:10 AM',
-            status: 'signed',
-          },
-          inventory_checked: {
-            name: 'Ramonito Villanueva',
-            signature_data_url: SAMPLE_SIGS.warehouse,
-            signed_at: 'Dec 17, 2026, 08:15 AM',
-            status: 'signed',
-          },
-          budget_approved: {
-            name: 'Abraham Mendiola Abarca, Jr.',
-            signature_data_url: SAMPLE_SIGS.budgetOfficer,
-            signed_at: 'Dec 17, 2026, 08:18 AM',
-            status: 'signed',
-          },
-          checked_by: {
-            name: 'Renee Aguirre Ong, CPA',
-            signature_data_url: SAMPLE_SIGS.auditor,
-            signed_at: 'Dec 17, 2026, 08:22 AM',
-            status: 'signed',
-          },
-          approved_by: {
-            name: 'Dr. Allan Lamparaz Laniba, OFS',
-            signature_data_url: SAMPLE_SIGS.gm,
-            signed_at: 'Dec 17, 2026, 08:25 AM',
-            status: 'signed',
-          },
-        }),
-        approval_history: [
-          {
-            approverName: 'Juan Dela Cruz',
-            role: 'Requestor',
-            slotKey: 'requested_by',
-            action: 'Submitted & Signed',
-            remarks: 'Submitted 20-item bulk Feeder 1–3 rehabilitation requisition.',
-            timestamp: 'Dec 17, 2026, 08:05 AM',
-            signatureDataUrl: SAMPLE_SIGS.requestor,
-          },
-          {
-            approverName: 'Dr. Allan Lamparaz Laniba, OFS',
-            role: 'General Manager',
-            slotKey: 'approved_by',
-            action: 'Final Approved',
-            remarks: 'Approved for BAC canvassing & Purchase Order issuance.',
-            timestamp: 'Dec 17, 2026, 08:25 AM',
-            signatureDataUrl: SAMPLE_SIGS.gm,
-          },
-        ],
-      },
-    ];
+    return [];
   }
 
   function defaultChangeRequests() {
-    return [
-      {
-        id: 1,
-        roleKey: 'Budget Officer',
-        approverName: 'Elena Bautista',
-        role: 'Budget Officer',
-        department: 'Finance',
-        currentSignature: SAMPLE_SIGS.budgetOfficer,
-        proposedName: 'Elena Bautista-Cruz',
-        proposedSignature: SAMPLE_SIGS.budgetOfficerNew,
-        reason: 'Updated legal surname following civil registry update.',
-        status: 'pending',
-        submittedAt: 'Dec 07, 2026, 04:30 PM',
-        reviewedAt: null,
-      },
-    ];
+    return [];
   }
 
   function defaultSigHistory() {
-    return [
-      {
-        id: 1,
-        roleKey: 'General Manager',
-        approverName: 'Dir. Arturo Villanueva',
-        role: 'General Manager',
-        department: 'Administration',
-        signatureDataUrl: SAMPLE_SIGS.gm,
-        status: 'Active',
-        reason: 'Initial signature registration upon onboarding',
-        timestamp: 'Nov 14, 2026, 08:30 AM',
-      },
-      {
-        id: 2,
-        roleKey: 'Warehouse Section Head',
-        approverName: 'Ramonito Villanueva',
-        role: 'Warehouse Head',
-        department: 'Warehouse',
-        signatureDataUrl: SAMPLE_SIGS.warehouse,
-        status: 'Active',
-        reason: 'Initial signature registration upon onboarding',
-        timestamp: 'Nov 14, 2026, 09:45 AM',
-      },
-      {
-        id: 3,
-        roleKey: 'Budget Officer',
-        approverName: 'Elena Bautista',
-        role: 'Budget Officer',
-        department: 'Finance',
-        signatureDataUrl: SAMPLE_SIGS.budgetOfficer,
-        status: 'Active',
-        reason: 'Initial signature registration upon onboarding',
-        timestamp: 'Nov 15, 2026, 09:10 AM',
-      },
-      {
-        id: 4,
-        roleKey: 'Auditor',
-        approverName: 'Atty. Marco Navarro',
-        role: 'Auditor',
-        department: 'Finance',
-        signatureDataUrl: SAMPLE_SIGS.auditor,
-        status: 'Active',
-        reason: 'Initial signature registration upon onboarding',
-        timestamp: 'Nov 16, 2026, 02:20 PM',
-      },
-    ];
+    return [];
   }
 
   function readJson(key, fallbackFactory) {
     try {
       const raw = localStorage.getItem(key);
       if (!raw) {
-        const initial = fallbackFactory();
-        localStorage.setItem(key, JSON.stringify(initial));
-        return initial;
+        return fallbackFactory();
       }
       return JSON.parse(raw);
     } catch (e) {
@@ -1072,7 +290,25 @@
       touched = true;
     }
     if (Array.isArray(data.notifications)) {
-      writeJson(STORAGE_KEYS.NOTIFICATIONS, data.notifications);
+      const curOwner = readSessionNotifIdentity();
+      if (curOwner.ownerKey) {
+        try {
+          global.localStorage?.setItem?.('leyeco_notifications_owner_v1', curOwner.ownerKey);
+        } catch (_e) {
+          // ignore
+        }
+      }
+      const deduped = new Map();
+      data.notifications.forEach((n) => {
+        if (!n || !isNotificationOwnedBySession(n, curOwner)) return;
+        const titleLower = String(n.title || '').trim().toLowerCase();
+        const refKey = String(n.targetEmail || n.ref || curOwner.email || '').trim().toLowerCase();
+        const key = titleLower.includes('account activated')
+          ? `acct_activated:${refKey}`
+          : String(n.id || `${titleLower}|${refKey}|${n.timestamp || ''}`);
+        if (!deduped.has(key)) deduped.set(key, n);
+      });
+      writeJson(STORAGE_KEYS.NOTIFICATIONS, Array.from(deduped.values()));
       touched = true;
     }
 
@@ -1151,6 +387,32 @@
     return syncPromise;
   }
 
+  function pushServerWorkflow(payload) {
+    if (!payload || typeof payload !== 'object' || typeof global.fetch !== 'function') return;
+    let url = '/api/db/workflow/sync';
+    try {
+      if (global.LeyecoData?.rootUrl) {
+        url = new URL('api/db/workflow/sync', global.LeyecoData.rootUrl).href;
+      }
+    } catch (_e) {
+      url = '/api/db/workflow/sync';
+    }
+    try {
+      global.fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'LeyecoApp',
+        },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    } catch (_err) {
+      // ignore network fallback error
+    }
+  }
+
   function pushCloud(taskFn) {
     const sdk = global.LeyecoFirebaseSDK;
     if (!sdk || typeof taskFn !== 'function') return;
@@ -1164,9 +426,16 @@
       });
   }
 
+  let activeCloudSyncUid = '';
   function startCloudLiveSyncIfSignedIn() {
     const sdk = global.LeyecoFirebaseSDK;
-    if (!sdk || !sdk.isSignedIn()) return;
+    if (!sdk || !sdk.isSignedIn()) {
+      activeCloudSyncUid = '';
+      return;
+    }
+    const authUid = String(sdk.getAuthUser?.()?.uid || '').trim();
+    if (authUid && activeCloudSyncUid === authUid) return;
+    activeCloudSyncUid = authUid || 'signed_in';
     let activeUser = null;
     try {
       activeUser = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
@@ -1200,8 +469,30 @@
       if (Array.isArray(partial.changeRequests) && partial.changeRequests.length) {
         merged.changeRequests = partial.changeRequests;
       }
-      if (Array.isArray(partial.notifications) && partial.notifications.length) {
-        merged.notifications = partial.notifications;
+      if (Array.isArray(partial.notifications)) {
+        const curOwner = readSessionNotifIdentity();
+        const existingLocal = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications).filter((n) =>
+          isNotificationOwnedBySession(n, curOwner)
+        );
+        const mergedNotifMap = new Map();
+        const pushNotif = (item) => {
+          if (!item || !isNotificationOwnedBySession(item, curOwner)) return;
+          const titleLower = String(item.title || '').trim().toLowerCase();
+          const refKey = String(item.targetEmail || item.ref || curOwner.email || '').trim().toLowerCase();
+          const key = titleLower.includes('account activated')
+            ? `acct_activated:${refKey}`
+            : String(item.id || `${titleLower}|${refKey}|${item.timestamp || ''}`);
+          if (!mergedNotifMap.has(key)) mergedNotifMap.set(key, item);
+        };
+        partial.notifications.forEach(pushNotif);
+        existingLocal.forEach((n) => {
+          if (String(n.title || '').toLowerCase().includes('account activated')) {
+            pushNotif(n);
+          }
+        });
+        merged.notifications = Array.from(mergedNotifMap.values())
+          .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
+          .slice(0, 50);
       }
       if (Object.keys(merged).length) {
         applyServerPayload(merged);
@@ -1222,108 +513,18 @@
    * ----------------------------------------------------------------------- */
   function getProfiles() {
     const stored = readJson(STORAGE_KEYS.USERS_SIGNATURES, defaultUsersSignatures);
-    const defaults = defaultUsersSignatures();
-    let changed = false;
-    Object.keys(defaults).forEach((k) => {
-      if (!stored[k]) {
-        stored[k] = defaults[k];
-        changed = true;
-      } else {
-        if (!stored[k].gender && defaults[k].gender) {
-          stored[k].gender = defaults[k].gender;
-          changed = true;
-        }
-        if (
-          (k === 'BAC Secretary' &&
-            !stored[k].nameOverridden &&
-            (String(stored[k].email || '').toLowerCase() === 'bac@leyeco.com' ||
-              String(stored[k].fullName || '').trim().toLowerCase() === 'clarissa lim')) ||
-          (k === 'BAC Member' &&
-            !stored[k].nameOverridden &&
-            String(stored[k].email || '').toLowerCase() === 'bacmember@leyeco.com') ||
-          (k === 'BAC Member 2' &&
-            !stored[k].nameOverridden &&
-            String(stored[k].fullName || '').trim().toLowerCase() === 'engr. raul santos') ||
-          (k === 'BAC Chairperson' &&
-            !stored[k].nameOverridden &&
-            String(stored[k].fullName || '').trim().toLowerCase().includes('sofia gomez'))
-        ) {
-          stored[k].fullName = defaults[k].fullName;
-          stored[k].email = defaults[k].email;
-          stored[k].role = defaults[k].role;
-          stored[k].gender = defaults[k].gender;
-          changed = true;
-        }
-      }
-    });
-    if (changed) writeJson(STORAGE_KEYS.USERS_SIGNATURES, stored);
-    return stored;
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
   }
 
   function buildDefaultUserSignatures() {
-    const map = {};
-    const profiles = defaultUsersSignatures();
-    Object.values(profiles).forEach((p) => {
-      const em = String(p?.email || '').trim().toLowerCase();
-      if (em && p.specimenSignature) {
-        map[em] = {
-          email: em,
-          fullName: p.fullName,
-          role: p.role,
-          department: p.department,
-          specimenSignature: p.specimenSignature,
-          registeredAt: p.registeredAt || 'Dec 01, 2026, 08:00 AM',
-          updatedAt: p.registeredAt || 'Dec 01, 2026, 08:00 AM',
-        };
-      }
-    });
-    map['juan@leyeco.com'] = {
-      email: 'juan@leyeco.com',
-      fullName: 'Juan Dela Cruz',
-      role: 'Requestor',
-      department: 'Engineering',
-      specimenSignature: SAMPLE_SIGS.requestor,
-      registeredAt: 'Dec 01, 2026, 08:05 AM',
-      updatedAt: 'Dec 01, 2026, 08:05 AM',
-    };
-    return map;
+    return {};
   }
 
   function getUserSignatures() {
     const map = readJson(STORAGE_KEYS.USER_SIGNATURES, buildDefaultUserSignatures);
     if (!map || typeof map !== 'object' || Array.isArray(map)) {
-      const defaults = buildDefaultUserSignatures();
-      writeJson(STORAGE_KEYS.USER_SIGNATURES, defaults);
-      return defaults;
+      return {};
     }
-    let changed = false;
-    [
-      'bac@leyeco.com',
-      'bacmember@leyeco.com',
-      'warehousecheck@leyeco.com',
-      'canvasing@leyeco.com',
-      'canvassing@leyeco.com',
-    ].forEach((deprecated) => {
-      if (Object.prototype.hasOwnProperty.call(map, deprecated)) {
-        delete map[deprecated];
-        changed = true;
-      }
-    });
-    const defaults = buildDefaultUserSignatures();
-    ['bacmember1@leyeco.com', 'bacmember2@leyeco.com', 'bacmember3@leyeco.com', 'bacvicechair@leyeco.com', 'bacchair@leyeco.com', 'bacsec@leyeco.com'].forEach((em) => {
-      if (!map[em] && defaults[em]) {
-        map[em] = defaults[em];
-        changed = true;
-      } else if (
-        em === 'bacchair@leyeco.com' &&
-        map[em] &&
-        String(map[em].fullName || '').toLowerCase().includes('sofia gomez')
-      ) {
-        map[em] = defaults[em];
-        changed = true;
-      }
-    });
-    if (changed) writeJson(STORAGE_KEYS.USER_SIGNATURES, map);
     return map;
   }
 
@@ -1380,9 +581,9 @@
 
     return {
       email,
-      fullName: userRec?.fullName || cur?.full_name || roleProfile?.fullName || role || 'Staff User',
-      role: userRec?.role || role || roleProfile?.role || 'Staff',
-      department: userRec?.department || cur?.department || roleProfile?.department || 'LEYECO III',
+      fullName: cur?.full_name || userRec?.fullName || roleProfile?.fullName || role || 'Staff User',
+      role: cur?.role || userRec?.role || role || roleProfile?.role || 'Staff',
+      department: cur?.department || userRec?.department || roleProfile?.department || 'LEYECO III',
       roleKey,
       specimenSignature,
       hasSignature: Boolean(specimenSignature),
@@ -1484,6 +685,15 @@
     if (resolvedRoleKey) {
       apiPost('signatures.php', { action: 'register_initial', roleKey: resolvedRoleKey, signatureDataUrl });
     }
+    pushServerWorkflow({
+      action: 'signature_registered',
+      ref: normEmail || resolvedRoleKey,
+      profileKey: updatedProfile ? resolvedRoleKey : '',
+      profile: updatedProfile || null,
+      userSignature: userSigRecord,
+      sigHistoryEntry: newEntry,
+      notifications: [regNotif],
+    });
     pushCloud((sdk) => {
       const tasks = [
         sdk.saveUserSignature(userSigRecord),
@@ -1561,12 +771,32 @@
       writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
     }
 
+    const normalizeRoleAlias = (val) => {
+      const r = String(val || '').trim().toLowerCase();
+      if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
+      if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') {
+        return 'canvasing';
+      }
+      if (r === 'requester' || r === 'requestor') return 'requestor';
+      return r;
+    };
+
     const baseProfile = Object.assign({}, profiles[roleKey]);
     try {
-      const current = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
-      if (current && current.role === roleKey) {
+      const current =
+        JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null') ||
+        JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
+      const targetNorm = normalizeRoleAlias(roleKey);
+      const matchesRole =
+        current &&
+        (normalizeRoleAlias(current.role) === targetNorm ||
+          (current.secondary_role && normalizeRoleAlias(current.secondary_role) === targetNorm));
+      if (matchesRole) {
         if (current.full_name && !baseProfile.nameOverridden) {
           baseProfile.fullName = current.full_name;
+        }
+        if (current.department) {
+          baseProfile.department = current.department;
         }
         if (current.gender === 'female' || current.gender === 'male') {
           baseProfile.gender = current.gender;
@@ -1661,23 +891,11 @@
 
   function getRequisitions() {
     const list = readJson(STORAGE_KEYS.REQUISITIONS, defaultRequisitions);
-    if (!serverHydrated) {
-      const defaults = defaultRequisitions();
-      const has106 = list.some((r) => Number(r.id) === 106 || r.rf_control_no === 'RF-2026-006');
-      if (!has106) {
-        const seed106 = defaults.find((r) => Number(r.id) === 106);
-        if (seed106) list.push(seed106);
-      }
-      const has120 = list.some((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020');
-      if (!has120) {
-        const seed120 = defaults.find((r) => Number(r.id) === 120);
-        if (seed120) list.push(seed120);
-      }
-    }
     const sorted = sortRequisitionsNewestFirst(list);
     if (
-      sorted.length !== list.length ||
-      sorted.some((item, idx) => item !== list[idx])
+      sorted.length > 0 &&
+      (sorted.length !== list.length ||
+      sorted.some((item, idx) => item !== list[idx]))
     ) {
       writeJson(STORAGE_KEYS.REQUISITIONS, sorted);
     }
@@ -1694,6 +912,7 @@
 
   function createRequisition({
     requestorName,
+    requestorRole = '',
     department,
     purpose,
     items,
@@ -1742,6 +961,7 @@
       created_by_id: currentUser?.id || null,
       ownerUid: currentUser?.uid || fbAuthUser?.uid || '',
       submitted_by_role: submittedByRole || null,
+      requestor_role: String(requestorRole || submittedByRole || currentUser?.role || '').trim(),
       purpose,
       current_stage: 'Department Head',
       status: 'Pending Approval',
@@ -1754,19 +974,19 @@
           status: 'signed',
         },
         recommending_approval: {
-          name: profiles['Department Head']?.fullName || 'Engr. Roberto Mendoza',
+          name: profiles['Department Head']?.fullName || '',
         },
         inventory_checked: {
-          name: profiles['Warehouse Section Head']?.fullName || 'Ramonito Villanueva',
+          name: profiles['Warehouse Section Head']?.fullName || '',
         },
         budget_approved: {
-          name: profiles['Budget Officer']?.fullName || 'Elena Bautista',
+          name: profiles['Budget Officer']?.fullName || '',
         },
         checked_by: {
-          name: profiles['Auditor']?.fullName || 'Atty. Marco Navarro',
+          name: profiles['Auditor']?.fullName || '',
         },
         approved_by: {
-          name: profiles['General Manager']?.fullName || 'Dir. Arturo Villanueva',
+          name: profiles['General Manager']?.fullName || '',
         },
       }),
       approval_history: [
@@ -1804,10 +1024,21 @@
       },
       { skipRemote: true, stage: 'Department Head' }
     );
+    const adminNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: `New Requisition ${rfControlNo}`,
+        message: `${requestorName} (${department}) submitted ${rfControlNo} awaiting Department Head signature.`,
+        type: 'requisition',
+        ref: rfControlNo,
+      },
+      { skipRemote: true, skipEmail: true, stage: 'Department Head' }
+    );
     const submitActorNotif = addNotification(
       {
-        targetRole: submittedByRole || 'Requestor',
+        targetRole: newReq.ownerUid ? 'User' : (submittedByRole || 'Requestor'),
         targetUid: newReq.ownerUid || '',
+        targetEmail: newReq.requestor_email || '',
         title: `${rfControlNo} Submitted`,
         message: `${rfControlNo} submitted on FM-PUR-05 and forwarded to Department Head for approval.`,
         type: 'signature',
@@ -1828,10 +1059,17 @@
       signatureDataUrl,
       submittedByRole,
     });
+    pushServerWorkflow({
+      action: 'requisition_created',
+      ref: rfControlNo,
+      requisition: newReq,
+      notifications: [createdNotif, adminNotif, submitActorNotif],
+    });
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(newReq, 'create'),
         sdk.createNotification(createdNotif),
+        sdk.createNotification(adminNotif),
         sdk.createNotification(submitActorNotif),
       ])
     );
@@ -1904,10 +1142,12 @@
       },
       { skipRemote: true, stage: displayNextStage }
     );
+    const actorEmail = getCurrentSessionIdentity().email || '';
     const notifReq = addNotification(
       {
-        targetRole: 'Requestor',
+        targetRole: req.ownerUid ? 'User' : 'Requestor',
         targetUid: req.ownerUid || '',
+        targetEmail: req.requestor_email || '',
         title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${displayActorRole}`,
         message: isFinal
           ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
@@ -1923,14 +1163,27 @@
     );
     const notifActor = addNotification(
       {
-        targetRole: roleKey,
+        targetRole: actorUid ? 'User' : roleKey,
         targetUid: actorUid,
+        targetEmail: actorEmail,
         title: isFinal ? `${req.rf_control_no} Final Approved` : `${req.rf_control_no} Signed & Forwarded`,
         message: `${req.rf_control_no} signed on FM-PUR-05 and forwarded to ${displayNextStage}! Your signature now appears above your name on the form.`,
         type: 'signature',
         ref: req.rf_control_no,
       },
       { skipRemote: true, stage: displayNextStage }
+    );
+    const notifAdmin = addNotification(
+      {
+        targetRole: 'Admin',
+        title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${displayActorRole})`,
+        message: isFinal
+          ? `${profile.fullName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+          : `${profile.fullName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
+        type: 'requisition',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, skipEmail: true, stage: displayNextStage }
     );
     apiPost('requisitions.php', {
       action: 'approve',
@@ -1941,12 +1194,19 @@
       remarks,
       updatedItems,
     });
+    pushServerWorkflow({
+      action: 'requisition_approved',
+      ref: req.rf_control_no,
+      requisition: req,
+      notifications: [notifStage, notifReq, notifActor, notifAdmin],
+    });
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(req, 'approve'),
         sdk.createNotification(notifStage),
         sdk.createNotification(notifReq),
         sdk.createNotification(notifActor),
+        sdk.createNotification(notifAdmin),
       ])
     );
     return req;
@@ -1988,10 +1248,12 @@
     saveRequisitions(list);
     const displayActorRole = roleKey === 'Warehouse Section Head' ? 'Warehouse Head' : roleKey;
     const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
+    const actorEmail = getCurrentSessionIdentity().email || '';
     const retNotif = addNotification(
       {
-        targetRole: 'Requestor',
+        targetRole: req.ownerUid ? 'User' : 'Requestor',
         targetUid: req.ownerUid || '',
+        targetEmail: req.requestor_email || '',
         title: `${req.rf_control_no} Disapproved / Returned`,
         message: `${profile.fullName} (${displayActorRole}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
         type: 'warning',
@@ -2005,14 +1267,25 @@
     );
     const retActorNotif = addNotification(
       {
-        targetRole: roleKey,
+        targetRole: actorUid ? 'User' : roleKey,
         targetUid: actorUid,
+        targetEmail: actorEmail,
         title: `${req.rf_control_no} Returned to Requestor`,
         message: `${req.rf_control_no} disapproved and returned to Requestor${remarks ? `: ${remarks}` : '.'}`,
         type: 'warning',
         ref: req.rf_control_no,
       },
       { skipRemote: true, stage: 'Returned to Requestor' }
+    );
+    const retAdminNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: `${req.rf_control_no} Returned (${displayActorRole})`,
+        message: `${profile.fullName} (${displayActorRole}) returned ${req.rf_control_no} to Requestor${remarks ? `: ${remarks}` : '.'}`,
+        type: 'warning',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, skipEmail: true, stage: 'Returned to Requestor' }
     );
     apiPost('requisitions.php', {
       action: 'disapprove',
@@ -2021,17 +1294,24 @@
       roleKey,
       remarks,
     });
+    pushServerWorkflow({
+      action: 'requisition_returned',
+      ref: req.rf_control_no,
+      requisition: req,
+      notifications: [retNotif, retActorNotif, retAdminNotif],
+    });
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(req, 'disapprove'),
         sdk.createNotification(retNotif),
         sdk.createNotification(retActorNotif),
+        sdk.createNotification(retAdminNotif),
       ])
     );
     return req;
   }
 
-  function resubmitRequisition({ reqId, requestorName, department, purpose, items, signatureDataUrl }) {
+  function resubmitRequisition({ reqId, requestorName, requestorRole = '', department, purpose, items, signatureDataUrl }) {
     const list = getRequisitions();
     const req = list.find((r) => Number(r.id) === Number(reqId));
     if (!req) return null;
@@ -2050,6 +1330,7 @@
 
     req.date = formatDateOnly();
     req.requestor = requestorName || req.requestor;
+    if (requestorRole) req.requestor_role = requestorRole;
     req.department = department || req.department;
     req.purpose = purpose;
     req.items = cleanItems;
@@ -2063,19 +1344,19 @@
         status: 'signed',
       },
       recommending_approval: {
-        name: profiles['Department Head']?.fullName || 'Engr. Roberto Mendoza',
+        name: profiles['Department Head']?.fullName || '',
       },
       inventory_checked: {
-        name: profiles['Warehouse Section Head']?.fullName || 'Ramonito Villanueva',
+        name: profiles['Warehouse Section Head']?.fullName || '',
       },
       budget_approved: {
-        name: profiles['Budget Officer']?.fullName || 'Elena Bautista',
+        name: profiles['Budget Officer']?.fullName || '',
       },
       checked_by: {
-        name: profiles['Auditor']?.fullName || 'Atty. Marco Navarro',
+        name: profiles['Auditor']?.fullName || '',
       },
       approved_by: {
-        name: profiles['General Manager']?.fullName || 'Dir. Arturo Villanueva',
+        name: profiles['General Manager']?.fullName || '',
       },
     });
 
@@ -2101,6 +1382,16 @@
       },
       { skipRemote: true }
     );
+    const resubAdminNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: `Resubmitted Requisition ${req.rf_control_no}`,
+        message: `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no}.`,
+        type: 'requisition',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, skipEmail: true, stage: 'Department Head' }
+    );
     apiPost('requisitions.php', {
       action: 'resubmit',
       reqId: req.id,
@@ -2111,10 +1402,17 @@
       items: cleanItems,
       signatureDataUrl,
     });
+    pushServerWorkflow({
+      action: 'requisition_resubmitted',
+      ref: req.rf_control_no,
+      requisition: req,
+      notifications: [resubNotif, resubAdminNotif],
+    });
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(req, 'resubmit'),
         sdk.createNotification(resubNotif),
+        sdk.createNotification(resubAdminNotif),
       ])
     );
     return req;
@@ -2140,13 +1438,34 @@
     });
 
     saveRequisitions(list);
+    const cancelAdminNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: `Requisition ${req.rf_control_no} Cancelled`,
+        message: `${req.requestor} cancelled requisition ${req.rf_control_no}.`,
+        type: 'warning',
+        ref: req.rf_control_no,
+      },
+      { skipRemote: true, skipEmail: true, stage: 'Cancelled' }
+    );
     apiPost('requisitions.php', {
       action: 'cancel',
       reqId: req.id,
       controlNo: req.rf_control_no,
       remarks: (remarks || '').trim(),
     });
-    pushCloud((sdk) => sdk.saveRequisition(req, 'cancel'));
+    pushServerWorkflow({
+      action: 'requisition_cancelled',
+      ref: req.rf_control_no,
+      requisition: req,
+      notifications: [cancelAdminNotif],
+    });
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.saveRequisition(req, 'cancel'),
+        sdk.createNotification(cancelAdminNotif),
+      ])
+    );
     return req;
   }
 
@@ -2199,6 +1518,12 @@
       proposedName: request.proposedName,
       reason: request.reason,
       proposedSignature,
+    });
+    pushServerWorkflow({
+      action: 'signature_change_requested',
+      ref: String(request.id),
+      changeRequest: request,
+      notifications: [sigNotif],
     });
     pushCloud((sdk) =>
       Promise.all([
@@ -2286,7 +1611,9 @@
 
     const revNotif = addNotification(
       {
-        targetRole: req.roleKey,
+        targetRole: req.ownerUid ? 'User' : req.roleKey,
+        targetUid: req.ownerUid || '',
+        targetEmail: reqEmail || '',
         title: `Signature Request ${decision === 'approve' ? 'Approved' : 'Rejected'}`,
         message:
           decision === 'approve'
@@ -2302,6 +1629,17 @@
       action: 'review_change',
       requestId,
       decision,
+    });
+
+    pushServerWorkflow({
+      action: 'signature_change_reviewed',
+      ref: String(req.id),
+      changeRequest: req,
+      profileKey: updatedProfile ? req.roleKey : '',
+      profile: updatedProfile || null,
+      userSignature: updatedUserSigRecord || null,
+      sigHistoryEntry: newHistEntry || null,
+      notifications: [revNotif],
     });
 
     pushCloud((sdk) => {
@@ -2336,123 +1674,84 @@
    * Notifications (`leyeco_notifications_v1`)
    * ----------------------------------------------------------------------- */
   function defaultNotifications() {
-    return [
-      {
-        id: 9001,
-        targetRole: 'Department Head',
-        title: 'Pending Signature: RF-2026-001',
-        message: 'Engr. Carlo Reyes submitted RF-2026-001 (Engineering) for your Recommending Approval signature.',
-        type: 'signature',
-        ref: 'RF-2026-001',
-        timestamp: 'Dec 07, 2026, 09:15 AM',
-        read: false,
-      },
-      {
-        id: 9002,
-        targetRole: 'General Manager',
-        title: 'Final Sign-Off Required: RF-2026-005',
-        message: 'Auditor Atty. Marco Navarro signed RF-2026-005. Ready for General Manager final signature.',
-        type: 'signature',
-        ref: 'RF-2026-005',
-        timestamp: 'Dec 05, 2026, 03:40 PM',
-        read: false,
-      },
-      {
-        id: 9003,
-        targetRole: 'Admin',
-        title: 'Signature Change Request Pending',
-        message: 'Elena Bautista (Budget Officer) submitted a signature update request.',
-        type: 'signature',
-        ref: '1',
-        timestamp: 'Dec 07, 2026, 04:30 PM',
-        read: false,
-      },
-      {
-        id: 9004,
-        targetRole: 'BAC Secretary',
-        title: 'Ready for Canvassing: RF-2026-006',
-        message: 'RF-2026-006 (Feeder 2 hardware) was approved by the General Manager. Collect supplier quotations.',
-        type: 'aoc',
-        ref: 'RF-2026-006',
-        timestamp: 'Dec 03, 2026, 11:10 AM',
-        read: false,
-      },
-      {
-        id: 9005,
-        targetRole: 'Purchaser',
-        title: 'AOC Ready for PO: RF-2026-007',
-        message: 'AOC for RF-2026-007 received 4/4 BAC committee signatures. Ready to issue Purchase Order.',
-        type: 'aoc',
-        ref: 'RF-2026-007',
-        timestamp: 'Dec 06, 2026, 02:15 PM',
-        read: false,
-      },
-      {
-        id: 9006,
-        targetRole: 'Warehouse Head',
-        title: 'Incoming Delivery: PO-2026-001',
-        message: 'PO-2026-001 issued to Eastern Visayas Office Mart (Finance billing supplies). Ready for Log Deliveries.',
-        type: 'delivery',
-        ref: 'PO-2026-001',
-        timestamp: 'Dec 06, 2026, 04:00 PM',
-        read: false,
-      },
-      {
-        id: 9007,
-        targetRole: 'Warehouse Head',
-        title: 'Delivery Completed: PO-2025-089',
-        message: 'PO-2025-089 (RF-2025-089) was verified against PO and moved to Completed Archive.',
-        type: 'delivery',
-        ref: 'PO-2025-089',
-        timestamp: 'Nov 28, 2026, 03:20 PM',
-        read: true,
-        readAt: 'Nov 28, 2026, 03:25 PM',
-      },
-      {
-        id: 9008,
-        targetRole: 'Purchaser',
-        title: 'PO Issued: PO-2026-001',
-        message: 'PO-2026-001 (RF-2026-000) generated for Eastern Visayas Office Mart and forwarded to Warehouse.',
-        type: 'delivery',
-        ref: 'PO-2026-001',
-        timestamp: 'Dec 06, 2026, 04:00 PM',
-        read: true,
-        readAt: 'Dec 06, 2026, 04:05 PM',
-      },
-      {
-        id: 9009,
-        targetRole: 'BAC Secretary',
-        title: 'AOC Finalized: RF-2026-007',
-        message: 'All 4/4 BAC committee signatures completed on RF-2026-007. Ready for Procurement PO.',
-        type: 'aoc',
-        ref: 'RF-2026-007',
-        timestamp: 'Dec 06, 2026, 02:15 PM',
-        read: true,
-        readAt: 'Dec 06, 2026, 02:20 PM',
-      },
-      {
-        id: 9010,
-        targetRole: 'Requestor',
-        title: 'RF-2026-006 Ready for BAC',
-        message: 'Your requisition RF-2026-006 received General Manager final approval signature.',
-        type: 'signature',
-        ref: 'RF-2026-006',
-        timestamp: 'Dec 03, 2026, 11:10 AM',
-        read: true,
-        readAt: 'Dec 03, 2026, 11:30 AM',
-      },
-    ];
+    return [];
+  }
+
+  function readSessionNotifIdentity() {
+    try {
+      const raw = global.localStorage?.getItem?.(STORAGE_KEYS.CURRENT_USER);
+      const u = raw ? JSON.parse(raw) : null;
+      const uid = String(u?.uid || global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
+      const email = String(u?.email || global.LeyecoFirebaseSDK?.getAuthUser?.()?.email || '').trim().toLowerCase();
+      const role = String(u?.role || '').trim().toLowerCase();
+      const secondaryRole = String(u?.secondary_role || '').trim().toLowerCase();
+      const ownerKey = email || uid || '';
+      return { uid, email, role, secondaryRole, ownerKey };
+    } catch (_e) {
+      return { uid: '', email: '', role: '', secondaryRole: '', ownerKey: '' };
+    }
+  }
+
+  function isNotificationOwnedBySession(notification, owner = readSessionNotifIdentity()) {
+    if (!notification) return false;
+    const nUid = String(notification.targetUid || '').trim();
+    const nEmail = String(notification.targetEmail || '').trim().toLowerCase();
+    const nRef = String(notification.ref || '').trim().toLowerCase();
+    const nRole = String(notification.targetRole || 'All').trim().toLowerCase();
+    const nTitle = String(notification.title || '').trim().toLowerCase();
+
+    if (nUid) {
+      if (owner.uid && nUid === owner.uid) return true;
+      if (owner.email && (nEmail === owner.email || nRef === owner.email)) return true;
+      return false;
+    }
+    if (nEmail) {
+      return Boolean(owner.email && nEmail === owner.email);
+    }
+    if (nRole === 'user' || nTitle.includes('account activated') || nTitle.includes('account approved')) {
+      return Boolean(owner.email && nRef && nRef === owner.email);
+    }
+    if (nRole === 'admin') {
+      return owner.role === 'admin' || owner.role === 'super_admin' || owner.secondaryRole === 'admin';
+    }
+    return true;
+  }
+
+  let notifSeqCounter = 0;
+  function nextMonotonicNotifId() {
+    const now = Date.now();
+    notifSeqCounter = now > notifSeqCounter ? now : notifSeqCounter + 1;
+    return notifSeqCounter;
+  }
+
+  function ensureScopedNotificationCache() {
+    const owner = readSessionNotifIdentity();
+    if (!owner.ownerKey || !global.localStorage) return owner;
+    try {
+      const prevOwner = global.localStorage.getItem('leyeco_notifications_owner_v1') || '';
+      if (prevOwner && prevOwner !== owner.ownerKey) {
+        global.localStorage.removeItem(STORAGE_KEYS.NOTIFICATIONS);
+      }
+      if (prevOwner !== owner.ownerKey) {
+        global.localStorage.setItem('leyeco_notifications_owner_v1', owner.ownerKey);
+      }
+    } catch (_e) {
+      // ignore storage errors
+    }
+    return owner;
   }
 
   function addNotification(
-    { targetRole = 'All', targetUid = '', title, message, type = 'info', ref = '' },
+    { targetRole = 'All', targetUid = '', targetEmail = '', title, message, type = 'info', ref = '' },
     options = {}
   ) {
+    ensureScopedNotificationCache();
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
     const entry = {
-      id: Date.now() + Math.floor(Math.random() * 1000),
+      id: nextMonotonicNotifId(),
       targetRole,
       targetUid: String(targetUid || ''),
+      targetEmail: String(targetEmail || '').trim().toLowerCase(),
       title,
       message,
       type,
@@ -2475,34 +1774,59 @@
     }
     if (!options.skipRemote) {
       apiPost('notifications.php', { action: 'add', targetRole, title, message, type, ref });
+      pushServerWorkflow({
+        action: 'notification_added',
+        ref: ref || '',
+        notifications: [entry],
+      });
       pushCloud((sdk) => sdk.createNotification(entry));
     }
     return entry;
   }
 
   function matchesRoleFilter(notification, roleFilter) {
+    const owner = readSessionNotifIdentity();
+    if (!isNotificationOwnedBySession(notification, owner)) return false;
+
+    const t = String(notification.targetRole || 'All').toLowerCase();
+    const nUid = String(notification.targetUid || '').trim();
+    const nEmail = String(notification.targetEmail || '').trim().toLowerCase();
+    const nRef = String(notification.ref || '').trim().toLowerCase();
+
+    // Direct owner notifications always pass once ownership verified above
+    if (
+      (owner.uid && nUid && nUid === owner.uid) ||
+      (owner.email && (nEmail === owner.email || (t === 'user' && nRef === owner.email)))
+    ) {
+      return true;
+    }
+
     if (!roleFilter) return true;
     const norm = String(roleFilter).toLowerCase();
-    const t = String(notification.targetRole || 'All').toLowerCase();
-    if (t === 'all') return true;
-    if (t === norm) return true;
-    if (norm.includes('bac') && t.includes('bac')) return true;
-    if (
-      (norm === 'warehouse section head' || norm === 'warehouse head') &&
-      (t === 'warehouse section head' || t === 'warehouse head')
-    ) {
-      return true;
-    }
-    if (
-      (norm === 'auditor' || norm === 'internal auditor') &&
-      (t === 'auditor' || t === 'internal auditor')
-    ) {
-      return true;
-    }
-    return false;
+    const matchesSingleRole = (rNorm) => {
+      if (!rNorm) return false;
+      if (t === 'all') return true;
+      if (t === rNorm) return true;
+      if (rNorm.includes('bac') && t.includes('bac')) return true;
+      if (
+        (rNorm === 'warehouse section head' || rNorm === 'warehouse head') &&
+        (t === 'warehouse section head' || t === 'warehouse head')
+      ) {
+        return true;
+      }
+      if (
+        (rNorm === 'auditor' || rNorm === 'internal auditor') &&
+        (t === 'auditor' || t === 'internal auditor')
+      ) {
+        return true;
+      }
+      return false;
+    };
+    return matchesSingleRole(norm) || matchesSingleRole(owner.secondaryRole);
   }
 
   function getNotifications(roleFilter = null) {
+    ensureScopedNotificationCache();
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
     return list.filter((n) => matchesRoleFilter(n, roleFilter));
   }
@@ -2560,165 +1884,7 @@
    * BAC Canvassing & Abstract of Canvass (AOC) (`leyeco_aocs_v1`)
    * ----------------------------------------------------------------------- */
   function defaultAocs() {
-    return [
-      {
-        reqNo: 'RF-2026-006',
-        reqId: 106,
-        department: 'Engineering',
-        requestor: 'Juan Dela Cruz',
-        purpose: 'Feeder 2 pole line hardware & primary distribution conductor expansion',
-        status: 'For Committee Approval',
-        returnRemarks: '',
-        requiredSignatures: 4,
-        suppliers: [
-          {
-            id: 4001,
-            name: 'Leyte Power Supply Co.',
-            contact: 'Real St., Tacloban City • (053) 321-4410',
-            terms: '30 days price validity • Net 30',
-          },
-          {
-            id: 4002,
-            name: 'Tacloban Electrical Depot',
-            contact: 'Marasbaras, Tacloban City • 0917-445-8890',
-            terms: '15 days price validity • Net 15',
-          },
-        ],
-        signatures: [
-          {
-            roleKey: 'BAC Secretary',
-            slotRole: 'BAC Secretary / TWG',
-            signerName: 'Engr. Thomas John C. Bureres',
-            signatureDataUrl: SAMPLE_SIGS.bacSec,
-            signedAt: 'Dec 04, 2026, 10:00 AM',
-          },
-        ],
-        quotations: [
-          {
-            id: 5001,
-            itemIndex: 0,
-            itemDesc: 'ACSR Conductor Wire #2 AWG',
-            qty: 120,
-            unit: 'meter',
-            supplier: 'Leyte Power Supply Co.',
-            brand: 'Phelps Dodge',
-            unitPrice: 92,
-            terms: '30 days price validity • Net 30',
-            isWinner: true,
-          },
-          {
-            id: 5002,
-            itemIndex: 0,
-            itemDesc: 'ACSR Conductor Wire #2 AWG',
-            qty: 120,
-            unit: 'meter',
-            supplier: 'Tacloban Electrical Depot',
-            brand: 'Standard Spec',
-            unitPrice: 98,
-            terms: '15 days price validity • Net 15',
-            isWinner: false,
-          },
-          {
-            id: 5003,
-            itemIndex: 1,
-            itemDesc: 'Suspension Clamp Heavy Duty Aluminum',
-            qty: 20,
-            unit: 'pc',
-            supplier: 'Leyte Power Supply Co.',
-            brand: 'MacLean Power',
-            unitPrice: 235,
-            terms: '30 days price validity • Net 30',
-            isWinner: true,
-          },
-          {
-            id: 5006,
-            itemIndex: 1,
-            itemDesc: 'Suspension Clamp Heavy Duty Aluminum',
-            qty: 20,
-            unit: 'pc',
-            supplier: 'Tacloban Electrical Depot',
-            brand: 'Local Foundry',
-            unitPrice: 260,
-            terms: '15 days price validity • Net 15',
-            isWinner: false,
-          },
-        ],
-        history: [
-          {
-            action: 'Submitted for Committee Approval',
-            actor: 'Engr. Thomas John C. Bureres (BAC Secretary)',
-            remarks: '2 supplier quotations encoded and compared.',
-            timestamp: 'Dec 04, 2026, 10:00 AM',
-          },
-        ],
-        updatedAt: 'Dec 04, 2026, 10:00 AM',
-      },
-      {
-        reqNo: 'RF-2025-098',
-        reqId: 98,
-        department: 'IT',
-        requestor: 'Kristine Salgado',
-        purpose: 'Field metering tablets & portable thermal printer kit',
-        status: 'Finalized / Ready for Procurement (PO)',
-        returnRemarks: '',
-        requiredSignatures: 4,
-        suppliers: [
-          {
-            id: 4003,
-            name: 'Visayas Tech Solutions Inc.',
-            contact: 'Palo, Leyte • (053) 323-9001',
-            terms: '30 days validity • Net 15',
-          },
-          {
-            id: 4004,
-            name: 'Ormoc Digital Hub',
-            contact: 'Ormoc City • 0918-776-3321',
-            terms: '20 days validity • Check',
-          },
-        ],
-        signatures: [
-          { roleKey: 'BAC Secretary', slotRole: 'BAC Secretary / TWG', signerName: 'Engr. Thomas John C. Bureres', signatureDataUrl: SAMPLE_SIGS.bacSec, signedAt: 'Dec 05, 2026, 09:00 AM' },
-          { roleKey: 'BAC Member', slotRole: 'BAC Committee Member 1', signerName: 'ABDON B. BRIT JR., MPM', signatureDataUrl: SAMPLE_SIGS.bacMem1, signedAt: 'Dec 05, 2026, 11:30 AM' },
-          { roleKey: 'BAC Member 2', slotRole: 'BAC Committee Member 2', signerName: 'FILOMENO TABADA JR.', signatureDataUrl: SAMPLE_SIGS.bacMem2, signedAt: 'Dec 06, 2026, 09:45 AM' },
-          { roleKey: 'BAC Chairperson', slotRole: 'BAC Chairperson', signerName: 'ENGR. DENNIS J. GASPANG', signatureDataUrl: SAMPLE_SIGS.bacChair, signedAt: 'Dec 06, 2026, 02:15 PM' },
-        ],
-        quotations: [
-          {
-            id: 5004,
-            itemIndex: 0,
-            itemDesc: 'Rugged Meter Reading Tablet 10"',
-            qty: 6,
-            unit: 'unit',
-            supplier: 'Visayas Tech Solutions Inc.',
-            brand: 'Samsung Galaxy Tab Active',
-            unitPrice: 21500,
-            terms: '30 days validity • Net 15',
-            isWinner: true,
-          },
-          {
-            id: 5005,
-            itemIndex: 0,
-            itemDesc: 'Rugged Meter Reading Tablet 10"',
-            qty: 6,
-            unit: 'unit',
-            supplier: 'Ormoc Digital Hub',
-            brand: 'Lenovo Tab M10',
-            unitPrice: 22900,
-            terms: '20 days validity • Check',
-            isWinner: false,
-          },
-        ],
-        history: [
-          {
-            action: 'Finalized / Ready for Procurement (PO)',
-            actor: 'ENGR. DENNIS J. GASPANG (BAC Chairperson)',
-            remarks: 'All 4 committee signatures completed.',
-            timestamp: 'Dec 06, 2026, 02:15 PM',
-          },
-        ],
-        updatedAt: 'Dec 06, 2026, 02:15 PM',
-      },
-    ];
+    return [];
   }
 
   function normalizeAocRecord(aoc) {
@@ -2740,7 +1906,6 @@
     if (aoc.status === 'AOC Finalized (Ready for PO)') {
       aoc.status = 'Finalized / Ready for Procurement (PO)';
     }
-    const sigSamples = [SAMPLE_SIGS.bacSec, SAMPLE_SIGS.bacMem1, SAMPLE_SIGS.bacMem2, SAMPLE_SIGS.bacChair];
     aoc.signatures = (aoc.signatures || []).map((sig, i) => {
       const slotDef = BAC_COMMITTEE_SLOTS[i] || {};
       return Object.assign(
@@ -2748,7 +1913,7 @@
           roleKey: sig.roleKey || slotDef.key || sig.role || 'BAC Member',
           slotRole: sig.slotRole || slotDef.label || sig.role || 'BAC Member',
           signerName: sig.signerName || slotDef.defaultName || 'BAC Member',
-          signatureDataUrl: sig.signatureDataUrl || sigSamples[i % sigSamples.length],
+          signatureDataUrl: sig.signatureDataUrl || null,
         },
         sig
       );
@@ -3034,37 +2199,37 @@
     {
       key: 'prepared_by',
       caption: 'Prepared by:',
-      defaultName: 'ENGR. THOMAS JOHN C. BURERES',
+      defaultName: '',
       defaultRole: 'BAC Secretary',
     },
     {
       key: 'bac_member_1',
       caption: 'Certified Correct:',
-      defaultName: 'ABDON B. BRIT JR., MPM',
+      defaultName: '',
       defaultRole: 'BAC Member',
     },
     {
       key: 'bac_member_2',
       caption: '',
-      defaultName: 'FILOMENO TABADA JR.',
+      defaultName: '',
       defaultRole: 'BAC Member',
     },
     {
       key: 'bac_member_3',
       caption: '',
-      defaultName: 'HAIDE M. MORANTE, CPA',
+      defaultName: '',
       defaultRole: 'BAC Member',
     },
     {
       key: 'bac_vice_chair',
       caption: '',
-      defaultName: 'EDUARDO QUILAQUIL',
-      defaultRole: 'BAC Vice -Chairperson',
+      defaultName: '',
+      defaultRole: 'BAC Vice-Chairperson',
     },
     {
       key: 'bac_chair',
       caption: '',
-      defaultName: 'ENGR. DENNIS J. GASPANG',
+      defaultName: '',
       defaultRole: 'BAC Chairperson',
     },
   ];
@@ -3355,8 +2520,6 @@
   }
 
   function scheduleBacAbstractCloudSync(entry, immediate = false) {
-    const sdk = global.LeyecoFirebaseSDK;
-    if (!sdk || typeof sdk.saveBacAbstract !== 'function' || !sdk.isSignedIn()) return;
     if (!entry || !entry.reqNo) return;
     const key = String(entry.reqNo);
     const snapshot = Object.assign({}, entry);
@@ -3367,7 +2530,15 @@
     }
     const runSave = () => {
       aocCloudSyncTimers.delete(key);
-      sdk.saveBacAbstract(snapshot).catch(() => {});
+      pushServerWorkflow({
+        action: 'aoc_updated',
+        ref: snapshot.reqNo,
+        aoc: snapshot,
+      });
+      const sdk = global.LeyecoFirebaseSDK;
+      if (sdk && typeof sdk.saveBacAbstract === 'function' && sdk.isSignedIn()) {
+        sdk.saveBacAbstract(snapshot).catch(() => {});
+      }
     };
     if (immediate) {
       runSave();
@@ -3618,7 +2789,6 @@
 
     aoc.signatures = aoc.signatures || [];
     const totalReq = Number(aoc.requiredSignatures || BAC_COMMITTEE_SLOTS.length);
-    const sigSamples = [SAMPLE_SIGS.bacSec, SAMPLE_SIGS.bacMem1, SAMPLE_SIGS.bacMem2, SAMPLE_SIGS.bacChair];
 
     let targetIdx =
       slotIndex !== null && slotIndex !== undefined
@@ -3638,8 +2808,8 @@
     const alreadySignedSlot = aoc.signatures.some((s) => s.roleKey === existingRoleKey);
     if (!alreadySignedSlot && aoc.signatures.length < totalReq) {
       const profile = getProfile(existingRoleKey);
-      const sigImg = signatureDataUrl || profile?.specimenSignature || sigSamples[targetIdx % sigSamples.length];
-      const finalName = signerName && targetIdx === 0 ? signerName : profile?.fullName || slotDef.defaultName;
+      const sigImg = signatureDataUrl || profile?.specimenSignature || null;
+      const finalName = signerName || profile?.fullName || slotDef.defaultName || slotDef.label;
 
       aoc.signatures.push({
         roleKey: existingRoleKey,
@@ -3684,7 +2854,9 @@
       );
       addNotification(
         {
-          targetRole: 'Requestor',
+          targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+          targetUid: hitReq?.ownerUid || '',
+          targetEmail: hitReq?.requestor_email || '',
           title: `AOC Approved for ${reqNo}`,
           message: `Winning suppliers finalized for ${reqNo}; forwarded to Procurement for PO issuance.`,
           type: 'signature',
@@ -3710,69 +2882,7 @@
    * Purchase Orders (`leyeco_pos_v1`) & Warehouse Receiving / Archive (`leyeco_archive_v1`)
    * ----------------------------------------------------------------------- */
   function defaultPurchaseOrders() {
-    return [
-      {
-        id: 7001,
-        reqNo: 'RF-2025-098',
-        poNo: '',
-        supplier: 'Visayas Tech Solutions Inc.',
-        supplierContact: 'Palo, Leyte • (053) 323-9001',
-        terms: '14 days delivery • Net 15',
-        deliveryPlace: 'LEYECO III Central Warehouse, Tunga, Leyte',
-        department: 'IT',
-        purpose: 'Field metering tablets & portable thermal printer kit',
-        status: 'Ready for PO',
-        items: [
-          { desc: 'Rugged Meter Reading Tablet 10" (Samsung Galaxy Tab Active)', unit: 'unit', qty: 6, unitPrice: 21500 },
-        ],
-        createdAt: 'Dec 06, 2026, 02:15 PM',
-      },
-      {
-        id: 7002,
-        reqNo: 'RF-2026-000',
-        poNo: 'PO-2026-001',
-        supplier: 'Eastern Visayas Office Mart',
-        supplierContact: 'Justice Romualdez St., Tacloban City • (053) 321-7710',
-        terms: '7 days delivery • Check',
-        deliveryPlace: 'LEYECO III Central Warehouse, Tunga, Leyte',
-        department: 'Finance',
-        purpose: 'Billing office thermal receipt rolls and toner backup',
-        status: 'PO Issued',
-        items: [
-          { desc: 'Thermal Billing Roll 80mm', unit: 'box', qty: 10, unitPrice: 820 },
-          { desc: 'Laser Toner Cartridge TN-2380', unit: 'pc', qty: 2, unitPrice: 3250 },
-        ],
-        preparedByName: 'Lorna Mercado',
-        preparedBySignature: SAMPLE_SIGS.purchaser,
-        approvedByName: 'Dir. Arturo Villanueva',
-        approvedBySignature: SAMPLE_SIGS.gm,
-        createdAt: 'Dec 05, 2026, 10:00 AM',
-        issuedAt: 'Dec 06, 2026, 04:00 PM',
-      },
-      {
-        id: 7020,
-        reqNo: 'RF-2026-020',
-        poNo: 'PO-2026-020',
-        isCanvassDraft: true,
-        supplier: 'VISAYAS ELECTRICAL & HARDWARE SUPPLY CORP.',
-        supplierContact: 'Real St., Tacloban City • (053) 321-8840',
-        date: 'Dec 17, 2026',
-        sourceOfFund: 'CAPEX 2026',
-        conforme: 'PEDRO SANTOS / DEC 17, 2026',
-        terms: '15 days delivery • Net 30',
-        deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
-        department: 'TSD (TECHNICAL SERVICES DEPARTMENT)',
-        purpose:
-          '20-item bulk procurement of distribution line hardware, protection devices, and line crew materials for Feeder 1–3 rehabilitation.',
-        status: 'Canvassing Ready',
-        preparedByName: 'ENGR. THOMAS JOHN C. BURERES',
-        preparedBySignature: SAMPLE_SIGS.bacSec,
-        preparedBySignedAt: 'Dec 17, 2026, 08:28 AM',
-        itemOverrides: {},
-        extraItems: [],
-        createdAt: 'Dec 17, 2026, 08:26 AM',
-      },
-    ];
+    return [];
   }
 
   function normalizePoRecord(po) {
@@ -3786,13 +2896,13 @@
       const hitSup = hitAoc?.suppliers?.find(
         (s) => (s.name || '').trim().toLowerCase() === (po.supplier || '').trim().toLowerCase()
       );
-      po.supplierContact = hitSup?.contact || 'Verified LEYECO Vendor on file';
+      po.supplierContact = hitSup?.contact || '';
     }
     if (po.poNo && !po.isCanvassDraft) {
-      if (!po.preparedByName) po.preparedByName = purchaserProf?.fullName || 'Lorna Mercado';
-      if (!po.preparedBySignature) po.preparedBySignature = purchaserProf?.specimenSignature || SAMPLE_SIGS.purchaser;
-      if (!po.approvedByName) po.approvedByName = gmProf?.fullName || 'Dir. Arturo Villanueva';
-      if (!po.approvedBySignature) po.approvedBySignature = gmProf?.specimenSignature || SAMPLE_SIGS.gm;
+      if (!po.preparedByName) po.preparedByName = purchaserProf?.fullName || '';
+      if (!po.preparedBySignature) po.preparedBySignature = purchaserProf?.specimenSignature || null;
+      if (!po.approvedByName) po.approvedByName = gmProf?.fullName || '';
+      if (!po.approvedBySignature) po.approvedBySignature = gmProf?.specimenSignature || null;
     }
     return po;
   }
@@ -3830,8 +2940,6 @@
   }
 
   function schedulePurchaseOrderCloudSync(entry, immediate = false) {
-    const sdk = global.LeyecoFirebaseSDK;
-    if (!sdk || typeof sdk.savePurchaseOrder !== 'function' || !sdk.isSignedIn()) return;
     if (!entry || !entry.reqNo) return;
     const key = String(entry.reqNo);
     const snapshot = Object.assign({}, entry);
@@ -3842,7 +2950,15 @@
     }
     const runSave = () => {
       poCloudSyncTimers.delete(key);
-      sdk.savePurchaseOrder(snapshot).catch(() => {});
+      pushServerWorkflow({
+        action: 'po_updated',
+        ref: snapshot.reqNo,
+        purchaseOrder: snapshot,
+      });
+      const sdk = global.LeyecoFirebaseSDK;
+      if (sdk && typeof sdk.savePurchaseOrder === 'function' && sdk.isSignedIn()) {
+        sdk.savePurchaseOrder(snapshot).catch(() => {});
+      }
     };
     if (immediate) {
       runSave();
@@ -3956,7 +3072,7 @@
       saveBacAbstractDraft(reqNo, {
         abstractSignatories: {
           prepared_by: {
-            name: String(entry.preparedByName || 'ENGR. THOMAS JOHN C. BURERES').toUpperCase(),
+            name: String(entry.preparedByName || '').toUpperCase(),
             roleLabel: 'BAC Secretary',
             signature_data_url: entry.preparedBySignature,
             signed_at: entry.preparedBySignedAt || formatNow(),
@@ -4157,29 +3273,23 @@
     const grandTotal = mergedItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
     const sigs = req.signatories || {};
 
+    const profiles = getProfiles();
     const aocBacSec = (aoc?.signatures || []).find((s) => s.roleKey === 'BAC Secretary');
     const preparedSig = poRec?.preparedBySignature || aocBacSec?.signatureDataUrl || null;
-    const preparedName = preparedSig
-      ? (poRec?.preparedByName || aocBacSec?.signerName || 'ENGR. THOMAS JOHN C. BURERES')
-      : 'ENGR. THOMAS JOHN C. BURERES';
+    const preparedName =
+      poRec?.preparedByName || aocBacSec?.signerName || profiles['BAC Secretary']?.fullName || '';
 
     const budgetSlot = sigs.budget_approved || {};
     const budgetSigned = Boolean(budgetSlot.signature_data_url);
-    const fundsName = budgetSigned
-      ? (budgetSlot.name || 'ABRAHAM MENDIOLA ABARCA, JR.')
-      : 'ABRAHAM MENDIOLA ABARCA, JR.';
+    const fundsName = budgetSlot.name || profiles['Budget Officer']?.fullName || '';
 
     const auditorSlot = sigs.checked_by || {};
     const auditorSigned = Boolean(auditorSlot.signature_data_url);
-    const preAuditedName = auditorSigned
-      ? (auditorSlot.name || 'RENEE AGUIRRE ONG, CPA')
-      : 'RENEE AGUIRRE ONG, CPA';
+    const preAuditedName = auditorSlot.name || profiles['Auditor']?.fullName || '';
 
     const gmSlot = sigs.approved_by || {};
     const gmSigned = Boolean(gmSlot.signature_data_url);
-    const approvedName = gmSigned
-      ? (gmSlot.name || 'DR. ALLAN LAMPARAZ LANIBA, OFS')
-      : 'DR. ALLAN LAMPARAZ LANIBA, OFS';
+    const approvedName = gmSlot.name || profiles['General Manager']?.fullName || '';
 
     return {
       reqId: req.id,
@@ -4236,18 +3346,7 @@
   }
 
   function getPurchaseOrders() {
-    const list = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders).map(normalizePoRecord);
-    if (!serverHydrated) {
-      const has7020 = list.some((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020');
-      if (!has7020) {
-        const seed7020 = defaultPurchaseOrders().find((p) => Number(p.id) === 7020);
-        if (seed7020) {
-          list.push(normalizePoRecord(seed7020));
-          writeJson(STORAGE_KEYS.PURCHASE_ORDERS, list);
-        }
-      }
-    }
-    return list;
+    return readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders).map(normalizePoRecord);
   }
 
   function savePurchaseOrders(list) {
@@ -4265,17 +3364,17 @@
 
     if (!item.poNo) {
       const issuedCount = pos.filter((p) => p.poNo).length + 1;
-      item.poNo = `PO-2026-${String(issuedCount).padStart(3, '0')}`;
+      item.poNo = `PO-${new Date().getFullYear()}-${String(issuedCount).padStart(3, '0')}`;
     }
 
     const purchaserProf = getProfile('Purchaser');
     const gmProf = getProfile('General Manager');
 
-    item.preparedByName = customDetails.preparedByName || purchaserProf?.fullName || 'Lorna Mercado';
+    item.preparedByName = customDetails.preparedByName || purchaserProf?.fullName || '';
     item.preparedBySignature =
-      customDetails.preparedBySignature || purchaserProf?.specimenSignature || SAMPLE_SIGS.purchaser;
-    item.approvedByName = gmProf?.fullName || 'Dir. Arturo Villanueva';
-    item.approvedBySignature = gmProf?.specimenSignature || SAMPLE_SIGS.gm;
+      customDetails.preparedBySignature || purchaserProf?.specimenSignature || null;
+    item.approvedByName = gmProf?.fullName || '';
+    item.approvedBySignature = gmProf?.specimenSignature || null;
 
     item.status = 'PO Issued';
     item.issuedAt = formatNow();
@@ -4300,7 +3399,9 @@
     );
     addNotification(
       {
-        targetRole: 'Requestor',
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
         title: `PO Issued: ${item.poNo}`,
         message: `Procurement issued ${item.poNo} for ${item.reqNo} (${item.supplier}).`,
         type: 'info',
@@ -4329,61 +3430,16 @@
   }
 
   function defaultArchiveRecords() {
-    return [
-      {
-        id: 8001,
-        reqNo: 'RF-2025-089',
-        poNo: 'PO-2025-089',
-        department: 'Finance',
-        requestor: 'Ana Mae Cruz',
-        purpose: 'Annual official receipt booklets & teller ribbon stock replenishment',
-        supplier: 'Eastern Visayas Office Mart',
-        supplierContact: 'Justice Romualdez St., Tacloban City',
-        terms: '7 days delivery • Check',
-        completedDate: 'Nov 28, 2026',
-        amount: 9450,
-        remarks: 'Complete delivery verified DR #3904.',
-        warehouseByName: 'Ramonito Villanueva',
-        warehouseBySignature: SAMPLE_SIGS.warehouse,
-        receivedItems: [
-          { desc: 'Official Thermal Receipt Roll 80mm', orderedQty: 10, receivedQty: 10, unit: 'box', unitPrice: 720, verified: true },
-          { desc: 'Teller Printer Ribbon FX-2190', orderedQty: 5, receivedQty: 5, unit: 'pc', unitPrice: 450, verified: true },
-        ],
-        status: 'Completed & Archived',
-      },
-      {
-        id: 8002,
-        reqNo: 'RF-2025-092',
-        poNo: 'PO-2025-092',
-        department: 'Engineering',
-        requestor: 'Engr. Carlo Reyes',
-        purpose: 'Feeder 1 Guy Anchor & Pole Bracket replacement hardware',
-        supplier: 'Leyte Power Supply Co.',
-        supplierContact: 'Real St., Tacloban City • (053) 321-4410',
-        terms: '15 days delivery • Net 30',
-        completedDate: 'Dec 01, 2026',
-        amount: 46800,
-        remarks: 'Delivered & inspected with zero variance.',
-        warehouseByName: 'Ramonito Villanueva',
-        warehouseBySignature: SAMPLE_SIGS.warehouse,
-        receivedItems: [
-          { desc: 'Galvanized Guy Anchor Rod 5/8"', orderedQty: 30, receivedQty: 30, unit: 'pc', unitPrice: 960, verified: true },
-          { desc: 'Pole Mount Crossarm Bracket', orderedQty: 20, receivedQty: 20, unit: 'pc', unitPrice: 900, verified: true },
-        ],
-        status: 'Completed & Archived',
-      },
-    ];
+    return [];
   }
 
   function normalizeArchiveRecord(rec) {
     if (!rec) return rec;
     const whProf = getProfile('Warehouse Head');
-    if (!rec.warehouseByName) rec.warehouseByName = whProf?.fullName || 'Ramonito Villanueva';
-    if (!rec.warehouseBySignature) rec.warehouseBySignature = whProf?.specimenSignature || SAMPLE_SIGS.warehouse;
-    if (!rec.receivedItems || !rec.receivedItems.length) {
-      rec.receivedItems = [
-        { desc: 'Verified PO Line Items', orderedQty: 1, receivedQty: 1, unit: 'lot', unitPrice: Number(rec.amount || 0), verified: true },
-      ];
+    if (!rec.warehouseByName) rec.warehouseByName = whProf?.fullName || '';
+    if (!rec.warehouseBySignature) rec.warehouseBySignature = whProf?.specimenSignature || null;
+    if (!Array.isArray(rec.receivedItems)) {
+      rec.receivedItems = [];
     }
     return rec;
   }
@@ -4402,8 +3458,8 @@
     if (!item) return null;
 
     const whProf = getProfile('Warehouse Head');
-    const receiverName = receivedBy || whProf?.fullName || 'Ramonito Villanueva';
-    const receiverSig = whProf?.specimenSignature || SAMPLE_SIGS.warehouse;
+    const receiverName = receivedBy || whProf?.fullName || '';
+    const receiverSig = whProf?.specimenSignature || null;
 
     item.status = 'Completed & Archived';
     item.completedDate = formatDateOnly();
@@ -4425,7 +3481,7 @@
       requestor: item.requestor || 'Staff Requestor',
       purpose: item.purpose || '',
       supplier: item.supplier,
-      supplierContact: item.supplierContact || 'Verified LEYECO Vendor',
+      supplierContact: item.supplierContact || '',
       terms: item.terms || 'Net 30',
       completedDate: formatDateOnly(),
       amount,
@@ -4452,7 +3508,9 @@
 
     addNotification(
       {
-        targetRole: 'Requestor',
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
         title: `Delivery Completed: ${item.poNo}`,
         message: `${item.poNo} (${item.reqNo}) received cleanly at Warehouse and moved to Archive.`,
         type: 'delivery',
@@ -4487,7 +3545,7 @@
     if (!item) return null;
 
     const whProf = getProfile('Warehouse Head');
-    const receiverName = receivedBy || whProf?.fullName || 'Ramonito Villanueva';
+    const receiverName = receivedBy || whProf?.fullName || '';
     const cleanRemarks = (remarks || '').trim() || 'Partial delivery logged; remaining items on backorder.';
     const nowText = formatNow();
 
@@ -4521,7 +3579,9 @@
     );
     addNotification(
       {
-        targetRole: 'Requestor',
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
         title: `Partial Delivery: ${item.poNo}`,
         message: `Warehouse logged a partial delivery for ${item.poNo} (${item.reqNo}). Remaining balance stays open for supplier backorder.`,
         type: 'delivery',
@@ -4560,21 +3620,127 @@
     };
   }
 
-  // Initial background pull from Firestore/server state + live sync + focus refresh
+  // Initial background pull from Firestore/server state + live SSE + focus refresh
+  let liveWorkflowSse = null;
+  let liveSseConnected = false;
+  let liveSseRetryTimer = null;
+  let liveSseSyncDebounce = null;
+
+  function scheduleSseSyncFromServer() {
+    clearTimeout(liveSseSyncDebounce);
+    liveSseSyncDebounce = setTimeout(() => {
+      syncFromServer();
+    }, 100);
+  }
+
+  function connectLiveWorkflowEvents() {
+    if (typeof window.EventSource !== 'function') return;
+    const pathLower = String(window.location?.pathname || '').toLowerCase();
+    if (pathLower.includes('/auth/')) return;
+    const sess = resolveSessionUserObj();
+    if (!sess || !sess.email) return;
+    if (liveWorkflowSse && liveWorkflowSse.readyState !== window.EventSource.CLOSED) return;
+
+    clearTimeout(liveSseRetryTimer);
+    let sseUrl = '/api/db/events';
+    try {
+      if (global.LeyecoData?.rootUrl) {
+        sseUrl = new URL('api/db/events', global.LeyecoData.rootUrl).href;
+      }
+    } catch (_e) {
+      sseUrl = '/api/db/events';
+    }
+
+    try {
+      const es = new window.EventSource(sseUrl, { withCredentials: true });
+      liveWorkflowSse = es;
+      es.addEventListener('connected', () => {
+        liveSseConnected = true;
+        try {
+          window.dispatchEvent(new CustomEvent('leyeco:sse-connected', { detail: { connected: true } }));
+        } catch (_e) {
+          // ignore
+        }
+      });
+      es.addEventListener('workflow_changed', (ev) => {
+        scheduleSseSyncFromServer();
+        try {
+          const detail = JSON.parse(ev.data || '{}');
+          window.dispatchEvent(new CustomEvent('leyeco:sse-workflow-changed', { detail }));
+        } catch (_e) {
+          // ignore
+        }
+      });
+      es.addEventListener('users_changed', (ev) => {
+        let detail = {};
+        try {
+          detail = JSON.parse(ev.data || '{}');
+        } catch (_e) {
+          detail = {};
+        }
+        try {
+          window.dispatchEvent(new CustomEvent('leyeco:sse-users-changed', { detail }));
+        } catch (_e) {
+          // ignore
+        }
+        scheduleSseSyncFromServer();
+      });
+      es.onerror = () => {
+        liveSseConnected = false;
+        if (es.readyState === window.EventSource.CLOSED) {
+          liveWorkflowSse = null;
+          clearTimeout(liveSseRetryTimer);
+          liveSseRetryTimer = setTimeout(connectLiveWorkflowEvents, 4000);
+        }
+      };
+    } catch (_err) {
+      liveSseConnected = false;
+    }
+  }
+
   syncFromServer();
+  connectLiveWorkflowEvents();
+
+  if (global.LeyecoFirebaseSDK?.ready) {
+    Promise.resolve(global.LeyecoFirebaseSDK.ready)
+      .then(() => {
+        if (global.LeyecoFirebaseSDK?.isSignedIn?.()) {
+          syncFromServer();
+          startCloudLiveSyncIfSignedIn();
+        }
+        connectLiveWorkflowEvents();
+      })
+      .catch(() => {});
+  }
+
   window.addEventListener('leyeco:firebase-auth-changed', (ev) => {
     if (ev?.detail?.user) {
       syncFromServer();
       startCloudLiveSyncIfSignedIn();
+      connectLiveWorkflowEvents();
+    } else {
+      activeCloudSyncUid = '';
     }
   });
   window.addEventListener('focus', () => {
     const now = Date.now();
-    if (now - lastFocusSyncAt > 4000) {
+    if (now - lastFocusSyncAt > 2500) {
       lastFocusSyncAt = now;
       syncFromServer();
+      connectLiveWorkflowEvents();
     }
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      syncFromServer();
+      connectLiveWorkflowEvents();
+    }
+  });
+  setInterval(() => {
+    if (!document.hidden && !liveSseConnected) {
+      syncFromServer();
+    }
+  }, 6000);
 
   /* --------------------------------------------------------------------------
    * HTML5 <canvas> Signature Pad (Mouse, Touch & Stylus — Transparent PNG Export)
@@ -4817,6 +3983,8 @@
     subscribeToStorage,
     syncFromServer,
     createSignaturePad,
+    hasLiveSseSupport: true,
+    isLiveSseConnected: () => liveSseConnected,
   };
 
   // --- Automatic Live Signature Shape Matching ---

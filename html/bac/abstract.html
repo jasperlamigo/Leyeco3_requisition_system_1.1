@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#059669" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
-  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
   <title>BAC Abstract of Quotations — LEYECO III Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
@@ -16,7 +21,7 @@
   <link rel="stylesheet" href="../../css/components/req_tracker_modal.css" />
   <link rel="stylesheet" href="../../css/bac/abstract.css" />
 </head>
-<body data-user-name="ABDON B. BRIT JR., MPM" data-user-role="BAC Member" data-user-dept="BAC">
+<body data-user-name="" data-user-role="BAC Member" data-user-dept="BAC">
   <div class="bg-orb orb-1"></div>
   <div class="bg-orb orb-2"></div>
 
@@ -232,7 +237,7 @@
                     <div class="fm-sig-ink-slot">
                       <img id="bacInlineSignPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
                     </div>
-                    <div class="fm-sig-name" id="bacInlineSignPreviewName">ABDON B. BRIT JR., MPM</div>
+                    <div class="fm-sig-name" id="bacInlineSignPreviewName">SIGNATORY NAME</div>
                     <div class="fm-sig-role" id="bacInlineSignPreviewRole">BAC Member</div>
                   </div>
                 </div>
@@ -312,10 +317,15 @@
         <div id="approverReqBanner" class="alert-banner hidden"></div>
 
         <form id="approverReqForm" class="req-form">
-          <div class="form-grid-2">
+          <div class="form-grid-3">
             <div class="field-group">
               <label for="approverReqName">Name</label>
               <input type="text" id="approverReqName" placeholder="Full Name" required />
+            </div>
+
+            <div class="field-group">
+              <label for="approverReqRole">Role</label>
+              <input type="text" id="approverReqRole" placeholder="e.g., BAC Member" required />
             </div>
 
             <div class="field-group">
@@ -514,7 +524,7 @@
               <div class="fm-sig-ink-slot">
                 <img id="liveSignPreviewImg" class="fm-sig-overlay hidden" alt="Live signature preview" />
               </div>
-              <div class="fm-sig-name" id="liveSignPreviewName">ABDON B. BRIT JR., MPM</div>
+              <div class="fm-sig-name" id="liveSignPreviewName">SIGNATORY NAME</div>
               <div class="fm-sig-role" id="liveSignPreviewRole">BAC Member</div>
             </div>
           </div>
@@ -574,5 +584,6 @@
   <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/bac/abstract.js"></script>
+  <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

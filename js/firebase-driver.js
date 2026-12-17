@@ -21,6 +21,7 @@
 
   let resolvedConfig = null;
   let configChecked = false;
+  let lastMergedAdminUsers = [];
 
   function nowIso() {
     return new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -85,10 +86,9 @@
       });
     };
     scan(db?.users);
-    try {
-      scan(JSON.parse(localStorage.getItem('leyeco_accounts_v1') || '[]'));
-    } catch (e) {
-      // ignore
+    scan(lastMergedAdminUsers);
+    if (!set.size) {
+      set.add('jaspernarido75@gmail.com');
     }
     return Array.from(set);
   }
@@ -143,38 +143,45 @@
   }
 
   async function callServerDb(subPath, init) {
-    if (typeof global.fetch !== 'function' || !global.LeyecoData?.rootUrl) {
+    if (typeof global.fetch !== 'function') {
       return { ok: false, network: true };
     }
-    try {
-      const targetUrl = new URL(`api/db/${subPath}`, global.LeyecoData.rootUrl).href;
-      const res = await global.fetch(
-        targetUrl,
-        Object.assign({ credentials: 'same-origin' }, init || {})
-      );
-      const ct = res.headers?.get?.('content-type') || '';
-      if (!ct.includes('application/json')) {
-        return { ok: false, status: res.status };
+    const candidates = [];
+    if (global.LeyecoData?.rootUrl) {
+      try {
+        candidates.push(new URL(`api/db/${subPath}`, global.LeyecoData.rootUrl).href);
+      } catch (_e) {
+        // ignore URL construction error
       }
-      const data = await res.json();
-      return { ok: true, res, status: res.status, data };
-    } catch (err) {
-      return { ok: false, network: true };
     }
-  }
+    const relPath = `/api/db/${subPath}`;
+    if (!candidates.includes(relPath)) {
+      candidates.push(relPath);
+    }
 
-  function isSeededOfflineDemoAccount(u) {
-    if (!u || typeof u !== 'object') return false;
-    if (u.dbBootstrappedAdmin || u.dbBacked) return false;
-    const em = String(u.email || '').trim().toLowerCase();
-    return Number(u.id) === 1 && em === 'admin@leyeco.com';
+    for (const targetUrl of candidates) {
+      try {
+        const res = await global.fetch(
+          targetUrl,
+          Object.assign({ credentials: 'same-origin' }, init || {})
+        );
+        const ct = res.headers?.get?.('content-type') || '';
+        if (!ct.includes('application/json')) {
+          continue;
+        }
+        const data = await res.json();
+        return { ok: true, res, status: res.status, data };
+      } catch (_err) {
+        // try next candidate
+      }
+    }
+    return { ok: false, network: true };
   }
 
   function hasNonSeedFallbackAdmin(db) {
     return (db?.users || []).some(
       (u) =>
         u &&
-        !isSeededOfflineDemoAccount(u) &&
         Boolean(u.dbBootstrappedAdmin || u.dbBacked || u.uid) &&
         String(u.status || '').toLowerCase() === 'active' &&
         (String(u.role || '').toLowerCase() === 'admin' || String(u.role || '').toLowerCase() === 'super_admin')
@@ -212,98 +219,7 @@
       };
     }
 
-    // Hydrate and reconcile with LeyecoAuthCrypto accounts so password hashes & updates stay in sync
     if (!Array.isArray(db.users)) db.users = [];
-    const localAccounts = global.LeyecoAuthCrypto?.getLocalAccounts
-      ? global.LeyecoAuthCrypto.getLocalAccounts()
-      : [];
-    if (localAccounts.length) {
-      const byEmail = new Map();
-      const legacyIdx = db.users.findIndex(
-        (u) =>
-          u &&
-          (Number(u.id) === 15 ||
-            (String(u.email || '').toLowerCase() === 'canvasing@leyeco.com' &&
-              String(u.full_name || '').toLowerCase().includes('bureres')))
-      );
-      if (legacyIdx >= 0 && String(db.users[legacyIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
-        const hasBacSec = db.users.some((u) => String(u?.email || '').toLowerCase() === 'bacsec@leyeco.com');
-        if (!hasBacSec) {
-          const bacSecSeed = localAccounts.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
-          db.users[legacyIdx].email = 'bacsec@leyeco.com';
-          db.users[legacyIdx].role = 'BAC Secretary';
-          db.users[legacyIdx].department = 'BAC';
-          db.users[legacyIdx].status = db.users[legacyIdx].status || 'active';
-          if (bacSecSeed?.password_hash) {
-            db.users[legacyIdx].password_hash = bacSecSeed.password_hash;
-          }
-        } else {
-          db.users.splice(legacyIdx, 1);
-        }
-      }
-
-      for (let i = db.users.length - 1; i >= 0; i--) {
-        const u = db.users[i];
-        const em = String(u?.email || '').trim().toLowerCase();
-        const nm = String(u?.full_name || '').trim().toLowerCase();
-        if (
-          em === 'bac@leyeco.com' ||
-          nm === 'clarissa lim' ||
-          em === 'bacmember@leyeco.com' ||
-          em === 'warehousecheck@leyeco.com' ||
-          em === 'canvasing@leyeco.com' ||
-          em === 'canvassing@leyeco.com'
-        ) {
-          db.users.splice(i, 1);
-          continue;
-        }
-        if (em === 'bacchair@leyeco.com' && nm.includes('sofia gomez')) {
-          u.full_name = 'ENGR. DENNIS J. GASPANG';
-          u.gender = 'male';
-          u.role = 'BAC Chairperson';
-        }
-        if (u && String(u.role || '').trim().toLowerCase() === 'bac') {
-          u.role = 'BAC Member';
-        }
-        if (u && String(u.secondary_role || '').trim().toLowerCase() === 'bac') {
-          u.secondary_role = 'BAC Member';
-        }
-      }
-
-      db.users.forEach((u) => {
-        if (u && u.email) byEmail.set(String(u.email).toLowerCase(), u);
-      });
-      localAccounts.forEach((a) => {
-        if (!a || !a.email) return;
-        const key = String(a.email).toLowerCase();
-        const existing = byEmail.get(key);
-        if (!existing) {
-          byEmail.set(key, {
-            id: Number(a.id),
-            uid: a.uid || null,
-            full_name: a.full_name,
-            email: a.email,
-            password_hash: a.password_hash || '',
-            department: a.department,
-            gender: a.gender || 'male',
-            role: a.role || '',
-            secondary_role: a.secondary_role || '',
-            status: a.status || 'pending',
-            avatar_url: a.avatarDataUrl || a.avatar_url || null,
-            created_at: a.created_at || nowIso(),
-            last_login_at: a.last_login_at || null,
-          });
-        } else {
-          if (!existing.password_hash && a.password_hash) {
-            existing.password_hash = a.password_hash;
-          }
-          if (!existing.gender && a.gender) {
-            existing.gender = a.gender;
-          }
-        }
-      });
-      db.users = Array.from(byEmail.values());
-    }
 
     const Store = global.LeyecoRequisitionStore;
     if (Store) {
@@ -312,9 +228,6 @@
       }
       if (!Array.isArray(db.requisitions) || !db.requisitions.length) {
         db.requisitions = Store.getRequisitions ? Store.getRequisitions() : [];
-      } else if (Store.getRequisitions && !db.requisitions.some((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020')) {
-        const sample20 = Store.getRequisitions().find((r) => Number(r.id) === 120 || r.rf_control_no === 'RF-2026-020');
-        if (sample20) db.requisitions.unshift(sample20);
       }
       if (!Array.isArray(db.signature_change_requests) || !db.signature_change_requests.length) {
         db.signature_change_requests = Store.getChangeRequests ? Store.getChangeRequests() : [];
@@ -327,9 +240,6 @@
       }
       if (!Array.isArray(db.purchase_orders) || !db.purchase_orders.length) {
         db.purchase_orders = Store.getPurchaseOrders ? Store.getPurchaseOrders() : [];
-      } else if (Store.getPurchaseOrders && !db.purchase_orders.some((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020')) {
-        const samplePo20 = Store.getPurchaseOrders().find((p) => Number(p.id) === 7020 || String(p.reqNo) === 'RF-2026-020');
-        if (samplePo20) db.purchase_orders.push(samplePo20);
       }
       if (!Array.isArray(db.warehouse_deliveries) || !db.warehouse_deliveries.length) {
         db.warehouse_deliveries = Store.getArchiveRecords ? Store.getArchiveRecords() : [];
@@ -339,16 +249,12 @@
       }
     }
 
-    saveDb(db);
     return db;
   }
 
   function saveDb(db) {
     try {
       localStorage.setItem(DRIVER_DB_KEY, JSON.stringify(db));
-      if (Array.isArray(db.users) && global.LeyecoAuthCrypto?.saveLocalAccounts) {
-        global.LeyecoAuthCrypto.saveLocalAccounts(db.users);
-      }
     } catch (e) {
       // ignore storage quota errors
     }
@@ -437,10 +343,12 @@
     };
   }
 
-  function addNotificationRecord(db, targetRole, title, message, type = 'info', ref = '') {
+  function addNotificationRecord(db, targetRole, title, message, type = 'info', ref = '', extra = {}) {
     const item = {
       id: Date.now() + Math.floor(Math.random() * 1000),
       targetRole: targetRole || 'All',
+      targetUid: String(extra?.targetUid || ''),
+      targetEmail: String(extra?.targetEmail || '').trim().toLowerCase(),
       title,
       message,
       type,
@@ -453,6 +361,50 @@
     db.notifications = db.notifications.slice(0, 100);
     syncDocToFirestore('notifications', item.id, item);
     return item;
+  }
+
+  function isDriverNotifOwnedByUser(notif, user) {
+    if (!notif || !user) return false;
+    const uUid = String(user.uid || '').trim();
+    const uEmail = String(user.email || '').trim().toLowerCase();
+    const uRole = String(user.role || '').trim().toLowerCase();
+    const uSec = String(user.secondary_role || '').trim().toLowerCase();
+    const isAdmin = uRole === 'admin' || uRole === 'super_admin';
+
+    const nUid = String(notif.targetUid || '').trim();
+    const nEmail = String(notif.targetEmail || '').trim().toLowerCase();
+    const nRef = String(notif.ref || '').trim().toLowerCase();
+    const nRole = String(notif.targetRole || '').trim().toLowerCase();
+    const nTitle = String(notif.title || '').trim().toLowerCase();
+
+    if (nUid) {
+      return Boolean(uUid && nUid === uUid) || Boolean(uEmail && (nEmail === uEmail || nRef === uEmail));
+    }
+    if (nEmail) {
+      return Boolean(uEmail && nEmail === uEmail);
+    }
+    if (nRole === 'user' || nTitle.includes('account activated') || nTitle.includes('account approved')) {
+      return Boolean(uEmail && nRef && nRef === uEmail);
+    }
+    if (isAdmin) {
+      return nRole === 'admin' || nRole === 'all' || !nRole;
+    }
+    if (nRole === 'all') return true;
+    const matchesRole = (r) => {
+      if (!r) return false;
+      if (nRole === r) return true;
+      if (
+        (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') &&
+        (nRole === 'canvasing' || nRole === 'canvassing' || nRole === 'canvasser' || nRole === 'bac secretary' || nRole === 'purchaser')
+      ) {
+        return true;
+      }
+      if (r.includes('bac') && nRole.includes('bac')) return true;
+      if ((r === 'warehouse section head' || r === 'warehouse head') && (nRole === 'warehouse section head' || nRole === 'warehouse head')) return true;
+      if ((r === 'auditor' || r === 'internal auditor') && (nRole === 'auditor' || nRole === 'internal auditor')) return true;
+      return false;
+    };
+    return matchesRole(uRole) || matchesRole(uSec);
   }
 
   /* --------------------------------------------------------------------------
@@ -495,6 +447,7 @@
 
     if (route === 'auth/session') {
       const existingLocalSess = getSessionUser(db);
+      const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
       const sdk = await getCloudSdk();
       if (sdk && sdk.isSignedIn()) {
         const fbEmail = String(sdk.getAuthUser()?.email || '').toLowerCase();
@@ -504,6 +457,16 @@
           try {
             const cloudUser = await sdk.fetchCurrentUserProfile();
             if (cloudUser && cloudUser.status === 'active' && String(cloudUser.role || '').trim()) {
+              if (!srvSess.ok || !srvSess.data?.authenticated) {
+                const idToken = await sdk.getAuthUser()?.getIdToken?.().catch(() => null);
+                if (idToken) {
+                  await callServerDb('auth/firebase-session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+                    body: JSON.stringify({ idToken }),
+                  }).catch(() => {});
+                }
+              }
               const idx = db.users.findIndex(
                 (x) => (x.uid && x.uid === cloudUser.uid) || String(x.email || '').toLowerCase() === String(cloudUser.email || '').toLowerCase()
               );
@@ -525,12 +488,11 @@
               });
             }
           } catch (e) {
-            // Fall back to cached session below
+            // Fall back to server / cached session below
           }
         }
       }
 
-      const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
       if (srvSess.ok && srvSess.res.ok && srvSess.data?.authenticated && srvSess.data.user) {
         const dbUser = Object.assign({}, srvSess.data.user, {
           loginSessionId: existingLocalSess?.loginSessionId || undefined,
@@ -650,6 +612,41 @@
       });
     }
 
+    if (route === 'auth/send_reg_code') {
+      const srvSend = await callServerDb('auth/send-reg-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: String(body.email || '').trim().toLowerCase() }),
+      });
+      if (srvSend.ok) {
+        return jsonRes(srvSend.status, srvSend.data);
+      }
+      return jsonRes(503, {
+        success: false,
+        fallbackRetry: true,
+        error: 'Unable to reach the email verification server. Please check that the server is running and try again.',
+      });
+    }
+
+    if (route === 'auth/verify_reg_code') {
+      const srvVerify = await callServerDb('auth/verify-reg-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: String(body.email || '').trim().toLowerCase(),
+          code: String(body.code || '').trim(),
+        }),
+      });
+      if (srvVerify.ok) {
+        return jsonRes(srvVerify.status, srvVerify.data);
+      }
+      return jsonRes(503, {
+        success: false,
+        fallbackRetry: true,
+        error: 'Unable to reach the email verification server. Please try again.',
+      });
+    }
+
     if (route === 'auth/register') {
       const srvReg = await callServerDb('auth/register', {
         method: 'POST',
@@ -667,128 +664,24 @@
             srvReg.data.user.email
           );
           saveDb(db);
+        } else if (srvReg.res.ok && srvReg.data?.success) {
+          addNotificationRecord(
+            db,
+            'Admin',
+            'New Account Registration',
+            `${String(body.full_name || body.name || 'New Staff')} (${String(body.department || '')}) registered as ${String(body.role || 'Requestor')} and is awaiting approval.`,
+            'info',
+            String(body.email || '').trim().toLowerCase()
+          );
+          saveDb(db);
         }
         return jsonRes(srvReg.status, srvReg.data);
       }
-
-      const fullName = String(body.full_name || body.name || '').trim();
-      const department = String(body.department || '').trim();
-      const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
-      const rawRole = String(body.role || '').trim();
-      const rawSecRole = String(body.secondary_role || '').trim();
-      const wantsAdmin =
-        rawRole.toLowerCase() === 'admin' ||
-        rawRole.toLowerCase() === 'super_admin' ||
-        rawSecRole.toLowerCase() === 'admin' ||
-        rawSecRole.toLowerCase() === 'super_admin';
-      const adminAlreadyExists = hasNonSeedFallbackAdmin(db);
-      if (wantsAdmin && adminAlreadyExists) {
-        return jsonRes(403, {
-          success: false,
-          hasDatabaseAdmin: true,
-          error: 'An Administrator account already exists in the database. Admin registration is disabled.',
-        });
-      }
-      const isBootstrapAdmin = wantsAdmin && !adminAlreadyExists;
-      const safeRole = isBootstrapAdmin
-        ? 'Admin'
-        : rawRole && rawRole.toLowerCase() !== 'admin' && rawRole.toLowerCase() !== 'super_admin'
-          ? rawRole
-          : 'Requestor';
-      const safeSecRole =
-        !isBootstrapAdmin && rawSecRole && rawSecRole.toLowerCase() !== 'admin' && rawSecRole.toLowerCase() !== 'super_admin' && rawSecRole !== safeRole
-          ? rawSecRole
-          : '';
-      const email = String(body.email || '').trim();
-      const password = String(body.password || '');
-
-      if (!fullName || !department || !email || password.length < 6) {
-        return jsonRes(400, { success: false, error: 'All fields including Gender, Role, and 6+ char password are required.' });
-      }
-      if (db.users.some((x) => String(x.email).toLowerCase() === email.toLowerCase())) {
-        return jsonRes(409, { success: false, error: 'An account with this email already exists.' });
-      }
-
-      const newUser = {
-        id: Date.now(),
-        full_name: fullName,
-        email,
-        password_hash: global.LeyecoAuthCrypto ? global.LeyecoAuthCrypto.hashPassword(email, password) : '',
-        department,
-        gender,
-        role: safeRole,
-        secondary_role: safeSecRole,
-        status: isBootstrapAdmin ? 'active' : 'pending',
-        dbBootstrappedAdmin: isBootstrapAdmin,
-        avatar_url: null,
-        created_at: nowIso(),
-        last_login_at: null,
-      };
-      db.users.push(newUser);
-      addNotificationRecord(
-        db,
-        'Admin',
-        isBootstrapAdmin ? 'Administrator Account Activated' : 'New Account Registration',
-        isBootstrapAdmin
-          ? `${fullName} created the initial Administrator account.`
-          : `${fullName} (${department}) registered with status Pending Approval.`,
-        'info',
-        email
-      );
-      saveDb(db);
-      syncDocToFirestore('users', newUser.id, newUser);
-      if (isBootstrapAdmin) {
-        return jsonRes(201, {
-          success: true,
-          adminCreated: true,
-          hasDatabaseAdmin: true,
-          user_id: newUser.id,
-          message: `Administrator account created for ${fullName}. Admin role is now hidden for future registrations.`,
-        });
-      }
-
-      const adminEmails = getAdminEmails(db);
-      const emailParam = encodeURIComponent(email);
-      if (adminEmails.length) {
-        dispatchNotificationEmail({
-          to: adminEmails,
-          title: 'New Account Registration Pending Approval',
-          message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Please review and activate the account in the Admin Portal.`,
-          ref: email,
-          stage: 'Pending Admin Approval',
-          actions: [
-            {
-              label: '✓ Review & Accept',
-              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=accept`,
-              variant: 'approve',
-            },
-            {
-              label: '✕ Review & Reject',
-              url: `/html/admin/dashboard.html?view=approvals&ref=${emailParam}&emailAction=reject`,
-              variant: 'reject',
-            },
-          ],
-        }).catch(() => {});
-      }
-      dispatchNotificationEmail({
-        to: [email],
-        title: 'Registration Received — Pending Admin Approval',
-        message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval. You will receive another email once your account is activated.`,
-        ref: email,
-        stage: 'Pending Admin Approval',
-        actions: [
-          {
-            label: 'Open Login Portal',
-            url: '/html/auth/index.html',
-            variant: 'primary',
-          },
-        ],
-      }).catch(() => {});
-
-      return jsonRes(201, {
-        success: true,
-        user_id: newUser.id,
-        message: `Registration submitted for ${fullName} (${department}). Status: Pending Approval until an Administrator activates your account and assigns your role.`,
+      return jsonRes(503, {
+        success: false,
+        fallbackRetry: true,
+        emailVerificationRequired: true,
+        error: 'Real email verification server is currently unavailable. Registration requires a verified real email address.',
       });
     }
 
@@ -1102,6 +995,77 @@
 
     if (route === 'auth/profile') {
       const action = String(body.action || '');
+      const sdk = await getCloudSdk();
+
+      if (action === 'delete_account') {
+        const targetEmail = String(currentUser.email || '').trim().toLowerCase();
+        const targetId = Number(currentUser.id);
+        const targetUid = String(currentUser.uid || '').trim();
+
+        // 1. Delete from Server Accounts DB (sessions, resets, login history, user record)
+        await callServerDb('auth/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'delete_account' }),
+        }).catch(() => {});
+
+        // 2. Delete all matching records from local mirror DB (users, login history, resets, signatures)
+        db.users = (db.users || []).filter((x) => {
+          const sameId = Number.isFinite(targetId) && Number(x?.id) === targetId;
+          const sameEmail = targetEmail && String(x?.email || '').trim().toLowerCase() === targetEmail;
+          const sameUid = targetUid && String(x?.uid || '').trim() === targetUid;
+          return !sameId && !sameEmail && !sameUid;
+        });
+        if (Array.isArray(db.login_history) && targetEmail) {
+          db.login_history = db.login_history.filter(
+            (h) => String(h?.email || '').trim().toLowerCase() !== targetEmail
+          );
+        }
+        if (Array.isArray(db.password_resets) && targetEmail) {
+          db.password_resets = db.password_resets.filter(
+            (r) => String(r?.email || '').trim().toLowerCase() !== targetEmail
+          );
+        }
+        if (db.user_signatures && typeof db.user_signatures === 'object') {
+          Object.keys(db.user_signatures).forEach((k) => {
+            const entry = db.user_signatures[k];
+            const keyLower = String(k || '').trim().toLowerCase();
+            const entryEmail = String(entry?.email || '').trim().toLowerCase();
+            const entryUid = String(entry?.uid || '').trim();
+            if (
+              (targetEmail && (keyLower === targetEmail || entryEmail === targetEmail)) ||
+              (targetUid && (k === targetUid || entryUid === targetUid))
+            ) {
+              delete db.user_signatures[k];
+            }
+          });
+        }
+        saveDb(db);
+
+        // 3. Delete from Cloud Firestore (users/{uid}, user_signatures/{uid}, direct notifications) AND Firebase Auth
+        let cloudDeleteResult = null;
+        if (sdk && sdk.isSignedIn()) {
+          const fbAuthUser = sdk.getAuthUser?.();
+          const fbEmail = String(fbAuthUser?.email || '').trim().toLowerCase();
+          const fbUid = String(fbAuthUser?.uid || '').trim();
+          const matchesSignedInFirebaseUser =
+            (!targetEmail || fbEmail === targetEmail) || (targetUid && fbUid === targetUid);
+          if (matchesSignedInFirebaseUser) {
+            cloudDeleteResult = await sdk.deleteOwnUser().catch(() => null);
+          }
+          await sdk.signOutFirebase().catch(() => {});
+        }
+
+        setSessionUser(null);
+        return jsonRes(200, {
+          success: true,
+          deletedFirestore: Boolean(cloudDeleteResult?.deletedFirestore),
+          deletedAuth: Boolean(cloudDeleteResult?.deletedAuth),
+          redirect: '../auth/index.html',
+          message: 'Account and all associated records permanently removed.',
+        });
+      }
+
       if (currentUser.dbBacked) {
         const srvProf = await callServerDb('auth/profile', {
           method: 'POST',
@@ -1109,17 +1073,13 @@
           body: JSON.stringify(body),
         });
         if (srvProf.ok) {
-          if (srvProf.res.ok && srvProf.data?.success) {
-            if (action === 'delete_account') {
-              setSessionUser(null);
-            } else if (srvProf.data.user) {
-              setSessionUser(Object.assign({}, currentUser, srvProf.data.user));
-            }
+          if (srvProf.res.ok && srvProf.data?.success && srvProf.data.user) {
+            setSessionUser(Object.assign({}, currentUser, srvProf.data.user));
           }
           return jsonRes(srvProf.status, srvProf.data);
         }
       }
-      const sdk = await getCloudSdk();
+
       const u = db.users.find((x) => String(x.email).toLowerCase() === String(currentUser.email).toLowerCase());
       if (action === 'upload_avatar' || action === 'delete_avatar') {
         const nextAvatarUrl = action === 'delete_avatar' ? null : (body.avatar_data_url || null);
@@ -1137,18 +1097,6 @@
           user: currentUser,
           message: nextAvatarUrl ? 'Profile picture saved.' : 'Profile picture deleted.',
         });
-      }
-      if (action === 'delete_account') {
-        if (u) {
-          db.users = db.users.filter((x) => Number(x.id) !== Number(u.id));
-          saveDb(db);
-        }
-        if (sdk && sdk.isSignedIn()) {
-          await sdk.deleteOwnUser().catch(() => {});
-          await sdk.signOutFirebase().catch(() => {});
-        }
-        setSessionUser(null);
-        return jsonRes(200, { success: true, redirect: '../auth/index.html', message: 'Account permanently removed.' });
       }
       return jsonRes(400, { success: false, error: 'Unsupported profile action.' });
     }
@@ -1181,18 +1129,90 @@
       if (dbUsers !== null || Array.isArray(cloudUsers)) {
         const byEmail = new Map();
         (dbUsers || []).forEach((u) => {
-          if (u?.email) byEmail.set(String(u.email).toLowerCase(), u);
+          if (u?.email) byEmail.set(String(u.email).toLowerCase(), Object.assign({}, u, { server_id: u.id }));
         });
         (cloudUsers || []).forEach((cu) => {
           if (!cu?.email) return;
           const key = String(cu.email).toLowerCase();
-          byEmail.set(key, Object.assign({}, byEmail.get(key) || {}, cu));
+          const prev = byEmail.get(key) || null;
+          if (!prev) {
+            byEmail.set(key, Object.assign({}, cu));
+            return;
+          }
+          const prevStatus = String(prev.status || 'pending').toLowerCase();
+          const cuStatus = String(cu.status || 'pending').toLowerCase();
+          const serverDecidedAhead =
+            (prevStatus !== 'pending' && cuStatus === 'pending') ||
+            (prev.reviewed_via === 'email' && prevStatus !== cuStatus) ||
+            (prev.updated_at && cu.updated_at && String(prev.updated_at) > String(cu.updated_at));
+          const merged = Object.assign({}, prev, cu, {
+            id: prev.id ?? cu.id,
+            server_id: prev.server_id !== undefined ? prev.server_id : prev.id,
+            uid: cu.uid || prev.uid || null,
+          });
+          if (serverDecidedAhead) {
+            merged.status = prev.status;
+            merged.role = prev.role;
+            merged.secondary_role = prev.secondary_role ?? '';
+            merged.updated_at = prev.updated_at;
+            merged.reviewed_via = prev.reviewed_via || null;
+            merged.needsCloudSync = Boolean(
+              cu.uid &&
+                (prev.status !== cu.status ||
+                  prev.role !== cu.role ||
+                  (prev.secondary_role || '') !== (cu.secondary_role || ''))
+            );
+          }
+          byEmail.set(key, merged);
         });
         const mergedList = Array.from(byEmail.values());
+        lastMergedAdminUsers = mergedList;
         return jsonRes(200, { success: true, users: mergedList });
       }
 
+      lastMergedAdminUsers = Array.isArray(db.users) ? db.users.slice() : [];
       return jsonRes(200, { success: true, users: db.users });
+    }
+
+    async function resolveAdminTargetUser(payload, sdk) {
+      const targetUid = String(payload?.uid || '').trim();
+      const targetEmail = String(payload?.email || '').trim().toLowerCase();
+      const targetId = payload?.user_id;
+      const matches = (x) => {
+        if (!x) return false;
+        if (targetUid && x.uid && String(x.uid) === targetUid) return true;
+        if (targetEmail && x.email && String(x.email).trim().toLowerCase() === targetEmail) return true;
+        if (targetId !== undefined && targetId !== null && String(targetId) !== '') {
+          if (String(x.id) === String(targetId) || Number(x.id) === Number(targetId)) return true;
+          if (x.server_id !== undefined && (String(x.server_id) === String(targetId) || Number(x.server_id) === Number(targetId))) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      let found = lastMergedAdminUsers.find(matches) || db.users.find(matches) || null;
+      if (!found && sdk && sdk.isSignedIn()) {
+        try {
+          const freshCloud = await sdk.fetchAllUsers();
+          if (Array.isArray(freshCloud)) {
+            found = freshCloud.find(matches) || null;
+            if (found) {
+              const existingIdx = lastMergedAdminUsers.findIndex(
+                (x) => x.email && found.email && String(x.email).toLowerCase() === String(found.email).toLowerCase()
+              );
+              if (existingIdx >= 0) {
+                lastMergedAdminUsers[existingIdx] = Object.assign({}, lastMergedAdminUsers[existingIdx], found);
+              } else {
+                lastMergedAdminUsers.push(found);
+              }
+            }
+          }
+        } catch (_err) {
+          // ignore fetch fallback errors
+        }
+      }
+      return found;
     }
 
     if (route === 'admin/login_history') {
@@ -1219,20 +1239,58 @@
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
+      const sdk = await getCloudSdk();
+      const resolvedTarget = await resolveAdminTargetUser(body, sdk);
+      const serverPayload = Object.assign({}, body, {
+        user_id: resolvedTarget?.server_id !== undefined ? resolvedTarget.server_id : body.user_id,
+        email: body.email || resolvedTarget?.email || '',
+        uid: body.uid || resolvedTarget?.uid || '',
+        full_name: body.full_name || resolvedTarget?.full_name || '',
+        department: body.department || resolvedTarget?.department || '',
+        gender: body.gender || resolvedTarget?.gender || 'male',
+      });
       const srvApp = await callServerDb('admin/approve-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(serverPayload),
       });
       if (srvApp.ok && srvApp.status !== 404 && (!srvApp.res.ok || srvApp.data?.success)) {
         if (srvApp.res.ok && srvApp.data?.success) {
+          const updatedUser = srvApp.data.user || resolvedTarget;
+          const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
+          if (sdk && sdk.isSignedIn() && targetUid) {
+            await sdk
+              .adminUpdateUser(targetUid, {
+                status: updatedUser?.status || body.status,
+                role: updatedUser?.role || body.role,
+                secondary_role: updatedUser?.secondary_role ?? body.secondary_role ?? '',
+                email: updatedUser?.email || serverPayload.email,
+              })
+              .catch(() => {});
+            if (String(updatedUser?.status || body.status) === 'active' && (updatedUser?.role || body.role)) {
+              const roleLabel = `${updatedUser?.role || body.role}${updatedUser?.secondary_role ? ' + ' + updatedUser.secondary_role : ''}`;
+              const targetEmail = updatedUser?.email || serverPayload.email || '';
+              sdk.createNotification({
+                id: Date.now(),
+                targetRole: 'User',
+                targetUid,
+                targetEmail,
+                title: 'Account Activated',
+                message: `Administrator activated your account and assigned role ${roleLabel}.`,
+                type: 'info',
+                ref: targetEmail,
+              }).catch(() => {});
+            }
+          }
           return jsonRes(srvApp.status, srvApp.data);
         }
         if (currentUser.dbBacked || srvApp.status !== 401) {
           return jsonRes(srvApp.status, srvApp.data);
         }
       }
-      const u = db.users.find((x) => Number(x.id) === Number(body.user_id));
+      const u =
+        db.users.find((x) => Number(x.id) === Number(body.user_id)) ||
+        resolvedTarget;
       if (!u) return jsonRes(404, { success: false, error: 'User account not found.' });
       const nextStatus = String(body.status || u.status);
       const nextRole = body.role !== undefined && String(body.role).trim() !== '' ? String(body.role).trim() : u.role;
@@ -1243,19 +1301,18 @@
       if (nextStatus === 'active' && nextRole) {
         const notif = addNotificationRecord(
           db,
-          nextRole,
+          'User',
           'Account Activated',
-          `Administrator activated ${u.full_name} (${nextRole}).`,
+          `Administrator activated your account and assigned role ${nextRole}${u.secondary_role ? ' + ' + u.secondary_role : ''}.`,
           'info',
-          u.email
+          u.email,
+          { targetUid: u.uid || '', targetEmail: u.email || '' }
         );
-        const sdk = await getCloudSdk();
         if (sdk && sdk.isSignedIn()) {
           sdk.createNotification(Object.assign({}, notif, { targetUid: u.uid || '' })).catch(() => {});
         }
       }
       saveDb(db);
-      const sdk = await getCloudSdk();
       if (sdk && sdk.isSignedIn() && u.uid) {
         await sdk
           .adminUpdateUser(u.uid, {
@@ -1300,7 +1357,7 @@
               },
             ],
           }).catch(() => {});
-        } else if (nextStatus === 'deactivated') {
+        } else if (nextStatus === 'deactivated' || nextStatus === 'inactive') {
           dispatchNotificationEmail({
             to: [u.email],
             title: 'Account Status Changed to Deactivated',
@@ -1325,20 +1382,43 @@
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
+      const sdk = await getCloudSdk();
+      const resolvedTarget = await resolveAdminTargetUser(body, sdk);
+      const serverPayload = Object.assign({}, body, {
+        user_id: resolvedTarget?.server_id !== undefined ? resolvedTarget.server_id : body.user_id,
+        email: body.email || resolvedTarget?.email || '',
+        uid: body.uid || resolvedTarget?.uid || '',
+        full_name: body.full_name || resolvedTarget?.full_name || '',
+        department: body.department || resolvedTarget?.department || '',
+        gender: body.gender || resolvedTarget?.gender || 'male',
+      });
       const srvRole = await callServerDb('admin/update-role', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(serverPayload),
       });
       if (srvRole.ok && srvRole.status !== 404) {
         if (srvRole.res.ok && srvRole.data?.success) {
+          const updatedUser = srvRole.data.user || resolvedTarget;
+          const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
+          if (sdk && sdk.isSignedIn() && targetUid) {
+            await sdk
+              .adminUpdateUser(targetUid, {
+                role: updatedUser?.role || body.role,
+                secondary_role: updatedUser?.secondary_role ?? body.secondary_role ?? '',
+                email: updatedUser?.email || serverPayload.email,
+              })
+              .catch(() => {});
+          }
           return jsonRes(srvRole.status, srvRole.data);
         }
         if (currentUser.dbBacked || srvRole.status !== 401) {
           return jsonRes(srvRole.status, srvRole.data);
         }
       }
-      const u = db.users.find((x) => Number(x.id) === Number(body.user_id));
+      const u =
+        db.users.find((x) => Number(x.id) === Number(body.user_id)) ||
+        resolvedTarget;
       if (!u) return jsonRes(404, { success: false, error: 'User account not found.' });
       u.role = String(body.role || u.role);
       if (body.secondary_role !== undefined) {
@@ -1364,7 +1444,6 @@
           ],
         }).catch(() => {});
       }
-      const sdk = await getCloudSdk();
       if (sdk && sdk.isSignedIn() && u.uid) {
         await sdk
           .adminUpdateUser(u.uid, {
@@ -1379,60 +1458,175 @@
 
     // ---- WORKFLOW STATE & API ROUTES ----------------------------------------
     if (route === 'api/state' && method === 'GET') {
+      const mergeRequisitions = (baseList, incomingList) => {
+        const byKey = new Map();
+        const put = (r) => {
+          if (!r || typeof r !== 'object') return;
+          const k = String(r.id || r.rf_control_no || '');
+          if (!k) return;
+          const prev = byKey.get(k);
+          if (!prev) {
+            byKey.set(k, r);
+            return;
+          }
+          const prevHist = Array.isArray(prev.approval_history) ? prev.approval_history.length : 0;
+          const nextHist = Array.isArray(r.approval_history) ? r.approval_history.length : 0;
+          const prevTerm = ['Approved', 'Completed', 'Cancelled', 'Disapproved', 'Returned'].includes(prev.status) ? 1 : 0;
+          const nextTerm = ['Approved', 'Completed', 'Cancelled', 'Disapproved', 'Returned'].includes(r.status) ? 1 : 0;
+          if (nextHist > prevHist || (nextHist === prevHist && nextTerm >= prevTerm)) {
+            byKey.set(k, Object.assign({}, prev, r));
+          }
+        };
+        (Array.isArray(baseList) ? baseList : []).forEach(put);
+        (Array.isArray(incomingList) ? incomingList : []).forEach(put);
+        return Array.from(byKey.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+      };
+
+      const mergePayloadIntoDb = (sourceState) => {
+        if (!sourceState || typeof sourceState !== 'object') return;
+        if (sourceState.profiles && Object.keys(sourceState.profiles).length) {
+          db.specimen_signatures = Object.assign({}, db.specimen_signatures, sourceState.profiles);
+        }
+        if (sourceState.userSignatures && typeof sourceState.userSignatures === 'object') {
+          db.user_signatures = Object.assign({}, db.user_signatures || {}, sourceState.userSignatures);
+        }
+        if (Array.isArray(sourceState.requisitions) && sourceState.requisitions.length) {
+          db.requisitions = mergeRequisitions(db.requisitions, sourceState.requisitions);
+        }
+        if (Array.isArray(sourceState.aocs) && sourceState.aocs.length) {
+          const aocByReqNo = new Map();
+          (Array.isArray(db.aocs) ? db.aocs : []).forEach((a) => {
+            if (a && a.reqNo) aocByReqNo.set(String(a.reqNo), a);
+          });
+          sourceState.aocs.forEach((ca) => {
+            if (!ca || !ca.reqNo) return;
+            const key = String(ca.reqNo);
+            const prev = aocByReqNo.get(key) || {};
+            aocByReqNo.set(key, Object.assign({}, prev, ca));
+          });
+          db.aocs = Array.from(aocByReqNo.values());
+        }
+        if (Array.isArray(sourceState.purchaseOrders) && sourceState.purchaseOrders.length) {
+          const poByReqNo = new Map();
+          (Array.isArray(db.purchase_orders) ? db.purchase_orders : []).forEach((p) => {
+            if (p && p.reqNo) poByReqNo.set(String(p.reqNo), p);
+          });
+          sourceState.purchaseOrders.forEach((cp) => {
+            if (!cp || !cp.reqNo) return;
+            const key = String(cp.reqNo);
+            const prev = poByReqNo.get(key) || {};
+            poByReqNo.set(key, Object.assign({}, prev, cp, { isCanvassDraft: cp.isCanvassDraft !== false }));
+          });
+          db.purchase_orders = Array.from(poByReqNo.values());
+        }
+        if (Array.isArray(sourceState.changeRequests) && sourceState.changeRequests.length) {
+          const crMap = new Map();
+          (Array.isArray(db.signature_change_requests) ? db.signature_change_requests : []).forEach((x) => {
+            if (x && x.id !== undefined) crMap.set(String(x.id), x);
+          });
+          sourceState.changeRequests.forEach((x) => {
+            if (x && x.id !== undefined) crMap.set(String(x.id), Object.assign({}, crMap.get(String(x.id)) || {}, x));
+          });
+          db.signature_change_requests = Array.from(crMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+        }
+        if (Array.isArray(sourceState.sigHistory) && sourceState.sigHistory.length) {
+          const shMap = new Map();
+          (Array.isArray(db.audit_logs) ? db.audit_logs : []).forEach((x) => {
+            if (x && x.id !== undefined) shMap.set(String(x.id), x);
+          });
+          sourceState.sigHistory.forEach((x) => {
+            if (x && x.id !== undefined) shMap.set(String(x.id), Object.assign({}, shMap.get(String(x.id)) || {}, x));
+          });
+          db.audit_logs = Array.from(shMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+        }
+      };
+
+      let cloudNotifications = null;
       const sdk = await getCloudSdk();
       if (sdk && sdk.isSignedIn()) {
         try {
           const cloudState = await sdk.fetchCloudState(currentUser);
           if (cloudState) {
-            if (cloudState.profiles) db.specimen_signatures = Object.assign({}, db.specimen_signatures, cloudState.profiles);
-            if (cloudState.userSignatures && typeof cloudState.userSignatures === 'object') {
-              db.user_signatures = Object.assign({}, db.user_signatures || {}, cloudState.userSignatures);
+            mergePayloadIntoDb(cloudState);
+            if (Array.isArray(cloudState.notifications)) {
+              cloudNotifications = cloudState.notifications;
             }
-            if (Array.isArray(cloudState.requisitions) && cloudState.requisitions.length) {
-              db.requisitions = cloudState.requisitions;
-            }
-            if (Array.isArray(cloudState.aocs) && cloudState.aocs.length) {
-              const aocByReqNo = new Map();
-              (Array.isArray(db.aocs) ? db.aocs : []).forEach((a) => {
-                if (a && a.reqNo) aocByReqNo.set(String(a.reqNo), a);
-              });
-              cloudState.aocs.forEach((ca) => {
-                if (!ca || !ca.reqNo) return;
-                const key = String(ca.reqNo);
-                const prev = aocByReqNo.get(key) || {};
-                aocByReqNo.set(key, Object.assign({}, prev, ca));
-              });
-              db.aocs = Array.from(aocByReqNo.values());
-            }
-            if (Array.isArray(cloudState.purchaseOrders) && cloudState.purchaseOrders.length) {
-              const poByReqNo = new Map();
-              (Array.isArray(db.purchase_orders) ? db.purchase_orders : []).forEach((p) => {
-                if (p && p.reqNo) poByReqNo.set(String(p.reqNo), p);
-              });
-              cloudState.purchaseOrders.forEach((cp) => {
-                if (!cp || !cp.reqNo) return;
-                const key = String(cp.reqNo);
-                const prev = poByReqNo.get(key) || {};
-                poByReqNo.set(key, Object.assign({}, prev, cp, { isCanvassDraft: cp.isCanvassDraft !== false }));
-              });
-              db.purchase_orders = Array.from(poByReqNo.values());
-            }
-            if (Array.isArray(cloudState.changeRequests) && cloudState.changeRequests.length) {
-              db.signature_change_requests = cloudState.changeRequests;
-            }
-            if (Array.isArray(cloudState.sigHistory) && cloudState.sigHistory.length) {
-              db.audit_logs = cloudState.sigHistory;
-            }
-            if (Array.isArray(cloudState.notifications) && cloudState.notifications.length) {
-              db.notifications = cloudState.notifications;
-            }
-            saveDb(db);
           }
         } catch (err) {
           console.error('Firestore state pull failed:', err);
         }
       }
+
+      let serverStateNotifications = null;
+      try {
+        const srvWorkflow = await callServerDb('workflow/state', { method: 'GET', cache: 'no-store' });
+        if (srvWorkflow.ok && srvWorkflow.res.ok && srvWorkflow.data?.success) {
+          mergePayloadIntoDb(srvWorkflow.data);
+          if (Array.isArray(srvWorkflow.data.notifications)) {
+            serverStateNotifications = srvWorkflow.data.notifications;
+          }
+        }
+      } catch (_err) {
+        // ignore server workflow pull error when offline
+      }
+
+      try {
+        const mergedMap = new Map();
+        const addIfOwned = (item) => {
+          if (!item || !isDriverNotifOwnedByUser(item, currentUser)) return;
+          const titleLower = String(item.title || '').trim().toLowerCase();
+          const refKey = String(item.targetEmail || item.ref || currentUser?.email || '').trim().toLowerCase();
+          const dedupeKey = titleLower.includes('account activated')
+            ? `acct_activated:${refKey}`
+            : String(item.id || `${titleLower}|${refKey}|${item.timestamp || ''}`);
+          const prev = mergedMap.get(dedupeKey);
+          if (!prev || (item.read && !prev.read)) {
+            mergedMap.set(dedupeKey, item);
+          }
+        };
+        if (Array.isArray(serverStateNotifications)) {
+          serverStateNotifications.forEach(addIfOwned);
+        } else {
+          const srvNotif = await callServerDb('notifications', { method: 'GET', cache: 'no-store' });
+          if (srvNotif.ok && srvNotif.res.ok && Array.isArray(srvNotif.data?.notifications)) {
+            srvNotif.data.notifications.forEach(addIfOwned);
+          }
+        }
+        if (Array.isArray(cloudNotifications)) {
+          cloudNotifications.forEach(addIfOwned);
+        }
+        (db.notifications || []).forEach(addIfOwned);
+        db.notifications = Array.from(mergedMap.values())
+          .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
+          .slice(0, 80);
+        saveDb(db);
+      } catch (_err) {
+        db.notifications = (db.notifications || []).filter((n) => isDriverNotifOwnedByUser(n, currentUser));
+      }
       return jsonRes(200, buildFullState(db, currentUser));
+    }
+
+    if (route === 'api/notifications' && method === 'POST') {
+      const action = String(body.action || '').trim();
+      if (action === 'mark_read') {
+        callServerDb('notifications/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: Number(body.id) }),
+        }).catch(() => {});
+      } else if (action === 'mark_all_read') {
+        callServerDb('notifications/read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ all: true }),
+        }).catch(() => {});
+      } else if (action === 'clear_read') {
+        callServerDb('notifications/clear-read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        }).catch(() => {});
+      }
     }
 
     // For all api/* mutations, mirror the latest state updated by LeyecoRequisitionStore synchronously
@@ -1448,7 +1642,9 @@
         db.aocs = Store.getAocs ? Store.getAocs() : [];
         db.purchase_orders = Store.getPurchaseOrders ? Store.getPurchaseOrders() : [];
         db.warehouse_deliveries = Store.getArchiveRecords ? Store.getArchiveRecords() : [];
-        db.notifications = Store.getNotifications ? Store.getNotifications() : [];
+        db.notifications = (Store.getNotifications ? Store.getNotifications() : []).filter((n) =>
+          isDriverNotifOwnedByUser(n, currentUser)
+        );
         saveDb(db);
       }
       return jsonRes(200, Object.assign({ success: true, driver: 'firebase' }, buildFullState(db, currentUser)));

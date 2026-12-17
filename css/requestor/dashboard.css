@@ -369,6 +369,19 @@ body::before {
   max-width: 100%;
 }
 
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+.form-grid-3 > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
@@ -703,7 +716,8 @@ body::before {
 @media (max-width: 900px) {
   .req-layout,
   .stats-grid,
-  .form-grid-2 {
+  .form-grid-2,
+  .form-grid-3 {
     grid-template-columns: 1fr;
   }
 }

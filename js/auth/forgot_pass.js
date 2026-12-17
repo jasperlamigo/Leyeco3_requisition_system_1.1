@@ -11,40 +11,111 @@ const fpSubtitle = document.getElementById('fpSubtitle');
 const backToEmailBtn = document.getElementById('backToEmailBtn');
 const themeToggle = document.getElementById('themeToggle');
 
-const OFFLINE_RESET_STORAGE_KEY = 'leyeco_offline_reset_v1';
 let activeEmail = '';
-let fpMessageTimer = null;
 
-if (fpMessage && !fpMessage.dataset.toastBound) {
-  fpMessage.dataset.toastBound = '1';
-  fpMessage.setAttribute('title', 'Click to dismiss');
-  if (document.body && fpMessage.parentElement !== document.body) {
-    document.body.appendChild?.(fpMessage);
-  }
-  fpMessage.addEventListener('click', () => {
-    clearTimeout(fpMessageTimer);
-    fpMessage.classList.add('hidden');
-  });
+function ensureFpHeadsUpHelper() {
+  if (window.LeyecoAuthHeadsUp) return window.LeyecoAuthHeadsUp;
+
+  const esc = (v) =>
+    String(v ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;');
+
+  const iconSvg = (isError) =>
+    isError
+      ? `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`
+      : `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`;
+
+  const getStack = () => {
+    let stack = document.getElementById('leyecoHeadsUpStack');
+    if (!stack) {
+      stack = document.createElement('div');
+      stack.id = 'leyecoHeadsUpStack';
+      stack.className = 'leyeco-headsup-stack no-print';
+      stack.setAttribute('aria-live', 'polite');
+      stack.setAttribute('aria-atomic', 'false');
+      document.body.appendChild(stack);
+    }
+    return stack;
+  };
+
+  window.LeyecoAuthHeadsUp = {
+    clear() {
+      const stack = document.getElementById('leyecoHeadsUpStack');
+      if (stack) stack.innerHTML = '';
+    },
+    show(text, isError = false, title = '') {
+      const cleanMsg = String(text || '').trim();
+      if (!cleanMsg) return;
+      const stack = getStack();
+      while (stack.children.length >= 2) {
+        stack.lastElementChild?.remove();
+      }
+      const type = isError ? 'error' : 'success';
+      const resolvedTitle = title || (isError ? 'Action Required' : 'LEYECO III Notification');
+      const card = document.createElement('div');
+      card.className = `leyeco-headsup-toast type-${type}`;
+      card.setAttribute('role', isError ? 'alert' : 'status');
+      card.innerHTML = `
+        <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
+        <div class="leyeco-headsup-body">
+          <div class="leyeco-headsup-meta">
+            <span>LEYECO III</span>
+            <span>now</span>
+          </div>
+          <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>
+          <div class="leyeco-headsup-msg">${esc(cleanMsg)}</div>
+        </div>
+        <button type="button" class="leyeco-headsup-close" aria-label="Dismiss notification" title="Close">&#10005;</button>
+      `;
+
+      let timer = null;
+      const dismiss = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (card.classList.contains('leaving')) return;
+        card.classList.add('leaving');
+        setTimeout(() => card.remove(), 220);
+      };
+
+      card.querySelector('.leyeco-headsup-close')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismiss();
+      });
+      card.addEventListener('click', dismiss);
+
+      let touchStartY = 0;
+      card.addEventListener('touchstart', (e) => {
+        touchStartY = e.touches?.[0]?.clientY || 0;
+      }, { passive: true });
+      card.addEventListener('touchend', (e) => {
+        const endY = e.changedTouches?.[0]?.clientY || 0;
+        if (touchStartY && touchStartY - endY > 24) dismiss();
+      }, { passive: true });
+
+      stack.prepend(card);
+      timer = setTimeout(dismiss, isError ? 6000 : 4500);
+    },
+  };
+  return window.LeyecoAuthHeadsUp;
 }
 
 function showMessage(text, isError = false) {
-  if (!fpMessage) return;
-  if (document.body && fpMessage.parentElement !== document.body) {
-    document.body.appendChild?.(fpMessage);
-  }
-  fpMessage.textContent = text;
-  fpMessage.classList.remove('hidden', 'error', 'success');
-  fpMessage.classList.add(isError ? 'error' : 'success');
-  clearTimeout(fpMessageTimer);
-  fpMessageTimer = setTimeout(() => {
+  if (fpMessage) {
     fpMessage.classList.add('hidden');
-  }, isError ? 6000 : 4500);
+  }
+  ensureFpHeadsUpHelper().show(text, isError, isError ? 'Password Reset Notice' : 'Password Reset');
 }
 
 function hideMessage() {
-  if (!fpMessage) return;
-  clearTimeout(fpMessageTimer);
-  fpMessage.classList.add('hidden');
+  if (fpMessage) {
+    fpMessage.classList.add('hidden');
+  }
+  ensureFpHeadsUpHelper().clear();
 }
 
 function setButtonLoading(btn, isLoading, loadingText, idleText) {
@@ -174,63 +245,6 @@ if (themeToggle) {
   });
 }
 
-function issueOfflineResetCode(email) {
-  const accounts = window.LeyecoAuthCrypto?.getLocalAccounts
-    ? window.LeyecoAuthCrypto.getLocalAccounts()
-    : [];
-  const hit = accounts.find((a) => String(a.email || '').toLowerCase() === email.toLowerCase());
-  if (!hit) {
-    return { ok: false, error: 'No account found for that email address.' };
-  }
-  const array = new Uint32Array(1);
-  if (window.crypto?.getRandomValues) {
-    window.crypto.getRandomValues(array);
-  } else {
-    array[0] = Math.floor(Math.random() * 900000);
-  }
-  const code = String(100000 + (array[0] % 900000));
-  const codeHash = window.LeyecoAuthCrypto ? window.LeyecoAuthCrypto.sha256Hex(`${email.toLowerCase()}::${code}`) : code;
-
-  sessionStorage.setItem(
-    OFFLINE_RESET_STORAGE_KEY,
-    JSON.stringify({
-      email: email.toLowerCase(),
-      codeHash,
-      expiresAt: Date.now() + 15 * 60 * 1000,
-    })
-  );
-  return { ok: true, code };
-}
-
-function verifyAndApplyOfflineReset(email, code, newPassword) {
-  try {
-    const raw = sessionStorage.getItem(OFFLINE_RESET_STORAGE_KEY);
-    if (!raw) return { ok: false, error: 'No active reset request found. Please request a new code.' };
-    const record = JSON.parse(raw);
-    if (!record || record.email !== email.toLowerCase()) {
-      return { ok: false, error: 'Reset code does not match this email.' };
-    }
-    if (Date.now() > Number(record.expiresAt || 0)) {
-      sessionStorage.removeItem(OFFLINE_RESET_STORAGE_KEY);
-      return { ok: false, error: 'This reset code has expired. Please request a new code.' };
-    }
-    const checkHash = window.LeyecoAuthCrypto
-      ? window.LeyecoAuthCrypto.sha256Hex(`${email.toLowerCase()}::${code}`)
-      : code;
-    if (checkHash !== record.codeHash) {
-      return { ok: false, error: 'Invalid reset code. Please check the 6-digit code and try again.' };
-    }
-    const updated = window.LeyecoAuthCrypto?.updateAccountPasswordHash(email, newPassword);
-    if (!updated) {
-      return { ok: false, error: 'Account not found in local directory.' };
-    }
-    sessionStorage.removeItem(OFFLINE_RESET_STORAGE_KEY);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: 'Unable to complete offline password reset.' };
-  }
-}
-
 function transitionToStep2(email, displayMessage) {
   activeEmail = email;
   requestCodeForm?.classList.add('hidden');
@@ -240,44 +254,6 @@ function transitionToStep2(email, displayMessage) {
   }
   showMessage(displayMessage);
   fpCodeInput?.focus();
-}
-
-async function sendResetCodeEmail(email, code) {
-  try {
-    const res = await fetch('/api/notifications/email', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'LeyecoApp',
-      },
-      body: JSON.stringify({
-        to: [email],
-        title: 'Password Reset Verification Code',
-        message: `Your 6-digit LEYECO III password reset code is: ${code}. This code expires in 15 minutes. If you did not request a password reset, you can safely ignore this email.`,
-        ref: email,
-        stage: 'Password Recovery',
-      }),
-    });
-    const data = await res.json().catch(() => null);
-    return Boolean(res.ok && data && data.success);
-  } catch (e) {
-    return false;
-  }
-}
-
-async function handleOfflineCodeDelivery(email) {
-  const localRes = issueOfflineResetCode(email);
-  if (!localRes.ok) {
-    showMessage(localRes.error, true);
-    return;
-  }
-  const sent = await sendResetCodeEmail(email, localRes.code);
-  transitionToStep2(
-    email,
-    sent
-      ? `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
-      : `Preview recovery mode: use temporary reset code ${localRes.code} (expires in 15 minutes).`
-  );
 }
 
 // Step 1: Request reset code
@@ -307,31 +283,20 @@ if (requestCodeForm) {
         const data = await res.json();
 
         if (!res.ok || !data.success) {
-          if (res.status >= 500) {
-            await handleOfflineCodeDelivery(email);
-            return;
-          }
-          showMessage(data.error || 'Unable to generate password reset code.', true);
+          showMessage(data.error || 'Unable to send password reset code.', true);
           return;
         }
 
-        if (data.mail_sent) {
-          transitionToStep2(
-            email,
-            data.message || `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
-          );
-          return;
-        }
-
-        const localDevCode = data.dev_reset_code || data.demo_code || '';
-        const codeNotice = localDevCode ? ` (Preview Reset Code: ${localDevCode})` : '';
-        transitionToStep2(email, (data.message || 'Reset code generated.') + codeNotice);
+        transitionToStep2(
+          email,
+          data.message || `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
+        );
         return;
       }
 
-      await handleOfflineCodeDelivery(email);
+      showMessage('Password recovery server is unavailable. Please try again.', true);
     } catch (err) {
-      await handleOfflineCodeDelivery(email);
+      showMessage('Unable to connect to the password recovery server. Please try again.', true);
     } finally {
       setButtonLoading(sendCodeBtn, false, 'Sending...', 'Send Reset Code');
     }
@@ -397,25 +362,9 @@ if (resetPassForm) {
         const data = await res.json();
 
         if (!res.ok || !data.success) {
-          if (res.status >= 500) {
-            const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
-            if (!off.ok) {
-              showMessage(off.error, true);
-              return;
-            }
-            showMessage('Password updated successfully! Redirecting to Sign In...');
-            resetPassForm.reset();
-            setTimeout(() => {
-              window.location.href = './index.html';
-            }, 1300);
-            return;
-          }
           showMessage(data.error || 'Unable to update password.', true);
           return;
         }
-
-        // Keep local SHA-256 hash cache synchronized with MySQL password update
-        window.LeyecoAuthCrypto?.updateAccountPasswordHash(activeEmail, newPassword);
 
         showMessage(data.message || 'Password updated successfully! Redirecting to Sign In...');
         resetPassForm.reset();
@@ -425,27 +374,9 @@ if (resetPassForm) {
         return;
       }
 
-      const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
-      if (!off.ok) {
-        showMessage(off.error, true);
-        return;
-      }
-      showMessage('Password updated successfully! Redirecting to Sign In...');
-      resetPassForm.reset();
-      setTimeout(() => {
-        window.location.href = './index.html';
-      }, 1300);
+      showMessage('Unable to reach password recovery server. Please try again.', true);
     } catch (err) {
-      const off = verifyAndApplyOfflineReset(activeEmail, code, newPassword);
-      if (!off.ok) {
-        showMessage(off.error, true);
-        return;
-      }
-      showMessage('Password updated successfully! Redirecting to Sign In...');
-      resetPassForm.reset();
-      setTimeout(() => {
-        window.location.href = './index.html';
-      }, 1300);
+      showMessage('Unable to connect to password recovery server. Please try again.', true);
     } finally {
       setButtonLoading(resetPassBtn, false, 'Updating...', 'Update Password');
     }

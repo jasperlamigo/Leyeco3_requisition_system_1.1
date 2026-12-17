@@ -84,6 +84,7 @@
   const approverReqForm = document.getElementById('approverReqForm');
   const approverReqBanner = document.getElementById('approverReqBanner');
   const approverReqName = document.getElementById('approverReqName');
+  const approverReqRole = document.getElementById('approverReqRole');
   const approverReqDept = document.getElementById('approverReqDept');
   const approverReqPurpose = document.getElementById('approverReqPurpose');
   const approverItemsBody = document.getElementById('approverItemsBody');
@@ -208,16 +209,7 @@
   }
 
   function showBanner(el, msg, isError = false, opts = {}) {
-    const isModalBanner = Boolean(el && el.closest && el.closest('.sig-modal-card, .modal-card'));
-    if (el) {
-      if (isModalBanner && isError) {
-        el.textContent = msg;
-        el.classList.remove('hidden', 'error');
-        el.classList.add('error');
-      } else {
-        el.classList.add('hidden');
-      }
-    }
+    if (el) el.classList.add('hidden');
     if (window.LeyecoUserPopover?.notifyBanner) {
       window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
     } else if (el) {
@@ -382,23 +374,74 @@
   /* --------------------------------------------------------------------------
    * Navigation Tabs (Always-Visible Burger Menu / Create / Pending / History)
    * ----------------------------------------------------------------------- */
+  function readSessionUserFallback() {
+    const keys = ['leyeco_current_user', 'leyeco_firebase_session_v1'];
+    for (const key of keys) {
+      try {
+        const u = JSON.parse(localStorage.getItem(key) || 'null');
+        if (u && typeof u === 'object') return u;
+      } catch (e) {
+        // ignore
+      }
+    }
+    return null;
+  }
+
+  function applyApproverDeptMatch(selectEl, rawDept, forceUpdate = false) {
+    if (!selectEl) return;
+    const cleanDept = formatDisplayDept(rawDept || '').trim();
+    if (!cleanDept) return;
+    if (!forceUpdate && selectEl.value) return;
+
+    const options = Array.from(selectEl.options || []);
+    const lowerDept = cleanDept.toLowerCase();
+    const deptCode = cleanDept.split(/[\s(]/)[0].trim().toLowerCase();
+
+    let match =
+      options.find((opt) => opt.value === cleanDept) ||
+      options.find((opt) => opt.value.toLowerCase() === lowerDept) ||
+      (deptCode
+        ? options.find((opt) => {
+            const optCode = opt.value.split(/[\s(]/)[0].trim().toLowerCase();
+            return optCode && optCode === deptCode;
+          })
+        : null);
+
+    if (!match) {
+      const opt = document.createElement('option');
+      opt.value = cleanDept;
+      opt.textContent = cleanDept;
+      selectEl.appendChild(opt);
+      match = opt;
+    }
+    selectEl.value = match.value;
+  }
+
+  function formatApproverRoleSummary(sessionUser) {
+    const primary = formatDisplayRole(String(sessionUser?.role || DISPLAY_ROLE).trim());
+    const secRaw = String(sessionUser?.secondary_role || sessionUser?.secondaryRole || '').trim();
+    const secondary = secRaw ? formatDisplayRole(secRaw) : '';
+    if (secondary && secondary.toLowerCase() !== primary.toLowerCase()) {
+      return `${primary} / ${secondary}`;
+    }
+    return primary;
+  }
+
   function syncCreateFormIdentity(forceUpdate = false) {
     const profile = Store.getProfile(ROLE);
+    const sessionUser = readSessionUserFallback();
+    const resolvedName = String(sessionUser?.full_name || sessionUser?.name || profile.fullName || '').trim();
+    const resolvedRole = formatApproverRoleSummary(sessionUser);
+    const resolvedDept = String(sessionUser?.department || profile.department || '').trim();
+
     if (approverReqName && (forceUpdate || !approverReqName.value.trim())) {
-      approverReqName.value = profile.fullName || '';
+      approverReqName.value = resolvedName;
     }
-    if (approverReqDept && (forceUpdate || !approverReqDept.value)) {
-      const dept = profile.department || '';
-      if (dept) {
-        const exists = Array.from(approverReqDept.options).some((opt) => opt.value === dept);
-        if (!exists) {
-          const opt = document.createElement('option');
-          opt.value = dept;
-          opt.textContent = dept;
-          approverReqDept.appendChild(opt);
-        }
-        approverReqDept.value = dept;
-      }
+    if (approverReqRole && (forceUpdate || !approverReqRole.value.trim())) {
+      approverReqRole.value = resolvedRole;
+    }
+    if (approverReqDept && resolvedDept) {
+      applyApproverDeptMatch(approverReqDept, resolvedDept, forceUpdate);
     }
   }
 
@@ -1008,6 +1051,12 @@
     switchView('create');
 
     if (approverReqName) approverReqName.value = req.requestor || '';
+    if (approverReqRole) {
+      approverReqRole.value =
+        req.requestor_role ||
+        (req.submitted_by_role ? formatDisplayRole(req.submitted_by_role) : '') ||
+        formatApproverRoleSummary(readSessionUserFallback());
+    }
     if (approverReqDept) approverReqDept.value = req.department || '';
     if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
 
@@ -1089,11 +1138,12 @@
 
     const profile = Store.getProfile(ROLE);
     const requestorName = (approverReqName?.value || profile.fullName || '').trim();
+    const requestorRole = (approverReqRole?.value || formatApproverRoleSummary(readSessionUserFallback())).trim();
     const department = (approverReqDept?.value || profile.department || '').trim();
     const purpose = (approverReqPurpose?.value || '').trim();
 
-    if (!requestorName || !department || !purpose) {
-      showBanner(approverReqBanner, 'Please fill in Requested By, Department, and Purpose.', true);
+    if (!requestorName || !requestorRole || !department || !purpose) {
+      showBanner(approverReqBanner, 'Please fill in Name, Role, Department, and Purpose.', true);
       return;
     }
 
@@ -1138,6 +1188,7 @@
       const updated = Store.resubmitRequisition({
         reqId: editingOwnReqId,
         requestorName,
+        requestorRole,
         department,
         purpose,
         items,
@@ -1158,6 +1209,7 @@
 
     const created = Store.createRequisition({
       requestorName,
+      requestorRole,
       department,
       purpose,
       items,
@@ -1612,6 +1664,16 @@
   approverHistoryFilter?.addEventListener('change', renderApproverHistoryTable);
   reqHistorySearch?.addEventListener('input', renderMyTrackerTable);
   reqHistoryFilter?.addEventListener('change', renderMyTrackerTable);
+  const handleApproverIdentityUpdate = () => {
+    refreshProfileUI();
+    if (!editingOwnReqId) {
+      syncCreateFormIdentity(true);
+      updateApproverLiveSigPreview();
+    }
+  };
+  window.addEventListener('leyeco:user-updated', handleApproverIdentityUpdate);
+  window.addEventListener('leyeco:firebase-auth-changed', handleApproverIdentityUpdate);
+
   refreshProfileUI();
   syncCreateFormIdentity(true);
   renderTables();

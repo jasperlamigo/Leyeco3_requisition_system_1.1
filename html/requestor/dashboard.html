@@ -5,7 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#d97706" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
-  <link rel="apple-touch-icon" href="../../assets/leyeco-logo.webp" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
   <title>Requestor Dashboard — LEYECO III Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
@@ -13,7 +18,7 @@
   <link rel="stylesheet" href="../../css/components/fm_pur_05.css" />
   <link rel="stylesheet" href="../../css/components/req_tracker_modal.css" />
 </head>
-<body data-user-name="Juan Dela Cruz" data-user-role="Requestor" data-user-dept="Engineering">
+<body data-user-name="" data-user-role="Requestor" data-user-dept="">
   <div class="bg-orb orb-1"></div>
   <div class="bg-orb orb-2"></div>
 
@@ -86,22 +91,32 @@
 
       <div id="reqBanner" class="alert-banner hidden"></div>
 
-      <!-- VIEW 1 (DEFAULT): Create Official Requisition Form (FM-PUR-05) — Full-width, no sidebar menu beside it -->
+      <!-- VIEW 1 (DEFAULT): Create Requisition Form (FM-PUR-05) — Full-width, no sidebar menu beside it -->
       <section class="panel-card" id="createRequisitionSection">
         <div class="panel-head">
           <div>
-            <h2>Create Requisition Form</h2>
+            <h2>Create Requisition Form (FM-PUR-05)</h2>
           </div>
         </div>
 
         <form id="requisitionForm" class="req-form">
-          <div class="form-grid-2">
+          <div class="form-grid-3">
             <div class="field-group">
               <label for="reqRequestorName">Name</label>
               <input
                 type="text"
                 id="reqRequestorName"
                 placeholder="e.g., Juan Dela Cruz"
+                required
+              />
+            </div>
+
+            <div class="field-group">
+              <label for="reqRequestorRole">Role</label>
+              <input
+                type="text"
+                id="reqRequestorRole"
+                placeholder="e.g., Requestor"
                 required
               />
             </div>
@@ -298,5 +313,6 @@
   <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/requestor/dashboard.js"></script>
+  <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

@@ -22,6 +22,7 @@
   const trackerHint = document.getElementById('trackerHint');
 
   const reqRequestorNameInput = document.getElementById('reqRequestorName');
+  const reqRequestorRoleInput = document.getElementById('reqRequestorRole');
   const itemsTableBody = document.getElementById('itemsTableBody');
   const addItemRowBtn = document.getElementById('addItemRowBtn');
   const clearFormBtn = document.getElementById('clearFormBtn');
@@ -63,7 +64,7 @@
 
   const VIEW_META = {
     create: {
-      heading: 'Create Official Requisition Form (FM-PUR-05)',
+      heading: 'Create Requisition Form (FM-PUR-05)',
       subheading: 'Submit material, equipment, or service requests with your live e-signature.',
     },
     menu: {
@@ -110,26 +111,91 @@
   /* --------------------------------------------------------------------------
    * Identity Sync
    * ----------------------------------------------------------------------- */
-  function loadCurrentRequestorIdentity() {
-    let defaultName = document.body.dataset.userName || 'Juan Dela Cruz';
-    try {
-      const user = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-      if (user && (user.full_name || user.name)) {
-        defaultName = user.full_name || user.name;
+  function readSessionUserForForm() {
+    const keys = ['leyeco_current_user', 'leyeco_firebase_session_v1'];
+    for (const key of keys) {
+      try {
+        const user = JSON.parse(localStorage.getItem(key) || 'null');
+        if (user && typeof user === 'object' && (user.full_name || user.name || user.department || user.email)) {
+          return user;
+        }
+      } catch (e) {
+        // ignore invalid JSON
       }
-    } catch (e) {
-      // ignore invalid JSON
     }
-    if (reqRequestorNameInput) {
+    return null;
+  }
+
+  function applyDepartmentSelectMatch(selectEl, rawDept, forceUpdate = false) {
+    if (!selectEl) return;
+    const cleanDept = String(rawDept || '').replace(/\s*\/\s*Internal Audit\b/gi, '').trim();
+    if (!cleanDept) return;
+    if (!forceUpdate && selectEl.value) return;
+
+    const options = Array.from(selectEl.options || []);
+    const lowerDept = cleanDept.toLowerCase();
+    const deptCode = cleanDept.split(/[\s(]/)[0].trim().toLowerCase();
+
+    let match =
+      options.find((opt) => opt.value === cleanDept) ||
+      options.find((opt) => opt.value.toLowerCase() === lowerDept) ||
+      (deptCode
+        ? options.find((opt) => {
+            const optCode = opt.value.split(/[\s(]/)[0].trim().toLowerCase();
+            return optCode && optCode === deptCode;
+          })
+        : null);
+
+    if (!match) {
+      const opt = document.createElement('option');
+      opt.value = cleanDept;
+      opt.textContent = cleanDept;
+      selectEl.appendChild(opt);
+      match = opt;
+    }
+
+    selectEl.value = match.value;
+  }
+
+  function formatAccountRolesSummary(user, fallbackRole = 'Requestor') {
+    const primary = formatDisplayRole(String(user?.role || fallbackRole || 'Requestor').trim());
+    const secondaryRaw = String(user?.secondary_role || user?.secondaryRole || '').trim();
+    const secondary = secondaryRaw ? formatDisplayRole(secondaryRaw) : '';
+    if (secondary && secondary.toLowerCase() !== primary.toLowerCase()) {
+      return `${primary} / ${secondary}`;
+    }
+    return primary;
+  }
+
+  function loadCurrentRequestorIdentity(forceOverwrite = false) {
+    const user = readSessionUserForForm();
+    const defaultName =
+      String(user?.full_name || user?.name || document.body.dataset.userName || '').trim() || 'Juan Dela Cruz';
+    const defaultRole = formatAccountRolesSummary(user, document.body.dataset.userRole || 'Requestor');
+    const defaultDept = String(user?.department || document.body.dataset.userDept || '').trim();
+    const reqDepartmentSelect = document.getElementById('reqDepartment');
+
+    if (reqRequestorNameInput && (forceOverwrite || !reqRequestorNameInput.value.trim())) {
       reqRequestorNameInput.value = defaultName;
+    }
+    if (reqRequestorRoleInput && (forceOverwrite || !reqRequestorRoleInput.value.trim())) {
+      reqRequestorRoleInput.value = defaultRole;
+    }
+    if (reqDepartmentSelect && defaultDept) {
+      applyDepartmentSelectMatch(reqDepartmentSelect, defaultDept, forceOverwrite);
     }
   }
 
-  window.addEventListener('leyeco:user-updated', () => {
-    loadCurrentRequestorIdentity();
-    updateLiveReqPreview();
+  const refreshRequestorIdentityFromAuth = () => {
+    if (!editingReqId) {
+      loadCurrentRequestorIdentity(true);
+      updateLiveReqPreview();
+    }
     renderRequisitionsTable();
-  });
+  };
+
+  window.addEventListener('leyeco:user-updated', refreshRequestorIdentityFromAuth);
+  window.addEventListener('leyeco:firebase-auth-changed', refreshRequestorIdentityFromAuth);
 
   /* --------------------------------------------------------------------------
    * Helpers
@@ -366,7 +432,7 @@
   function resetEditModeUI() {
     editingReqId = null;
     if (createFormTitleEl) {
-      createFormTitleEl.textContent = 'Create Official Requisition Form (FM-PUR-05)';
+      createFormTitleEl.textContent = 'Create Requisition Form (FM-PUR-05)';
     }
     if (submitReqBtn) {
       submitReqBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
@@ -384,6 +450,12 @@
     setActiveView('create');
 
     if (reqRequestorNameInput) reqRequestorNameInput.value = req.requestor || '';
+    if (reqRequestorRoleInput) {
+      reqRequestorRoleInput.value =
+        req.requestor_role ||
+        (req.submitted_by_role ? formatDisplayRole(req.submitted_by_role) : '') ||
+        formatAccountRolesSummary(readSessionUserForForm(), document.body.dataset.userRole || 'Requestor');
+    }
     const deptEl = document.getElementById('reqDepartment');
     if (deptEl) deptEl.value = req.department || '';
     const purpEl = document.getElementById('reqPurpose');
@@ -419,13 +491,14 @@
     const wasEditing = Boolean(editingReqId);
     resetEditModeUI();
     requisitionForm?.reset();
-    loadCurrentRequestorIdentity();
+    loadCurrentRequestorIdentity(true);
     if (itemsTableBody) {
       itemsTableBody.innerHTML = '';
       itemsTableBody.appendChild(createItemRow());
       autoItemRowsHelper?.syncRowRequiredAttrs();
     }
     requestorSigPad?.clear();
+    updateLiveReqPreview();
     recalculateTotals();
     if (wasEditing) {
       reqBanner?.classList.add('hidden');
@@ -660,11 +733,12 @@
     }
 
     const requestorName = (reqRequestorNameInput?.value || '').trim();
+    const requestorRole = (reqRequestorRoleInput?.value || '').trim();
     const department = document.getElementById('reqDepartment')?.value || '';
     const purpose = (document.getElementById('reqPurpose')?.value || '').trim();
 
-    if (!requestorName || !department || !purpose) {
-      showBanner(reqBanner, 'Please complete Requestor Name, Department, and Purpose before submitting.', true);
+    if (!requestorName || !requestorRole || !department || !purpose) {
+      showBanner(reqBanner, 'Please complete Name, Role, Department, and Purpose before submitting.', true);
       return;
     }
 
@@ -710,6 +784,7 @@
       const updated = Store.resubmitRequisition({
         reqId: editingReqId,
         requestorName,
+        requestorRole,
         department,
         purpose,
         items,
@@ -729,6 +804,7 @@
 
     const created = Store.createRequisition({
       requestorName,
+      requestorRole,
       department,
       purpose,
       items,
@@ -770,7 +846,7 @@
 
   window.addEventListener('leyeco:navigate', (e) => applyNotificationRoute(e.detail));
 
-  loadCurrentRequestorIdentity();
+  loadCurrentRequestorIdentity(true);
   updateLiveReqPreview();
   recalculateTotals();
   setActiveView('create');

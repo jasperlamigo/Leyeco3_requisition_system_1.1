@@ -465,7 +465,16 @@
   max-width: 100%;
 }
 
-.form-grid-2 > * {
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+.form-grid-2 > *,
+.form-grid-3 > * {
   min-width: 0;
   max-width: 100%;
 }
@@ -793,7 +802,8 @@
 @media (max-width: 960px) {
   .profile-grid,
   .settings-grid,
-  .form-grid-2 {
+  .form-grid-2,
+  .form-grid-3 {
     grid-template-columns: 1fr;
   }
 }

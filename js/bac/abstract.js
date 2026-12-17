@@ -48,6 +48,7 @@
   const approverReqForm = document.getElementById('approverReqForm');
   const createReqFormTitle = document.getElementById('createReqFormTitle');
   const approverReqName = document.getElementById('approverReqName');
+  const approverReqRole = document.getElementById('approverReqRole');
   const approverReqDept = document.getElementById('approverReqDept');
   const approverReqPurpose = document.getElementById('approverReqPurpose');
   const approverItemsBody = document.getElementById('approverItemsBody');
@@ -117,11 +118,15 @@
     );
   }
 
-  function showBanner(el, msg, isError = false) {
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove('hidden', 'success', 'error');
-    el.classList.add(isError ? 'error' : 'success');
+  function showBanner(el, msg, isError = false, opts = {}) {
+    if (el) el.classList.add('hidden');
+    if (window.LeyecoUserPopover?.notifyBanner) {
+      window.LeyecoUserPopover.notifyBanner(msg, isError, opts);
+    } else if (el) {
+      el.textContent = msg;
+      el.classList.remove('hidden', 'success', 'error');
+      el.classList.add(isError ? 'error' : 'success');
+    }
   }
 
   function hideBanner(el) {
@@ -371,7 +376,7 @@
       // ignore
     }
     return {
-      full_name: document.body?.dataset?.userName || 'ABDON B. BRIT JR., MPM',
+      full_name: document.body?.dataset?.userName || '',
       role: document.body?.dataset?.userRole || 'BAC Member',
       department: document.body?.dataset?.userDept || 'BAC',
     };
@@ -470,15 +475,48 @@
     updateCreateLiveSigPreview();
   }
 
-  function loadCreateIdentityFields() {
-    const u = resolveCurrentUserObj();
-    if (approverReqName && !approverReqName.value.trim()) {
-      approverReqName.value = u.full_name || 'Engr. Thomas John C. Bureres';
+  function formatAbstractRoleSummary(u) {
+    const primary = String(u?.role || 'BAC Member').trim();
+    const sec = String(u?.secondary_role || u?.secondaryRole || '').trim();
+    if (sec && sec.toLowerCase() !== primary.toLowerCase()) {
+      return `${primary} / ${sec}`;
     }
-    if (approverReqDept && !approverReqDept.value && u.department) {
+    return primary;
+  }
+
+  function loadCreateIdentityFields(forceUpdate = false) {
+    const u = resolveCurrentUserObj();
+    const fullName = String(u.full_name || u.name || '').trim();
+    const roleLabel = formatAbstractRoleSummary(u);
+    const dept = String(u.department || '').trim();
+    if (approverReqName && (forceUpdate || !approverReqName.value.trim()) && fullName) {
+      approverReqName.value = fullName;
+    }
+    if (approverReqRole && (forceUpdate || !approverReqRole.value.trim()) && roleLabel) {
+      approverReqRole.value = roleLabel;
+    }
+    if (approverReqDept && (forceUpdate || !approverReqDept.value) && dept) {
       const opts = Array.from(approverReqDept.options || []);
-      const match = opts.find((o) => o.value === u.department || o.value.startsWith(u.department));
-      if (match) approverReqDept.value = match.value;
+      const lowerDept = dept.toLowerCase();
+      const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
+      let match =
+        opts.find((o) => o.value === dept) ||
+        opts.find((o) => o.value.toLowerCase() === lowerDept) ||
+        opts.find((o) => o.value.startsWith(dept)) ||
+        (deptCode
+          ? opts.find((o) => {
+              const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
+              return optCode && optCode === deptCode;
+            })
+          : null);
+      if (!match) {
+        const opt = document.createElement('option');
+        opt.value = dept;
+        opt.textContent = dept;
+        approverReqDept.appendChild(opt);
+        match = opt;
+      }
+      approverReqDept.value = match.value;
     }
     updateCreateLiveSigPreview();
   }
@@ -493,7 +531,7 @@
     }
     recalcApproverTotals();
     approverReqSigPad?.clear();
-    loadCreateIdentityFields();
+    loadCreateIdentityFields(true);
     if (createReqFormTitle) createReqFormTitle.textContent = 'Create Requisition Form';
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
     if (submitBtn) {
@@ -507,6 +545,9 @@
     if (!req) return;
     editingOwnReqId = req.id;
     if (approverReqName) approverReqName.value = req.requestor || '';
+    if (approverReqRole) {
+      approverReqRole.value = req.requestor_role || req.submitted_by_role || formatAbstractRoleSummary(resolveCurrentUserObj());
+    }
     if (approverReqDept) {
       const opts = Array.from(approverReqDept.options || []);
       const match = opts.find((o) => o.value === req.department || o.value.startsWith(req.department || ''));
@@ -1024,11 +1065,12 @@
 
     const u = resolveCurrentUserObj();
     const requestorName = (approverReqName?.value || u.full_name || '').trim();
+    const requestorRole = (approverReqRole?.value || formatAbstractRoleSummary(u)).trim();
     const department = (approverReqDept?.value || u.department || '').trim();
     const purpose = (approverReqPurpose?.value || '').trim();
 
-    if (!requestorName || !department || !purpose) {
-      showBanner(approverReqBanner, 'Please fill in Name, Department, and Purpose.', true);
+    if (!requestorName || !requestorRole || !department || !purpose) {
+      showBanner(approverReqBanner, 'Please fill in Name, Role, Department, and Purpose.', true);
       return;
     }
 
@@ -1068,6 +1110,7 @@
       const updated = Store.resubmitRequisition({
         reqId: editingOwnReqId,
         requestorName,
+        requestorRole,
         department,
         purpose,
         items,
@@ -1092,6 +1135,7 @@
 
     const created = Store.createRequisition({
       requestorName,
+      requestorRole,
       department,
       purpose,
       items,
@@ -1187,13 +1231,12 @@
   // BAC Committee Signatory Slots & Live Signature Pads (Inline Card + Modal)
   function getDefaultSlotKeyForCurrentUser() {
     const u = resolveCurrentUserObj();
-    const curName = String(u.full_name || '').trim().toUpperCase();
     const curRole = String(u.role || '').trim().toLowerCase();
-    if (curName.includes('ABDON') || curName.includes('BRIT')) return 'bac_member_1';
-    if (curName.includes('FILOMENO') || curName.includes('TABADA')) return 'bac_member_2';
-    if (curName.includes('HAIDE') || curName.includes('MORANTE')) return 'bac_member_3';
-    if (curName.includes('EDUARDO') || curName.includes('QUILAQUIL') || curRole.includes('vice')) return 'bac_vice_chair';
-    if (curName.includes('GASPANG') || curRole.includes('chair')) return 'bac_chair';
+    if (curRole.includes('secretary')) return 'prepared_by';
+    if (curRole.includes('vice')) return 'bac_vice_chair';
+    if (curRole.includes('chair')) return 'bac_chair';
+    if (curRole.includes('member 2') || curRole.includes('member2')) return 'bac_member_2';
+    if (curRole.includes('member 3') || curRole.includes('member3')) return 'bac_member_3';
     if (curRole.includes('member')) return 'bac_member_1';
     return 'bac_member_1';
   }
@@ -1201,12 +1244,12 @@
   function getBacSignatorySlots() {
     return (
       Store.BAC_ABSTRACT_SIGNATORIES || [
-        { key: 'prepared_by', caption: 'Prepared by:', defaultName: 'ENGR. THOMAS JOHN C. BURERES', defaultRole: 'BAC Secretary' },
-        { key: 'bac_member_1', caption: 'Certified Correct:', defaultName: 'ABDON B. BRIT JR., MPM', defaultRole: 'BAC Member' },
-        { key: 'bac_member_2', caption: '', defaultName: 'FILOMENO TABADA JR.', defaultRole: 'BAC Member' },
-        { key: 'bac_member_3', caption: '', defaultName: 'HAIDE M. MORANTE, CPA', defaultRole: 'BAC Member' },
-        { key: 'bac_vice_chair', caption: '', defaultName: 'EDUARDO QUILAQUIL', defaultRole: 'BAC Vice -Chairperson' },
-        { key: 'bac_chair', caption: '', defaultName: 'ENGR. DENNIS J. GASPANG', defaultRole: 'BAC Chairperson' },
+        { key: 'prepared_by', caption: 'Prepared by:', defaultName: '', defaultRole: 'BAC Secretary' },
+        { key: 'bac_member_1', caption: 'Certified Correct:', defaultName: '', defaultRole: 'BAC Member' },
+        { key: 'bac_member_2', caption: '', defaultName: '', defaultRole: 'BAC Member' },
+        { key: 'bac_member_3', caption: '', defaultName: '', defaultRole: 'BAC Member' },
+        { key: 'bac_vice_chair', caption: '', defaultName: '', defaultRole: 'BAC Vice-Chairperson' },
+        { key: 'bac_chair', caption: '', defaultName: '', defaultRole: 'BAC Chairperson' },
       ]
     );
   }
@@ -1217,7 +1260,8 @@
       .map((slot) => {
         const sig = merged?.signatories?.[slot.key];
         const signedMark = sig?.signature_data_url ? ' ✓' : '';
-        return `<option value="${escapeHtml(slot.key)}">${escapeHtml(slot.defaultName)} — ${escapeHtml(slot.defaultRole)}${signedMark}</option>`;
+        const label = [sig?.name || slot.defaultName, slot.defaultRole].filter(Boolean).join(' — ');
+        return `<option value="${escapeHtml(slot.key)}">${escapeHtml(label)}${signedMark}</option>`;
       })
       .join('');
   }
@@ -1229,9 +1273,10 @@
     const req = getSelectedRequisition();
     const merged = req ? Store.buildMergedBacAbstract(req) : null;
     const existing = merged?.signatories?.[key];
+    const u = resolveCurrentUserObj();
     return {
       key,
-      name: existing?.name || slot?.defaultName || 'ENGR. THOMAS JOHN C. BURERES',
+      name: existing?.name || u.full_name || slot?.defaultName || slot?.defaultRole || 'BAC Signatory',
       roleLabel: existing?.roleLabel || slot?.defaultRole || 'BAC Secretary',
     };
   }
@@ -1446,6 +1491,13 @@
     renderWorkspace();
     showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);
   });
+
+  const handleAbstractIdentityUpdate = () => {
+    if (!editingOwnReqId) loadCreateIdentityFields(true);
+    renderWorkspace({ preserveInlineFocus: true });
+  };
+  window.addEventListener('leyeco:user-updated', handleAbstractIdentityUpdate);
+  window.addEventListener('leyeco:firebase-auth-changed', handleAbstractIdentityUpdate);
 
   // Live Cross-Tab & Same-Tab Store Sync
   Store.subscribeToStorage?.(() => {

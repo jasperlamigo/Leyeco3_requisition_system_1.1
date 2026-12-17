@@ -209,27 +209,45 @@ body {
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
 }
 
-/* LEYECO III Brand-Uniform CTA Button: Golden Yellow in Light Mode, Crimson-Red in Dark Mode */
+/* Exact Continue with Google 3D Button Design in Light Mode, Crimson-Red in Dark Mode */
 .fp-card button.primary-btn.auth-lightning-btn {
   position: relative;
+  overflow: hidden;
   width: 100%;
-  background: linear-gradient(180deg, #fde047 0%, #f5b81d 52%, #d97706 100%);
-  color: #5e0c10;
-  border: 1px solid #b45309;
-  border-top: 1px solid #fef08a;
-  border-bottom: 3px solid #92400e;
+  min-height: 0 !important;
+  background: var(--surface-solid);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-top: 1px solid rgba(255, 255, 255, 0.7);
+  border-bottom: 3px solid rgba(15, 23, 42, 0.25);
   border-radius: 12px;
-  padding: 0.56rem 1rem;
+  padding: 0.5rem 0.95rem;
   margin-top: 0.75rem;
-  font-weight: 800;
-  font-size: 0.85rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: inherit;
+  font-weight: 700;
+  font-size: 0.82rem;
+  line-height: 1.25;
+  letter-spacing: normal;
+  text-transform: none;
   cursor: pointer;
-  box-shadow:
-    0 5px 12px -6px rgba(180, 83, 9, 0.45),
-    inset 0 1px 0 rgba(255, 251, 235, 0.55);
-  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease, border-color 0.2s ease;
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.12);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    border-color 0.22s ease,
+    filter 0.2s ease;
+}
+
+.fp-card button.primary-btn.auth-lightning-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
 }
 
 .fp-card .fp-actions button.primary-btn.auth-lightning-btn,
@@ -239,48 +257,39 @@ body {
 
 .fp-card button.primary-btn.auth-lightning-btn .auth-btn-label {
   display: inline-block;
-  font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  background: linear-gradient(
-    180deg,
-    #881318 0%,
-    #6b0f13 55%,
-    #45070a 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 1px 0 rgba(255, 251, 235, 0.45));
+  font-family: inherit;
+  font-weight: 700;
+  letter-spacing: normal;
+  text-transform: none;
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: var(--text);
+  color: var(--text);
+  filter: none;
 }
 
 .fp-card button.primary-btn.auth-lightning-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
-  border-color: #92400e;
-  transform: translate3d(0, -1px, 0);
-  box-shadow:
-    0 0 10px rgba(245, 184, 29, 0.42),
-    0 6px 14px -6px rgba(180, 83, 9, 0.5),
-    inset 0 1px 0 rgba(255, 251, 235, 0.65);
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(56, 189, 248, 0.6);
+  animation: btnGlowSoft 2s ease-in-out infinite;
+}
+
+.fp-card button.primary-btn.auth-lightning-btn:hover:not(:disabled)::after {
+  animation: btnShineSweep 0.7s ease-out;
 }
 
 .fp-card button.primary-btn.auth-lightning-btn:active:not(:disabled) {
-  filter: brightness(1.02);
-  border-color: #78350f;
-  transform: translate3d(0, 1px, 0);
-  border-bottom-width: 2px;
-  box-shadow:
-    0 0 12px rgba(245, 184, 29, 0.48),
-    0 3px 8px -4px rgba(180, 83, 9, 0.45),
-    inset 0 1px 3px rgba(254, 240, 138, 0.45);
+  transform: translate3d(0, 2px, 0);
+  border-bottom-width: 1px;
+  animation: none;
 }
 
 .fp-card button.primary-btn.auth-lightning-btn:focus-visible {
   outline: none;
   box-shadow:
-    0 0 0 2.5px rgba(217, 119, 6, 0.42),
-    0 0 10px rgba(245, 184, 29, 0.35);
+    0 0 0 2.5px rgba(56, 189, 248, 0.38),
+    0 6px 14px rgba(15, 23, 42, 0.12);
 }
 
 [data-theme="dark"] .fp-card button.primary-btn.auth-lightning-btn {
@@ -295,6 +304,9 @@ body {
 }
 
 [data-theme="dark"] .fp-card button.primary-btn.auth-lightning-btn .auth-btn-label {
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
   background: linear-gradient(
     180deg,
     #fffbeb 0%,
@@ -310,6 +322,7 @@ body {
 }
 
 [data-theme="dark"] .fp-card button.primary-btn.auth-lightning-btn:hover:not(:disabled) {
+  animation: none;
   filter: brightness(1.07);
   border-color: #facc15;
   transform: translate3d(0, -1px, 0);
@@ -471,10 +484,10 @@ body {
 
   .fp-card button.primary-btn.auth-lightning-btn,
   [data-theme="dark"] .fp-card button.primary-btn.auth-lightning-btn {
-    min-height: 0;
+    min-height: 0 !important;
     margin-top: 0.65rem;
-    padding: 0.46rem 0.85rem;
-    font-size: 0.78rem;
+    padding: 0.42rem 0.75rem;
+    font-size: 0.76rem;
     border-radius: 10px;
   }
 

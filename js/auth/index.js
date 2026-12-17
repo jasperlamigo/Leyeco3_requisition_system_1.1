@@ -6,19 +6,6 @@
   const themeIcon = document.getElementById("themeIcon");
   const themeLabel = document.getElementById("themeLabel");
 
-const ACCOUNTS_STORAGE_KEY = "leyeco_accounts_v1";
-
-function getLocalAccounts() {
-  if (window.LeyecoAuthCrypto?.getLocalAccounts) {
-    return window.LeyecoAuthCrypto.getLocalAccounts();
-  }
-  try {
-    return JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || "[]");
-  } catch (e) {
-    return [];
-  }
-}
-
 function isChristmasSeason() {
   return new Date().getMonth() === 11; // December ONLY
 }
@@ -150,40 +137,112 @@ document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () =>
 });
 
 const authMessage = document.getElementById("authMessage");
-let authMessageTimer = null;
 
-if (authMessage && !authMessage.dataset.toastBound) {
-  authMessage.dataset.toastBound = "1";
-  authMessage.setAttribute("title", "Click to dismiss");
-  if (document.body && authMessage.parentElement !== document.body) {
-    document.body.appendChild?.(authMessage);
-  }
-  authMessage.addEventListener("click", () => {
-    clearTimeout(authMessageTimer);
-    authMessage.classList.add("hidden");
-  });
+function ensureAuthHeadsUpHelper() {
+  if (window.LeyecoAuthHeadsUp) return window.LeyecoAuthHeadsUp;
+
+  const esc = (v) =>
+    String(v ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+
+  const iconSvg = (isError) =>
+    isError
+      ? `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`
+      : `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`;
+
+  const getStack = () => {
+    let stack = document.getElementById("leyecoHeadsUpStack");
+    if (!stack) {
+      stack = document.createElement("div");
+      stack.id = "leyecoHeadsUpStack";
+      stack.className = "leyeco-headsup-stack no-print";
+      stack.setAttribute("aria-live", "polite");
+      stack.setAttribute("aria-atomic", "false");
+      document.body.appendChild(stack);
+    }
+    return stack;
+  };
+
+  window.LeyecoAuthHeadsUp = {
+    clear() {
+      const stack = document.getElementById("leyecoHeadsUpStack");
+      if (stack) stack.innerHTML = "";
+    },
+    show(text, isError = false, title = "") {
+      const cleanMsg = String(text || "").trim();
+      if (!cleanMsg) return;
+      const stack = getStack();
+      while (stack.children.length >= 2) {
+        stack.lastElementChild?.remove();
+      }
+      const type = isError ? "error" : "success";
+      const resolvedTitle = title || (isError ? "Action Required" : "LEYECO III Notification");
+      const card = document.createElement("div");
+      card.className = `leyeco-headsup-toast type-${type}`;
+      card.setAttribute("role", isError ? "alert" : "status");
+      card.innerHTML = `
+        <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
+        <div class="leyeco-headsup-body">
+          <div class="leyeco-headsup-meta">
+            <span>LEYECO III</span>
+            <span>now</span>
+          </div>
+          <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>
+          <div class="leyeco-headsup-msg">${esc(cleanMsg)}</div>
+        </div>
+        <button type="button" class="leyeco-headsup-close" aria-label="Dismiss notification" title="Close">&#10005;</button>
+      `;
+
+      let timer = null;
+      const dismiss = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (card.classList.contains("leaving")) return;
+        card.classList.add("leaving");
+        setTimeout(() => card.remove(), 220);
+      };
+
+      card.querySelector(".leyeco-headsup-close")?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        dismiss();
+      });
+      card.addEventListener("click", dismiss);
+
+      let touchStartY = 0;
+      card.addEventListener("touchstart", (e) => {
+        touchStartY = e.touches?.[0]?.clientY || 0;
+      }, { passive: true });
+      card.addEventListener("touchend", (e) => {
+        const endY = e.changedTouches?.[0]?.clientY || 0;
+        if (touchStartY && touchStartY - endY > 24) dismiss();
+      }, { passive: true });
+
+      stack.prepend(card);
+      timer = setTimeout(dismiss, isError ? 6000 : 4500);
+    },
+  };
+  return window.LeyecoAuthHeadsUp;
 }
 
 function hideAuthMessage() {
-  if (!authMessage) return;
-  clearTimeout(authMessageTimer);
-  authMessage.classList.add("hidden");
-  authMessage.classList.remove("error", "success");
-  authMessage.textContent = "";
+  if (authMessage) {
+    authMessage.classList.add("hidden");
+    authMessage.classList.remove("error", "success");
+    authMessage.textContent = "";
+  }
+  ensureAuthHeadsUpHelper().clear();
 }
 
 function showAuthMessage(text, isError = false) {
-  if (!authMessage) return;
-  if (document.body && authMessage.parentElement !== document.body) {
-    document.body.appendChild?.(authMessage);
-  }
-  authMessage.textContent = text;
-  authMessage.classList.remove("hidden", "error", "success");
-  authMessage.classList.add(isError ? "error" : "success");
-  clearTimeout(authMessageTimer);
-  authMessageTimer = setTimeout(() => {
+  if (authMessage) {
     authMessage.classList.add("hidden");
-  }, isError ? 6000 : 4200);
+  }
+  ensureAuthHeadsUpHelper().show(text, isError, isError ? "Sign In Notice" : "Sign In");
 }
 
 function getRedirectForRole(role) {
@@ -228,55 +287,8 @@ function getRedirectForRole(role) {
   return "../requestor/dashboard.html";
 }
 
-const LOGIN_HISTORY_KEY = "leyeco_login_history_v1";
-
-function getSeededHistory(email, role) {
-  return [
-    { timestamp: "Dec 08, 2026, 08:42 AM", method: "Credentials", status: "Success" },
-    { timestamp: "Dec 07, 2026, 04:15 PM", method: "Portal Session", status: "Verified" },
-  ];
-}
-
-function getLoginHistoryMap() {
-  try {
-    return JSON.parse(localStorage.getItem(LOGIN_HISTORY_KEY) || "{}");
-  } catch (e) {
-    return {};
-  }
-}
-
-function getAccountLoginHistory(email, role) {
-  const map = getLoginHistoryMap();
-  const key = (email || "").toLowerCase();
-  if (Array.isArray(map[key]) && map[key].length) {
-    return map[key];
-  }
-  return getSeededHistory(email, role);
-}
-
-function recordLoginHistory(user) {
-  if (!user || !user.email) return;
-  const map = getLoginHistoryMap();
-  const key = user.email.toLowerCase();
-  const existing = Array.isArray(map[key]) ? map[key] : getSeededHistory(user.email, user.role);
-  existing.unshift({
-    timestamp: new Date().toLocaleString("en-US", {
-      month: "short",
-      day: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }),
-    method: user.provider || "Credentials",
-    status: "Success",
-  });
-  map[key] = existing.slice(0, 4);
-  localStorage.setItem(LOGIN_HISTORY_KEY, JSON.stringify(map));
-}
-
 function completeLogin(user) {
-  recordLoginHistory(user);
-  if (user && (user.provider === "Google" || user.authSource === "local_offline" || !user.dbBacked)) {
+  if (user && (user.provider === "Google" || !user.dbBacked)) {
     window.LeyecoData?.fetch?.("auth/record_login_event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -319,8 +331,26 @@ function completeLogin(user) {
   localStorage.setItem("leyeco_current_user", JSON.stringify(sessionUser));
   localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(sessionUser));
   const displayName = sessionUser.full_name || sessionUser.name || sessionUser.email;
-  const targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
-  const emailPortalUrl = `/html/${String(targetRedirect || "").replace(/^\.\.\//, "")}`;
+  let targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
+  try {
+    const nextRaw = new URLSearchParams(window.location.search || "").get("next") || "";
+    const roleLower = String(sessionUser.role || "").trim().toLowerCase();
+    const isAdmin = roleLower === "admin" || roleLower === "super_admin";
+    if (
+      nextRaw &&
+      nextRaw.startsWith("/html/") &&
+      !nextRaw.startsWith("//") &&
+      !/[\r\n]/.test(nextRaw) &&
+      (!nextRaw.toLowerCase().includes("/admin/") || isAdmin)
+    ) {
+      targetRedirect = nextRaw;
+    }
+  } catch (e) {
+    // ignore invalid query params
+  }
+  const emailPortalUrl = targetRedirect.startsWith("/html/")
+    ? targetRedirect
+    : `/html/${String(targetRedirect || "").replace(/^\.\.\//, "")}`;
   hideAuthMessage();
 
   if (sessionUser.email && typeof fetch === "function") {
@@ -374,208 +404,11 @@ function completeLogin(user) {
   }
 })();
 
-function tryLocalLogin(email, password) {
-  const accounts = getLocalAccounts();
-  const match = accounts.find(
-    (a) =>
-      (a.email || "").toLowerCase() === email.toLowerCase() &&
-      Boolean(window.LeyecoAuthCrypto?.verifyPassword(a, password))
-  );
-  if (!match) {
-    return { ok: false, error: "Invalid email or password." };
-  }
-  if (match.status === "pending" || match.status === "deactivated") {
-    return {
-      ok: false,
-      error: "Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.",
-    };
-  }
-  if (match.status !== "active") {
-    return {
-      ok: false,
-      error: "Account status: Inactive or Restricted (" + (match.status || "inactive") + "). Contact the Administrator.",
-    };
-  }
-  if (!match.role) {
-    return {
-      ok: false,
-      error: "Account status: Pending Approval (No role assigned yet by the Administrator).",
-    };
-  }
-  return {
-    ok: true,
-    user: {
-      id: match.id,
-      uid: match.uid || null,
-      full_name: match.full_name,
-      email: match.email,
-      department: match.department,
-      gender: match.gender || "male",
-      role: match.role,
-      secondary_role: match.secondary_role || "",
-      status: match.status,
-    },
-  };
-}
-
-// Quick View Accounts Modal with Hover Login History (Email-only fill)
-const quickViewModal = document.getElementById("quickViewModal");
-const openQuickViewBtn = document.getElementById("openQuickViewBtn");
-const closeQuickViewBtn = document.getElementById("closeQuickViewBtn");
-const demoAccountsGrid = document.getElementById("demoAccountsGrid");
-
-async function renderQuickViewAccounts() {
-  if (!demoAccountsGrid) return;
-
-  let activeAccounts = null;
-  try {
-    const res = await window.LeyecoData.fetch("auth/login_history", {
-      method: "GET",
-      cache: "no-store",
-    });
-    const ct = res.headers.get("content-type") || "";
-    if (res.ok && ct.includes("application/json")) {
-      const data = await res.json();
-      if (data.success && Array.isArray(data.accounts)) {
-        activeAccounts = data.accounts;
-      }
-    }
-  } catch (err) {
-    // Offline fallback below
-  }
-
-  if (!activeAccounts) {
-    activeAccounts = getLocalAccounts()
-      .filter((a) => a.status === "active")
-      .map((acc) =>
-        Object.assign({}, acc, {
-          history: getAccountLoginHistory(acc.email, acc.role).slice(0, 3),
-        })
-      );
-  }
-
-  const SUPPORTED_QUICK_ROLES = new Set([
-    "admin",
-    "super_admin",
-    "requestor",
-    "requester",
-    "department head",
-    "depthead",
-    "approver",
-    "warehouse head",
-    "warehouse section head",
-    "budget officer",
-    "budget",
-    "auditor",
-    "internal auditor",
-    "general manager",
-    "gm",
-    "bac secretary",
-    "bac member",
-    "bac vice-chairperson",
-    "bac vice -chairperson",
-    "bac chairperson",
-  ]);
-
-  const filteredAccounts = activeAccounts.filter((acc) =>
-    SUPPORTED_QUICK_ROLES.has(String(acc.role || "").trim().toLowerCase())
-  );
-
-  demoAccountsGrid.innerHTML = filteredAccounts
-    .map((acc) => {
-      const history = (acc.history || getAccountLoginHistory(acc.email, acc.role)).slice(0, 3);
-      const historyHtml = history
-        .map(
-          (entry) => `
-          <div class="qhc-entry">
-            <strong>${entry.timestamp}</strong>
-            <span>${entry.method} &bull; ${entry.status}</span>
-          </div>`
-        )
-        .join("");
-
-      const displayRole = String(acc.role || "").replace(/\bWarehouse Section Head\b/gi, "Warehouse Head");
-      const displayDept = String(acc.department || "").replace(/\s*\/\s*Internal Audit\b/gi, "");
-
-      return `
-        <div class="quick-acc-item">
-          <button type="button" class="demo-acc-pill" data-fill-email="${acc.email}">
-            <div>
-              <strong>${acc.full_name}</strong>
-              <small>${acc.email}</small>
-            </div>
-            <span class="quick-role-tag">${displayRole}</span>
-          </button>
-
-          <div class="quick-history-hover-card" role="tooltip">
-            <div class="qhc-head">
-              <strong>${displayRole} (${displayDept})</strong>
-              <span class="qhc-status">Active</span>
-            </div>
-            <div class="qhc-list">
-              ${historyHtml}
-            </div>
-            <div class="qhc-foot">Click to fill email &bull; Default password: password</div>
-          </div>
-        </div>`;
-    })
-    .join("");
-}
-
-openQuickViewBtn?.addEventListener("click", () => {
-  renderQuickViewAccounts();
-  quickViewModal?.classList.remove("hidden");
-});
-
-function bindSafeBackdropClose(modalEl, onClose) {
-  if (!modalEl) return;
-  let pointerDownOnBackdrop = false;
-  modalEl.addEventListener("pointerdown", (e) => {
-    pointerDownOnBackdrop = e.target === modalEl;
-  });
-  modalEl.addEventListener("click", (e) => {
-    if (pointerDownOnBackdrop && e.target === modalEl) {
-      onClose();
-    }
-    pointerDownOnBackdrop = false;
-  });
-}
-
-closeQuickViewBtn?.addEventListener("click", () => {
-  quickViewModal?.classList.add("hidden");
-});
-
-bindSafeBackdropClose(quickViewModal, () => {
-  quickViewModal?.classList.add("hidden");
-});
-
-demoAccountsGrid?.addEventListener("click", (e) => {
-  const pill = e.target.closest("[data-fill-email]");
-  if (!pill) return;
-  const emailEl = document.getElementById("loginEmail");
-  if (emailEl) {
-    emailEl.value = pill.dataset.fillEmail;
-    updateForgotPasswordVisibility(emailEl.value);
-  }
-  quickViewModal?.classList.add("hidden");
-  document.getElementById("loginPassword")?.focus();
-});
-
 const loginForm = document.getElementById("loginForm");
 const forgotPasswordLink = document.getElementById("forgotPasswordLink");
 const loginEmailInput = document.getElementById("loginEmail");
 let forgotCheckTimer = null;
 let forgotCheckSeq = 0;
-
-function isLocalAccountActive(email) {
-  const norm = (email || "").trim().toLowerCase();
-  if (!norm) return false;
-  const accounts = window.LeyecoAuthCrypto?.getLocalAccounts
-    ? window.LeyecoAuthCrypto.getLocalAccounts()
-    : [];
-  const hit = accounts.find((a) => String(a.email || "").toLowerCase() === norm);
-  return Boolean(hit && hit.status === "active" && String(hit.role || "").trim() !== "");
-}
 
 async function updateForgotPasswordVisibility(rawEmail) {
   if (!forgotPasswordLink) return;
@@ -601,11 +434,11 @@ async function updateForgotPasswordVisibility(rawEmail) {
       return;
     }
   } catch (err) {
-    // Offline fallback below
+    // Ignore check errors and keep hidden
   }
 
   if (seq !== forgotCheckSeq) return;
-  forgotPasswordLink.classList.toggle("hidden", !isLocalAccountActive(email));
+  forgotPasswordLink.classList.add("hidden");
 }
 
 if (loginEmailInput && forgotPasswordLink) {
@@ -655,32 +488,13 @@ if (loginForm) {
           );
           return;
         }
-        // Only fall back to localStorage if server threw a 500 DB connection error
-        if (res.status >= 500) {
-          const localAttempt = tryLocalLogin(email, password);
-          if (localAttempt.ok) {
-            completeLogin(Object.assign({}, localAttempt.user, { authSource: "local_offline" }));
-            return;
-          }
-        }
-        hideAuthMessage();
+        showAuthMessage(data.error || "Invalid email or password.", true);
         return;
       }
 
-      // Non-JSON response (static server without PHP)
-      const localAttempt = tryLocalLogin(email, password);
-      if (localAttempt.ok) {
-        completeLogin(Object.assign({}, localAttempt.user, { authSource: "local_offline" }));
-      } else {
-        hideAuthMessage();
-      }
+      showAuthMessage("Authentication server is unavailable. Please try again.", true);
     } catch (err) {
-      const localAttempt = tryLocalLogin(email, password);
-      if (localAttempt.ok) {
-        completeLogin(Object.assign({}, localAttempt.user, { authSource: "local_offline" }));
-      } else {
-        hideAuthMessage();
-      }
+      showAuthMessage("Unable to connect to authentication server. Please try again.", true);
     } finally {
       if (submitBtn) {
         submitBtn.disabled = false;
@@ -702,106 +516,6 @@ function setGoogleButtonBusy(btn, busy) {
   }
 }
 
-function tryOfflineGoogleEmailLogin(email, picture) {
-  const accounts = getLocalAccounts();
-  const match = accounts.find((a) => (a.email || "").toLowerCase() === String(email || "").toLowerCase());
-  if (!match) {
-    return {
-      ok: false,
-      error: `No LEYECO account found for ${email}. Please register first using Create Account.`,
-    };
-  }
-  if (match.status === "pending" || match.status === "deactivated") {
-    return {
-      ok: false,
-      error: "Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.",
-    };
-  }
-  if (match.status !== "active") {
-    return {
-      ok: false,
-      error: "Account status: Inactive or Restricted (" + (match.status || "inactive") + "). Contact the Administrator.",
-    };
-  }
-  if (!match.role) {
-    return {
-      ok: false,
-      error: "Account status: Pending Approval (No role assigned yet by the Administrator).",
-    };
-  }
-  return {
-    ok: true,
-    user: {
-      id: match.id,
-      full_name: match.full_name,
-      email: match.email,
-      department: match.department,
-      gender: match.gender || "male",
-      role: match.role,
-      status: match.status,
-      avatarDataUrl: match.avatarDataUrl || picture || null,
-      provider: "Google",
-      authSource: "local_offline",
-    },
-  };
-}
-
-async function handleGoogleAccessToken(accessToken) {
-  try {
-    const res = await window.LeyecoData.fetch("auth/google_login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ access_token: accessToken }),
-    });
-
-    const ct = res.headers.get("content-type") || "";
-    if (ct.includes("application/json")) {
-      const data = await res.json();
-      if (res.ok && data.success && data.user) {
-        completeLogin(
-          Object.assign({}, data.user, {
-            provider: "Google",
-            authSource: "server",
-            redirect: data.redirect,
-          })
-        );
-        return;
-      }
-      if (res.status < 500) {
-        hideAuthMessage();
-        return;
-      }
-    }
-
-    // Offline fallback: verify token directly with Google userinfo endpoint
-    const gRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!gRes.ok) {
-      hideAuthMessage();
-      return;
-    }
-    const profile = await gRes.json();
-    const offlineAttempt = tryOfflineGoogleEmailLogin(profile.email, profile.picture);
-    if (offlineAttempt.ok) {
-      completeLogin(offlineAttempt.user);
-    } else {
-      hideAuthMessage();
-    }
-  } catch (err) {
-    hideAuthMessage();
-  } finally {
-    setGoogleButtonBusy(activeGoogleBtn, false);
-    activeGoogleBtn = null;
-  }
-}
-
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && quickViewModal && !quickViewModal.classList.contains("hidden")) {
-    quickViewModal.classList.add("hidden");
-  }
-});
-
 const googleSignInBtn = document.getElementById("googleSignInBtn");
 if (googleSignInBtn) {
   googleSignInBtn.addEventListener("click", async () => {
@@ -821,8 +535,36 @@ if (googleSignInBtn) {
             redirect: res.redirect,
           })
         );
+      } else if (res?.notRegistered) {
+        showAuthMessage(
+          res.error || "Di ka pa nakapag-create ng account. Please register in Create Account first before signing in with Google.",
+          true
+        );
+        const regNameEl = document.getElementById("regName");
+        const regEmailEl = document.getElementById("regEmail");
+        if (regNameEl && res.displayName && !regNameEl.value.trim()) {
+          regNameEl.value = res.displayName;
+          regNameEl.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (regEmailEl && res.email) {
+          regEmailEl.value = res.email;
+          regEmailEl.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        if (authDualCard && window.innerWidth <= 900) {
+          authDualCard.classList.add("mobile-show-register");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        setTimeout(() => {
+          const focusEl =
+            regNameEl && !regNameEl.value.trim()
+              ? regNameEl
+              : document.getElementById("regDepartment") || regEmailEl;
+          focusEl?.focus?.();
+        }, 120);
       } else if (res?.isNewPending && res?.error) {
         showAuthMessage(res.error, false);
+      } else if (res?.error) {
+        showAuthMessage(res.error, true);
       } else {
         hideAuthMessage();
       }

@@ -3,7 +3,6 @@
 
   const THEME_KEYS = ['leyeco_theme', 'theme'];
   const CURRENT_USER_KEY = 'leyeco_current_user';
-  const ACCOUNTS_STORAGE_KEY = 'leyeco_accounts_v1';
   const CHANGE_REQUESTS_KEY = 'leyeco_sig_change_requests_v1';
   const USERS_SIG_KEY = 'leyeco_users_signatures';
   const AVATARS_STORAGE_KEY = 'leyeco_avatars_v1';
@@ -354,7 +353,10 @@
           }
           localStorage.removeItem(CURRENT_USER_KEY);
           localStorage.removeItem('leyeco_firebase_session_v1');
-          window.location.replace('../auth/index.html?auth=required');
+          const nextParam = (window.location.pathname || '').startsWith('/html/')
+            ? `&next=${encodeURIComponent(window.location.pathname + (window.location.search || ''))}`
+            : '';
+          window.location.replace(`../auth/index.html?auth=required${nextParam}`);
           return;
         }
       }
@@ -365,7 +367,10 @@
     if (!cachedUser) {
       localStorage.removeItem(CURRENT_USER_KEY);
       localStorage.removeItem('leyeco_firebase_session_v1');
-      window.location.replace('../auth/index.html?auth=required');
+      const nextParam = (window.location.pathname || '').startsWith('/html/')
+        ? `&next=${encodeURIComponent(window.location.pathname + (window.location.search || ''))}`
+        : '';
+      window.location.replace(`../auth/index.html?auth=required${nextParam}`);
       return;
     }
 
@@ -584,17 +589,48 @@
       }
     }
 
+    const normalizeRoleAlias = (val) => {
+      const r = String(val || '').trim().toLowerCase();
+      if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
+      if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') {
+        return 'canvasing';
+      }
+      if (r === 'requester' || r === 'requestor') return 'requestor';
+      return r;
+    };
+
+    let primaryRole = '';
+    let secondaryRole = '';
+
     if (cachedUser) {
-      const currentRole = (cachedUser.role || '').toLowerCase();
-      const expectedRole = defaultRole.toLowerCase();
-      if (!approverRole || currentRole === expectedRole || currentRole === 'requester' || currentRole === 'requestor') {
+      const currentNorm = normalizeRoleAlias(cachedUser.role || '');
+      const secNorm = normalizeRoleAlias(cachedUser.secondary_role || cachedUser.secondaryRole || '');
+      const expectedNorm = normalizeRoleAlias(defaultRole);
+      const rawPrimary = String(cachedUser.role || '').trim();
+      const rawSecondary = String(cachedUser.secondary_role || cachedUser.secondaryRole || '').trim();
+      if (rawPrimary) {
+        primaryRole = rawPrimary;
+      }
+      if (rawSecondary && secNorm && secNorm !== normalizeRoleAlias(primaryRole || defaultRole)) {
+        secondaryRole = rawSecondary;
+      }
+      if (
+        !approverRole ||
+        currentNorm === expectedNorm ||
+        (secNorm && secNorm === expectedNorm) ||
+        currentNorm === 'requestor' ||
+        currentNorm === 'admin' ||
+        currentNorm === 'super_admin'
+      ) {
         name = cachedUser.full_name || cachedUser.name || name;
         department = cachedUser.department || department;
         email = cachedUser.email || email;
         gender = cachedUser.gender || gender;
-        if (cachedUser.role) {
+        if (cachedUser.role && (!approverRole || currentNorm === expectedNorm)) {
           role = cachedUser.role;
         }
+      } else if (cachedUser.department) {
+        department = cachedUser.department;
       }
     }
 
@@ -603,6 +639,9 @@
       specimenSignature = sigState.specimenSignature || null;
       registeredAt = sigState.registeredAt || null;
       if (!email && sigState.email) email = sigState.email;
+      if ((!department || department === 'LEYECO III' || department === 'Administration') && sigState.department) {
+        department = sigState.department;
+      }
       if (sigState.fullName && (!cachedUser || sigState.email === String(cachedUser.email || '').toLowerCase())) {
         name = sigState.fullName;
       }
@@ -610,22 +649,6 @@
       const profile = global.LeyecoRequisitionStore.getProfile(approverRole);
       specimenSignature = profile && !profile.simulateFirstLogin ? profile.specimenSignature : null;
       registeredAt = profile?.registeredAt || null;
-    }
-
-    if (!gender) {
-      try {
-        const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || '[]');
-        const hit = accounts.find(
-          (a) =>
-            (email && (a.email || '').toLowerCase() === email.toLowerCase()) ||
-            ((a.role || '').toLowerCase() === String(role).toLowerCase() &&
-              (a.full_name || '').toLowerCase() === String(name).toLowerCase())
-        );
-        if (hit?.gender) gender = hit.gender;
-        if (!email && hit?.email) email = hit.email;
-      } catch (e) {
-        // ignore
-      }
     }
 
     if (gender !== 'female' && gender !== 'male') {
@@ -645,6 +668,8 @@
     return {
       name,
       role,
+      primaryRole: primaryRole || role,
+      secondaryRole,
       department,
       email,
       gender,
@@ -987,33 +1012,28 @@
   function enhanceFloatingToastElement(el) {
     if (!el || el.dataset.toastEnhanced) return;
     el.dataset.toastEnhanced = '1';
-    el.setAttribute('title', 'Click to dismiss');
-    if (document.body && el.parentElement !== document.body) {
-      document.body.appendChild(el);
-    }
 
-    const scheduleAutoDismiss = () => {
-      const prev = floatingToastTimers.get(el);
-      if (prev) clearTimeout(prev);
+    const forwardToTopHeadsUp = () => {
       if (el.classList.contains('hidden')) return;
-      const isError = el.classList.contains('error');
-      const delayMs = isError ? 6000 : 4200;
-      const tid = setTimeout(() => {
-        el.classList.add('hidden');
-      }, delayMs);
-      floatingToastTimers.set(el, tid);
-    };
-
-    el.addEventListener('click', () => {
-      const prev = floatingToastTimers.get(el);
-      if (prev) clearTimeout(prev);
+      const msg = String(el.textContent || '').trim();
       el.classList.add('hidden');
-    });
+      if (!msg) return;
+      const isError = el.classList.contains('error');
+      const isSuccess = el.classList.contains('success');
+      showHeadsUpNotification({
+        title: isError ? 'Action Required' : 'LEYECO III Notification',
+        message: msg,
+        type: isError ? 'error' : isSuccess ? 'success' : 'info',
+        durationMs: isError ? 5800 : 4500,
+        playSound: false,
+        notifyDevice: !isError,
+      });
+    };
 
     if (typeof MutationObserver === 'function') {
       const obs = new MutationObserver(() => {
         if (!el.classList.contains('hidden')) {
-          scheduleAutoDismiss();
+          forwardToTopHeadsUp();
         }
       });
       obs.observe(el, {
@@ -1026,7 +1046,7 @@
     }
 
     if (!el.classList.contains('hidden')) {
-      scheduleAutoDismiss();
+      forwardToTopHeadsUp();
     }
   }
 
@@ -1557,8 +1577,23 @@
       }
     });
 
-    document.getElementById('confirmGlobalDeleteBtn')?.addEventListener('click', async () => {
+    document.getElementById('confirmGlobalDeleteBtn')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
+      if (btn && btn.disabled) return;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Deleting...';
+      }
       const identity = resolveUserIdentity();
+      let targetEmail = '';
+      let targetUid = '';
+      try {
+        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
+        targetEmail = String(current?.email || identity.email || '').trim().toLowerCase();
+        targetUid = String(current?.uid || '').trim();
+      } catch (err) {
+        targetEmail = String(identity.email || '').trim().toLowerCase();
+      }
 
       try {
         await window.LeyecoData.fetch('auth/profile', {
@@ -1591,14 +1626,51 @@
       }
 
       try {
-        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-        const targetEmail = (current?.email || identity.email || '').toLowerCase();
-        if (targetEmail) {
-          const accounts = JSON.parse(localStorage.getItem(ACCOUNTS_STORAGE_KEY) || '[]');
-          const filtered = accounts.filter(
-            (a) => (a.email || '').toLowerCase() !== targetEmail
-          );
-          localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(filtered));
+        if (targetEmail || targetUid) {
+          localStorage.removeItem('leyeco_accounts_v1');
+
+          const userSigs = JSON.parse(localStorage.getItem('leyeco_user_signatures_v1') || '{}');
+          Object.keys(userSigs).forEach((k) => {
+            const entry = userSigs[k];
+            const kLower = String(k || '').trim().toLowerCase();
+            const eEmail = String(entry?.email || '').trim().toLowerCase();
+            const eUid = String(entry?.uid || '').trim();
+            if (
+              (targetEmail && (kLower === targetEmail || eEmail === targetEmail)) ||
+              (targetUid && (k === targetUid || eUid === targetUid))
+            ) {
+              delete userSigs[k];
+            }
+          });
+          localStorage.setItem('leyeco_user_signatures_v1', JSON.stringify(userSigs));
+
+          const mirror = JSON.parse(localStorage.getItem('leyeco_firebase_mirror_v1') || 'null');
+          if (mirror && typeof mirror === 'object') {
+            if (Array.isArray(mirror.users)) {
+              mirror.users = mirror.users.filter(
+                (u) =>
+                  (!targetEmail || String(u?.email || '').trim().toLowerCase() !== targetEmail) &&
+                  (!targetUid || String(u?.uid || '').trim() !== targetUid)
+              );
+            }
+            if (Array.isArray(mirror.login_history) && targetEmail) {
+              mirror.login_history = mirror.login_history.filter(
+                (h) => String(h?.email || '').trim().toLowerCase() !== targetEmail
+              );
+            }
+            if (mirror.user_signatures && typeof mirror.user_signatures === 'object') {
+              Object.keys(mirror.user_signatures).forEach((k) => {
+                const entry = mirror.user_signatures[k];
+                if (
+                  (targetEmail && (k.toLowerCase() === targetEmail || String(entry?.email || '').toLowerCase() === targetEmail)) ||
+                  (targetUid && (k === targetUid || String(entry?.uid || '') === targetUid))
+                ) {
+                  delete mirror.user_signatures[k];
+                }
+              });
+            }
+            localStorage.setItem('leyeco_firebase_mirror_v1', JSON.stringify(mirror));
+          }
         }
       } catch (err) {
         // ignore
@@ -1946,6 +2018,11 @@
     document.getElementById('openSigChangeModalBtn')?.click();
   }
 
+  function formatDisplayDeptLabel(dept) {
+    const clean = String(dept || '').replace(/\s*\/\s*Internal Audit\b/gi, '').trim();
+    return clean;
+  }
+
   function refreshTopbarIdentity() {
     const identity = resolveUserIdentity();
     const pillBtn = document.getElementById('userPillBtn');
@@ -1953,16 +2030,32 @@
     const popoverAvatar = document.getElementById('popoverAvatarCircle');
     const popName = document.getElementById('popoverUserName');
     const popRole = document.getElementById('popoverUserRole');
+    const popSecondaryRole = document.getElementById('popoverUserSecondaryRole');
+    const popDept = document.getElementById('popoverUserDept');
 
-    const displayRole = formatDisplayRole(identity.role);
+    const displayPrimaryRole = formatDisplayRole(identity.primaryRole || identity.role);
+    const displaySecondaryRole = identity.secondaryRole ? formatDisplayRole(identity.secondaryRole) : '';
+    const displayDept = formatDisplayDeptLabel(identity.department);
+    const combinedRolesLabel = displaySecondaryRole
+      ? `${displayPrimaryRole} / ${displaySecondaryRole}`
+      : displayPrimaryRole;
+
     if (pillBtn) {
-      pillBtn.setAttribute('aria-label', `${identity.name} (${displayRole})`);
+      pillBtn.setAttribute('aria-label', `${identity.name} (${combinedRolesLabel}${displayDept ? ` • ${displayDept}` : ''})`);
       pillBtn.removeAttribute('title');
     }
     if (topbarAvatar) topbarAvatar.innerHTML = renderAvatarInner(identity, 22);
     if (popoverAvatar) popoverAvatar.innerHTML = renderAvatarInner(identity, 42);
     if (popName) popName.textContent = identity.name;
-    if (popRole) popRole.textContent = displayRole;
+    if (popRole) popRole.textContent = displayPrimaryRole;
+    if (popSecondaryRole) {
+      popSecondaryRole.textContent = displaySecondaryRole;
+      popSecondaryRole.classList.toggle('hidden', !displaySecondaryRole);
+    }
+    if (popDept) {
+      popDept.textContent = displayDept;
+      popDept.classList.toggle('hidden', !displayDept);
+    }
   }
 
   const PENDING_NAV_KEY = 'leyeco_pending_nav';
@@ -1973,10 +2066,28 @@
     }
     try {
       const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-      if (!roleKey) return list;
-      const norm = String(roleKey).toLowerCase();
+      const cur = readCachedSessionUser() || {};
+      const curUid = String(cur.uid || '').trim();
+      const curEmail = String(cur.email || '').trim().toLowerCase();
+      const norm = String(roleKey || '').toLowerCase();
       return list.filter((n) => {
+        if (!n) return false;
+        const nUid = String(n.targetUid || '').trim();
+        const nEmail = String(n.targetEmail || '').trim().toLowerCase();
+        const nRef = String(n.ref || '').trim().toLowerCase();
         const t = String(n.targetRole || 'All').toLowerCase();
+        const title = String(n.title || '').toLowerCase();
+        if (nUid) {
+          if (!(curUid && nUid === curUid) && !(curEmail && (nEmail === curEmail || nRef === curEmail))) return false;
+          return true;
+        }
+        if (nEmail) {
+          return Boolean(curEmail && nEmail === curEmail);
+        }
+        if (t === 'user' || title.includes('account activated') || title.includes('account approved')) {
+          return Boolean(curEmail && nRef && nRef === curEmail);
+        }
+        if (!roleKey) return true;
         if (t === 'all' || t === norm) return true;
         if (norm.includes('bac') && t.includes('bac')) return true;
         if (norm === 'warehouse section head' && t === 'warehouse section head') return true;
@@ -2059,9 +2170,26 @@
       return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
 
+    if (title.includes('account activated') || (target === 'user' && title.includes('account'))) {
+      const cached = readCachedSessionUser();
+      const home = cached?.role ? global.LeyecoData?.roleRedirect?.(cached.role) : '';
+      if (home) {
+        return { pagePath: String(home).replace(/^\.\.\//, ''), view: '', ref };
+      }
+      return { pagePath: 'requestor/dashboard.html', view: '', ref };
+    }
+
     if (target === 'admin' || title.includes('signature change') || title.includes('registration')) {
       if (title.includes('registration') || title.includes('account')) {
         return { pagePath: 'admin/dashboard.html', view: 'approvals', ref };
+      }
+      if (
+        type === 'requisition' ||
+        ref.toUpperCase().startsWith('RF-') ||
+        title.includes('requisition') ||
+        (type === 'warning' && ref.toUpperCase().startsWith('RF-'))
+      ) {
+        return { pagePath: 'admin/dashboard.html', view: 'requisitions', ref };
       }
       return { pagePath: 'admin/dashboard.html', view: 'sig-requests', ref };
     }
@@ -2082,7 +2210,7 @@
       return { pagePath: 'approvals/general_manager.html', view: 'awaiting', ref };
     }
 
-    if (target === 'requestor') {
+    if (target === 'requestor' || target === 'user') {
       if (title.includes('disapproved') || title.includes('returned')) {
         return { pagePath: 'requestor/dashboard.html', view: 'returned', ref };
       }
@@ -2186,7 +2314,6 @@
     section.innerHTML = `
       <div class="panel-head">
         <div>
-          <span class="eyebrow">Viewed &amp; Archived Alerts</span>
           <h2>Notification History</h2>
           <span class="panel-hint">Previously read or navigated notifications for this workspace role</span>
         </div>
@@ -2270,7 +2397,6 @@
           <div class="notif-history-card">
             <div class="notif-history-main">
               <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
-                <span class="notif-type-badge">${escapeHtml(n.type || 'info')}</span>
                 <strong>${escapeHtml(formatDisplayNotifText(n.title))}</strong>
               </div>
               <p>${escapeHtml(formatDisplayNotifText(n.message))}</p>
@@ -2363,7 +2489,7 @@
     if (swRegistrationPromise) return swRegistrationPromise;
     if (!('serviceWorker' in navigator)) return Promise.resolve(null);
     swRegistrationPromise = navigator.serviceWorker
-      .register('/sw.js')
+      .register('/sw.js', { scope: '/' })
       .catch(() => null);
     return swRegistrationPromise;
   }
@@ -2416,13 +2542,6 @@
           // ignore
         }
       });
-
-      try {
-        const localAccounts = JSON.parse(localStorage.getItem('leyeco_accounts_v1') || '[]');
-        scanUserList(localAccounts);
-      } catch (e) {
-        // ignore
-      }
 
       ['leyeco_current_user', 'leyeco_current_user_v1'].forEach((key) => {
         try {
@@ -2749,7 +2868,7 @@
       <div class="leyeco-headsup-body">
         <div class="leyeco-headsup-meta">
           <span>LEYECO III${ref ? ` · ${escapeHtml(ref)}` : ''}</span>
-          <span>Just now</span>
+          <span>now</span>
         </div>
         <div class="leyeco-headsup-title">${escapeHtml(cleanTitle)}</div>
         <div class="leyeco-headsup-msg">${escapeHtml(cleanMsg)}</div>
@@ -3195,7 +3314,11 @@
             </div>
 
             <strong id="popoverUserName">${escapeHtml(identity.name)}</strong>
-            <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.role))}</span>
+            <div class="popover-roles-stack">
+              <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.primaryRole || identity.role))}</span>
+              <span class="popover-role-badge popover-role-badge-secondary${identity.secondaryRole ? '' : ' hidden'}" id="popoverUserSecondaryRole">${escapeHtml(identity.secondaryRole ? formatDisplayRole(identity.secondaryRole) : '')}</span>
+            </div>
+            <span class="popover-dept-text${formatDisplayDeptLabel(identity.department) ? '' : ' hidden'}" id="popoverUserDept">${escapeHtml(formatDisplayDeptLabel(identity.department))}</span>
           </div>
 
           <div class="popover-actions">
@@ -3635,10 +3758,14 @@
     renderTopbarNotifications();
   });
 
-  window.addEventListener('leyeco:store-synced', () => {
+  const refreshPopoverState = () => {
     refreshTopbarIdentity();
     renderTopbarNotifications();
-  });
+  };
+
+  window.addEventListener('leyeco:store-synced', refreshPopoverState);
+  window.addEventListener('leyeco:user-updated', refreshPopoverState);
+  window.addEventListener('leyeco:firebase-auth-changed', refreshPopoverState);
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initTopbarUserPopover);

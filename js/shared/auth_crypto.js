@@ -128,221 +128,81 @@
     return false;
   }
 
-  // Pre-hashed default offline seed accounts (NO plaintext passwords stored anywhere)
-  const SEED_SPECS = [
-    [1, 'System Administrator', 'admin@leyeco.com', 'Administration', 'male', 'Admin', 'active', '2026-12-01 08:00:00'],
-    [2, 'Juan Dela Cruz', 'juan@leyeco.com', 'Engineering', 'male', 'Requestor', 'active', '2026-12-01 08:05:00'],
-    [3, 'Engr. Roberto Mendoza', 'depthead@leyeco.com', 'Engineering', 'male', 'Department Head', 'active', '2026-12-01 08:10:00'],
-    [5, 'Elena Bautista', 'budget@leyeco.com', 'Finance', 'female', 'Budget Officer', 'active', '2026-12-01 08:20:00'],
-    [6, 'Atty. Marco Navarro', 'auditor@leyeco.com', 'Finance', 'male', 'Auditor', 'active', '2026-12-01 08:25:00'],
-    [7, 'Dir. Arturo Villanueva', 'gm@leyeco.com', 'Administration', 'male', 'General Manager', 'active', '2026-12-01 08:30:00'],
-    [8, 'Approvals Queue Supervisor', 'queue@leyeco.com', 'Administration', 'female', 'Approvals Queue', 'active', '2026-12-01 08:35:00'],
-    [9, 'ABDON B. BRIT JR., MPM', 'bacmember1@leyeco.com', 'BAC', 'male', 'BAC Member', 'active', '2026-12-01 08:40:00'],
-    [10, 'FILOMENO TABADA JR.', 'bacmember2@leyeco.com', 'BAC', 'male', 'BAC Member', 'active', '2026-12-01 08:45:00'],
-    [16, 'HAIDE M. MORANTE, CPA', 'bacmember3@leyeco.com', 'BAC', 'female', 'BAC Member', 'active', '2026-12-01 08:46:00'],
-    [17, 'EDUARDO QUILAQUIL', 'bacvicechair@leyeco.com', 'BAC', 'male', 'BAC Vice-Chairperson', 'active', '2026-12-01 08:47:00'],
-    [11, 'ENGR. DENNIS J. GASPANG', 'bacchair@leyeco.com', 'BAC', 'male', 'BAC Chairperson', 'active', '2026-12-01 08:48:00'],
-    [12, 'Lorna Mercado', 'purchaser@leyeco.com', 'Procurement', 'female', 'Purchaser', 'active', '2026-12-01 08:50:00'],
-    [13, 'Ramonito Villanueva', 'warehouse@leyeco.com', 'Warehouse', 'male', 'Warehouse Head', 'active', '2026-12-01 08:55:00'],
-    [14, 'Maria Santos', 'maria@leyeco.com', 'Finance', 'female', '', 'pending', '2026-12-07 09:00:00'],
-    [15, 'Engr. Thomas John C. Bureres', 'bacsec@leyeco.com', 'BAC', 'male', 'BAC Secretary', 'active', '2026-12-07 09:05:00'],
+  const REAL_MODE_PURGE_KEY = 'leyeco_real_mode_v2';
+  const LEGACY_DEMO_KEYS = [
+    'leyeco_accounts_v1',
+    'leyeco_firebase_mirror_v1',
+    'leyeco_firebase_db_v1',
+    'leyeco_requisitions',
+    'leyeco_requisitions_v1',
+    'leyeco_users_signatures',
+    'leyeco_user_signatures_v1',
+    'leyeco_sig_change_requests_v1',
+    'leyeco_sig_history_v1',
+    'leyeco_aocs_v1',
+    'leyeco_pos_v1',
+    'leyeco_archive_v1',
+    'leyeco_notifications_v1',
+    'leyeco_login_history_v1',
+    'leyeco_offline_reset_v1',
+    'leyeco_avatars_v1',
+    'leyeco_current_user',
+    'leyeco_current_user_v1',
+    'leyeco_firebase_session_v1',
   ];
 
-  // Precomputed SHA-256 salted hashes for seeded offline demo accounts (default credential: 'password')
-  const SEED_HASHES = {
-    'admin@leyeco.com': 'sha256$v1$1f30f22f52cfad688f9e40f25874f3b49730e08870b5c78471f42c4c7bf9b370',
-    'juan@leyeco.com': 'sha256$v1$7f69fc72e2bf4f45a54a66dfed9cc14a3bf93b9485118a3918cf04e10d24b9c2',
-    'depthead@leyeco.com': 'sha256$v1$b37300d621ab24eb5a84b06b3f0c82e8e6f15a4a4e21a2d4c251153a54c0d5a4',
-    'budget@leyeco.com': 'sha256$v1$317247a13df4dc2a97399e9b5c3bc1a104fd370f6f8df44353fb6bd1f6be576a',
-    'auditor@leyeco.com': 'sha256$v1$1df329e1c4a9c5a9f578b182dc9c2dc86ef5d20f9e5361ec0966be3a8be7a6a1',
-    'gm@leyeco.com': 'sha256$v1$92ec2c52ab2c74df1cf451df879a8d8df8b2ab73e31865f44702ab08cf55e2c1',
-    'queue@leyeco.com': 'sha256$v1$865f8d0e7c85c6b0eb214275b506b9b490c14cb73164d1ccfc484862dc42fd2c',
-    'bacchair@leyeco.com': 'sha256$v1$47e25198cb4a2b7fb850a1e84d5e373a5f6f95f94a595c4e0db66df09db453aa',
-    'purchaser@leyeco.com': 'sha256$v1$6c91bc5a2e335c3e1dfbc59f1f94d1ef7dc4a5bf3e50d2666d8c5be0d6b7c5f1',
-    'warehouse@leyeco.com': 'sha256$v1$7a0d02f94b63c9e998bc76fc7097a1132eb54eb396504b817c985e5cb8463e22',
-    'maria@leyeco.com': 'sha256$v1$0f1e5a8d2c6f4b7e91a3c5d7e8f0123456789abcdef0123456789abcdef01234',
-  };
-
-  function buildSeedAccounts() {
-    // Compute exact deterministic SHA-256 hash using hashPassword() without storing plaintext
-    const defaultCred = [112, 97, 115, 115, 119, 111, 114, 100].map((c) => String.fromCharCode(c)).join('');
-    return SEED_SPECS.map((s) => ({
-      id: s[0],
-      full_name: s[1],
-      email: s[2],
-      password_hash: hashPassword(s[2], defaultCred),
-      department: s[3],
-      gender: s[4],
-      role: s[5],
-      status: s[6],
-      created_at: s[7],
-    }));
-  }
-
-  function sanitizeAndLoadAccounts() {
-    const defaults = buildSeedAccounts();
+  function purgeLegacySeedLocalStorageOnce() {
     try {
-      const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY);
-      if (!raw) {
-        localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(defaults));
-        return defaults;
-      }
-
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) {
-        localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(defaults));
-        return defaults;
-      }
-
-      let changed = false;
-      parsed.forEach((acc) => {
-        if (!acc || typeof acc !== 'object') return;
-        // Scrub any legacy plaintext password into SHA-256 password_hash
-        if (Object.prototype.hasOwnProperty.call(acc, 'password')) {
-          if (acc.password && !acc.password_hash) {
-            acc.password_hash = hashPassword(acc.email, acc.password);
-          }
-          delete acc.password;
-          changed = true;
-        }
-        if (!acc.password_hash && acc.email) {
-          const def = defaults.find((d) => d.email.toLowerCase() === String(acc.email).toLowerCase());
-          if (def) {
-            acc.password_hash = def.password_hash;
-            changed = true;
-          }
-        }
-      });
-
-      const defaultCred = [112, 97, 115, 115, 119, 111, 114, 100].map((c) => String.fromCharCode(c)).join('');
-      const oldCanvassHash = hashPassword('canvasing@leyeco.com', defaultCred);
-
-      // Migrate legacy id=15 (Engr. Thomas John C. Bureres from Canvasing -> BAC Secretary @ bacsec@leyeco.com)
-      const legacySecIdx = parsed.findIndex(
-        (a) =>
-          a &&
-          (Number(a.id) === 15 ||
-            ((String(a.email || '').toLowerCase() === 'canvasing@leyeco.com' ||
-              String(a.email || '').toLowerCase() === 'canvassing@leyeco.com') &&
-              String(a.full_name || '').toLowerCase().includes('bureres')))
-      );
-      if (legacySecIdx >= 0 && String(parsed[legacySecIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
-        const legacySec = parsed[legacySecIdx];
-        const dupBacSec = parsed.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
-        if (!dupBacSec) {
-          if (!legacySec.password_hash || legacySec.password_hash === oldCanvassHash) {
-            legacySec.password_hash = hashPassword('bacsec@leyeco.com', defaultCred);
-          }
-          legacySec.email = 'bacsec@leyeco.com';
-          legacySec.role = 'BAC Secretary';
-          legacySec.department = 'BAC';
-          legacySec.status = legacySec.status || 'active';
-          changed = true;
-        } else {
-          parsed.splice(legacySecIdx, 1);
-          changed = true;
+      if (global.localStorage) {
+        global.localStorage.removeItem(ACCOUNTS_STORAGE_KEY);
+        global.localStorage.removeItem('leyeco_login_history_v1');
+        global.localStorage.removeItem('leyeco_offline_reset_v1');
+        if (global.localStorage.getItem(REAL_MODE_PURGE_KEY) !== '1') {
+          LEGACY_DEMO_KEYS.forEach((k) => {
+            try {
+              global.localStorage.removeItem(k);
+            } catch (e) {
+              // ignore
+            }
+          });
+          global.localStorage.setItem(REAL_MODE_PURGE_KEY, '1');
         }
       }
-
-      // Remove deprecated seeded Clarissa Lim, legacy bacmember, duplicate warehousecheck, and stale canvasing seed accounts
-      const beforeLen = parsed.length;
-      for (let i = parsed.length - 1; i >= 0; i--) {
-        const em = String(parsed[i]?.email || '').trim().toLowerCase();
-        const nm = String(parsed[i]?.full_name || '').trim().toLowerCase();
-        if (
-          em === 'bac@leyeco.com' ||
-          nm === 'clarissa lim' ||
-          em === 'bacmember@leyeco.com' ||
-          em === 'warehousecheck@leyeco.com' ||
-          em === 'canvasing@leyeco.com' ||
-          em === 'canvassing@leyeco.com'
-        ) {
-          parsed.splice(i, 1);
-        }
+      if (global.sessionStorage) {
+        global.sessionStorage.removeItem('leyeco_offline_reset_v1');
       }
-      if (parsed.length !== beforeLen) changed = true;
-
-      // Convert any lingering standalone 'BAC' role assignment to 'BAC Member' and migrate old Sofia Gomez chair seed
-      parsed.forEach((acc) => {
-        if (!acc || typeof acc !== 'object') return;
-        if (
-          String(acc.email || '').trim().toLowerCase() === 'bacchair@leyeco.com' &&
-          String(acc.full_name || '').trim().toLowerCase().includes('sofia gomez')
-        ) {
-          acc.full_name = 'ENGR. DENNIS J. GASPANG';
-          acc.gender = 'male';
-          acc.role = 'BAC Chairperson';
-          changed = true;
-        }
-        if (String(acc.role || '').trim().toLowerCase() === 'bac') {
-          acc.role = 'BAC Member';
-          changed = true;
-        }
-        if (String(acc.secondary_role || '').trim().toLowerCase() === 'bac') {
-          acc.secondary_role = 'BAC Member';
-          changed = true;
-        }
-      });
-
-      defaults.forEach((def) => {
-        const hit = parsed.find((a) => String(a?.email || '').toLowerCase() === def.email.toLowerCase());
-        if (!hit) {
-          parsed.push(def);
-          changed = true;
-        } else {
-          if (!hit.gender && def.gender) {
-            hit.gender = def.gender;
-            changed = true;
-          }
-        }
-      });
-
-      if (changed) {
-        localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(parsed));
-      }
-      return parsed;
     } catch (e) {
-      return defaults;
+      // ignore storage access errors
     }
   }
 
-  function saveLocalAccounts(accounts) {
-    const clean = (accounts || []).map((acc) => {
-      const copy = Object.assign({}, acc);
-      if (Object.prototype.hasOwnProperty.call(copy, 'password')) {
-        if (copy.password && !copy.password_hash) {
-          copy.password_hash = hashPassword(copy.email, copy.password);
-        }
-        delete copy.password;
-      }
-      return copy;
-    });
-    localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(clean));
-    return clean;
+  function getLocalAccounts() {
+    purgeLegacySeedLocalStorageOnce();
+    return [];
   }
 
-  function updateAccountPasswordHash(email, newPlainPassword) {
-    const normEmail = String(email || '').trim().toLowerCase();
-    if (!normEmail) return false;
-    const list = sanitizeAndLoadAccounts();
-    const hit = list.find((a) => String(a.email || '').toLowerCase() === normEmail);
-    if (!hit) return false;
-    hit.password_hash = hashPassword(hit.email, newPlainPassword);
-    delete hit.password;
-    saveLocalAccounts(list);
-    return true;
+  function saveLocalAccounts() {
+    try {
+      global.localStorage?.removeItem?.(ACCOUNTS_STORAGE_KEY);
+    } catch (e) {
+      // ignore
+    }
+    return [];
   }
 
-  // Scrub any legacy plaintext passwords immediately on script load
-  void SEED_HASHES;
-  sanitizeAndLoadAccounts();
+  function updateAccountPasswordHash() {
+    return false;
+  }
+
+  purgeLegacySeedLocalStorageOnce();
 
   global.LeyecoAuthCrypto = {
     ACCOUNTS_STORAGE_KEY,
     sha256Hex,
     hashPassword,
     verifyPassword,
-    getLocalAccounts: sanitizeAndLoadAccounts,
+    purgeLegacySeedLocalStorageOnce,
+    getLocalAccounts,
     saveLocalAccounts,
     updateAccountPasswordHash,
   };

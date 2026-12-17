@@ -863,6 +863,7 @@ service cloud.firestore {
         );
       allow delete: if isVerifiedUser() && isValidId(notifId) && (
         isAdmin() ||
+        (existing().targetUid == request.auth.uid && !hasStaffProfile()) ||
         (isActiveStaff() && existing().read == true && (
           existing().targetUid == request.auth.uid ||
           matchesApproverRoleKey(existing().targetRole) ||
@@ -1019,8 +1020,11 @@ service cloud.firestore {
           'email', 'fullName', 'role', 'roleKey', 'department',
           'specimenSignature', 'registeredAt', 'updatedAt'
         ]);
-      // Admin-only delete prevents active staff from bypassing Admin-approved signature changes via delete+create.
-      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin();
+      // Admin can delete any signature; owner can delete their own only after deleting users/{uid} (prevents active staff from bypassing Admin-approved signature changes).
+      allow delete: if isVerifiedUser() && isValidId(uid) && (
+        isAdmin() ||
+        (isOwner(uid) && !hasStaffProfile())
+      );
     }
   }
 }

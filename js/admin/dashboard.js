@@ -27,118 +27,6 @@ const SECONDARY_ROLES = [
   'BAC Secretary'
 ];
 
-const ACCOUNTS_STORAGE_KEY = 'leyeco_accounts_v1';
-
-const DEFAULT_LOCAL_ACCOUNTS = [
-  { id: 1, full_name: 'System Administrator', email: 'admin@leyeco.com', department: 'Administration', gender: 'male', role: 'Admin', status: 'active', created_at: '2026-12-01 08:00:00' },
-  { id: 2, full_name: 'Juan Dela Cruz', email: 'juan@leyeco.com', department: 'Engineering', gender: 'male', role: 'Requestor', status: 'active', created_at: '2026-12-01 08:05:00' },
-  { id: 3, full_name: 'Engr. Roberto Mendoza', email: 'depthead@leyeco.com', department: 'Engineering', gender: 'male', role: 'Department Head', status: 'active', created_at: '2026-12-01 08:10:00' },
-  { id: 5, full_name: 'Elena Bautista', email: 'budget@leyeco.com', department: 'Finance', gender: 'female', role: 'Budget Officer', status: 'active', created_at: '2026-12-01 08:20:00' },
-  { id: 6, full_name: 'Atty. Marco Navarro', email: 'auditor@leyeco.com', department: 'Finance', gender: 'male', role: 'Auditor', status: 'active', created_at: '2026-12-01 08:25:00' },
-  { id: 7, full_name: 'Dir. Arturo Villanueva', email: 'gm@leyeco.com', department: 'Administration', gender: 'male', role: 'General Manager', status: 'active', created_at: '2026-12-01 08:30:00' },
-  { id: 8, full_name: 'Approvals Queue Supervisor', email: 'queue@leyeco.com', department: 'Administration', gender: 'female', role: 'Approvals Queue', status: 'active', created_at: '2026-12-01 08:35:00' },
-  { id: 9, full_name: 'ABDON B. BRIT JR., MPM', email: 'bacmember1@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:40:00' },
-  { id: 10, full_name: 'FILOMENO TABADA JR.', email: 'bacmember2@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:45:00' },
-  { id: 16, full_name: 'HAIDE M. MORANTE, CPA', email: 'bacmember3@leyeco.com', department: 'BAC', gender: 'female', role: 'BAC Member', status: 'active', created_at: '2026-12-01 08:46:00' },
-  { id: 11, full_name: 'ENGR. DENNIS J. GASPANG', email: 'bacchair@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Chairperson', status: 'active', created_at: '2026-12-01 08:48:00' },
-  { id: 12, full_name: 'Lorna Mercado', email: 'purchaser@leyeco.com', department: 'Procurement', gender: 'female', role: 'Purchaser', status: 'active', created_at: '2026-12-01 08:50:00' },
-  { id: 13, full_name: 'Ramonito Villanueva', email: 'warehouse@leyeco.com', department: 'Warehouse', gender: 'male', role: 'Warehouse Head', status: 'active', created_at: '2026-12-01 08:55:00' },
-  { id: 14, full_name: 'Maria Santos', email: 'maria@leyeco.com', department: 'Finance', gender: 'female', role: '', status: 'pending', created_at: '2026-12-07 09:00:00' },
-  { id: 15, full_name: 'Engr. Thomas John C. Bureres', email: 'bacsec@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Secretary', status: 'active', created_at: '2026-12-07 09:05:00' },
-  { id: 17, full_name: 'EDUARDO QUILAQUIL', email: 'bacvicechair@leyeco.com', department: 'BAC', gender: 'male', role: 'BAC Vice-Chairperson', status: 'active', created_at: '2026-12-01 08:47:00' }
-];
-
-function getLocalAccountDirectory() {
-  try {
-    const raw = localStorage.getItem(ACCOUNTS_STORAGE_KEY);
-    if (!raw) {
-      localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(DEFAULT_LOCAL_ACCOUNTS));
-      return DEFAULT_LOCAL_ACCOUNTS;
-    }
-    const parsed = JSON.parse(raw);
-    let changed = false;
-    parsed.forEach((acc) => {
-      if (acc && Object.prototype.hasOwnProperty.call(acc, 'password')) {
-        delete acc.password;
-        changed = true;
-      }
-    });
-    const legacySecIdx = parsed.findIndex(
-      (a) =>
-        a &&
-        (Number(a.id) === 15 ||
-          ((String(a.email || '').toLowerCase() === 'canvasing@leyeco.com' ||
-            String(a.email || '').toLowerCase() === 'canvassing@leyeco.com') &&
-            String(a.full_name || '').toLowerCase().includes('bureres')))
-    );
-    if (legacySecIdx >= 0 && String(parsed[legacySecIdx].email || '').toLowerCase() !== 'bacsec@leyeco.com') {
-      const legacySec = parsed[legacySecIdx];
-      const dup = parsed.find((a) => String(a?.email || '').toLowerCase() === 'bacsec@leyeco.com');
-      if (!dup) {
-        legacySec.email = 'bacsec@leyeco.com';
-        legacySec.role = 'BAC Secretary';
-        legacySec.department = 'BAC';
-        legacySec.status = legacySec.status || 'active';
-        changed = true;
-      } else {
-        parsed.splice(legacySecIdx, 1);
-        changed = true;
-      }
-    }
-    for (let i = parsed.length - 1; i >= 0; i--) {
-      const em = String(parsed[i]?.email || '').toLowerCase();
-      const nm = String(parsed[i]?.full_name || '').toLowerCase();
-      if (
-        em === 'bac@leyeco.com' ||
-        nm === 'clarissa lim' ||
-        em === 'bacmember@leyeco.com' ||
-        em === 'warehousecheck@leyeco.com' ||
-        em === 'canvasing@leyeco.com' ||
-        em === 'canvassing@leyeco.com'
-      ) {
-        parsed.splice(i, 1);
-        changed = true;
-      } else {
-        if (em === 'bacchair@leyeco.com' && nm.includes('sofia gomez')) {
-          parsed[i].full_name = 'ENGR. DENNIS J. GASPANG';
-          parsed[i].gender = 'male';
-          parsed[i].role = 'BAC Chairperson';
-          changed = true;
-        }
-        if (String(parsed[i]?.role || '').trim().toLowerCase() === 'bac') {
-          parsed[i].role = 'BAC Member';
-          changed = true;
-        }
-      }
-    }
-    DEFAULT_LOCAL_ACCOUNTS.forEach((def) => {
-      const hit = parsed.find((a) => (a.email || '').toLowerCase() === def.email.toLowerCase());
-      if (!hit) {
-        parsed.push(def);
-        changed = true;
-      } else if (!hit.gender && def.gender) {
-        hit.gender = def.gender;
-        changed = true;
-      }
-    });
-    if (changed) localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(parsed));
-    return parsed;
-  } catch (e) {
-    return DEFAULT_LOCAL_ACCOUNTS;
-  }
-}
-
-function updateLocalAccount(userId, patch) {
-  const list = getLocalAccountDirectory();
-  const idx = list.findIndex((u) => Number(u.id) === Number(userId));
-  if (idx === -1) return false;
-  list[idx] = Object.assign({}, list[idx], patch);
-  localStorage.setItem(ACCOUNTS_STORAGE_KEY, JSON.stringify(list));
-  allUsers = list;
-  renderTables();
-  return true;
-}
-
 const adminBurgerBtn = document.getElementById('adminBurgerBtn');
 const refreshAdminViewBtn = document.getElementById('refreshAdminViewBtn');
 const adminHeaderEyebrow = document.getElementById('adminHeaderEyebrow');
@@ -155,6 +43,11 @@ const adminMessage = document.getElementById('adminMessage');
 const themeToggle = document.getElementById('themeToggle');
 
 let allUsers = [];
+let lastUsersSnapshot = '';
+let adminSseConnected = false;
+let adminSseInstance = null;
+let adminSseRetryTimer = null;
+let liveReloadDebounceTimer = null;
 
 function showBanner(msg, isError = false, opts = {}) {
   if (adminMessage) adminMessage.classList.add('hidden');
@@ -330,6 +223,27 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
+const syncedCloudUserKeys = new Set();
+
+function syncPendingCloudUsers(users) {
+  const sdk = window.LeyecoFirebaseSDK;
+  if (!sdk || !sdk.isSignedIn?.() || typeof sdk.adminUpdateUser !== 'function') return;
+  (Array.isArray(users) ? users : []).forEach((u) => {
+    if (!u?.needsCloudSync || !u.uid) return;
+    const syncKey = `${u.uid}|${u.status}|${u.role}|${u.secondary_role || ''}`;
+    if (syncedCloudUserKeys.has(syncKey)) return;
+    syncedCloudUserKeys.add(syncKey);
+    sdk.adminUpdateUser(u.uid, {
+      status: u.status,
+      role: u.role,
+      secondary_role: u.secondary_role || '',
+      email: u.email || '',
+    }).catch(() => {
+      syncedCloudUserKeys.delete(syncKey);
+    });
+  });
+}
+
 async function loadUsers() {
   try {
     const res = await window.LeyecoData.fetch('admin/get_users', {
@@ -340,31 +254,33 @@ async function loadUsers() {
     if (contentType.includes('application/json')) {
       const data = await res.json();
       if (res.status === 401 || res.status === 403) {
-        window.location.replace(data.redirect || '../auth/index.html?auth=required');
+        const nextParam = `&next=${encodeURIComponent(window.location.pathname + (window.location.search || ''))}`;
+        window.location.replace(data.redirect || `../auth/index.html?auth=required${nextParam}`);
         return;
       }
       if (!res.ok || !data.success) {
-        if (res.status >= 500) {
-          allUsers = getLocalAccountDirectory();
-          renderTables();
-          return;
-        }
+        allUsers = [];
+        renderTables();
         showBanner(data.error || 'Unable to load user directory.', true);
         return;
       }
       allUsers = data.users || [];
+      lastUsersSnapshot = JSON.stringify(allUsers);
       renderTables();
+      syncPendingCloudUsers(allUsers);
       return;
     }
-    allUsers = getLocalAccountDirectory();
+    allUsers = [];
     renderTables();
+    showBanner('Unable to load user directory from database.', true);
   } catch (err) {
-    allUsers = getLocalAccountDirectory();
+    allUsers = [];
     renderTables();
+    showBanner('Unable to connect to user directory.', true);
   }
 }
 
-async function postAccountAction(route, payload, localPatch, successMessage, failMessage) {
+async function postAccountAction(route, payload, _localPatch, successMessage, failMessage) {
   try {
     const res = await window.LeyecoData.fetch(route, {
       method: 'POST',
@@ -375,38 +291,31 @@ async function postAccountAction(route, payload, localPatch, successMessage, fai
     if (contentType.includes('application/json')) {
       const data = await res.json();
       if (res.status === 401 || res.status === 403) {
-        window.location.replace(data.redirect || '../auth/index.html?auth=required');
+        const nextParam = `&next=${encodeURIComponent(window.location.pathname + (window.location.search || ''))}`;
+        window.location.replace(data.redirect || `../auth/index.html?auth=required${nextParam}`);
         return;
       }
       if (!res.ok || !data.success) {
-        if (res.status >= 500 && updateLocalAccount(payload.user_id, localPatch)) {
-          showBanner(successMessage);
-          return;
-        }
         showBanner(data.error || failMessage, true);
         return;
       }
-      updateLocalAccount(payload.user_id, localPatch);
       showBanner(data.message || successMessage);
       await loadUsers();
       window.LeyecoRequisitionStore?.syncFromServer?.();
       return;
     }
-    if (updateLocalAccount(payload.user_id, localPatch)) {
-      showBanner(successMessage);
-      return;
-    }
     showBanner(failMessage, true);
   } catch (err) {
-    if (updateLocalAccount(payload.user_id, localPatch)) {
-      showBanner(successMessage);
-    } else {
-      showBanner(failMessage, true);
-    }
+    showBanner(failMessage, true);
   }
 }
 
+function findManagedUserById(userId) {
+  return allUsers.find((u) => String(u.id) === String(userId)) || null;
+}
+
 async function approveUser(userId) {
+  const targetUser = findManagedUserById(userId);
   const select = document.querySelector(`[data-role-select="${userId}"]`);
   const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
   const role = select ? select.value : '';
@@ -417,28 +326,89 @@ async function approveUser(userId) {
   }
   await postAccountAction(
     'admin/approve_user',
-    { user_id: userId, role, secondary_role: secondaryRole, status: 'active' },
+    {
+      user_id: userId,
+      email: targetUser?.email || '',
+      uid: targetUser?.uid || '',
+      role,
+      secondary_role: secondaryRole,
+      status: 'active',
+    },
     { role, secondary_role: secondaryRole, status: 'active' },
     `Account activated and assigned role: ${role}${secondaryRole ? ' + ' + secondaryRole : ''}.`,
     'Unable to approve account.'
   );
-  window.LeyecoRequisitionStore?.addNotification?.({
-    targetRole: role,
-    title: 'Account Activated',
-    message: `Administrator activated account and assigned role ${role}${secondaryRole ? ' + ' + secondaryRole : ''}.`,
-    type: 'info',
+}
+
+function openInPageActionModal({ title, subtitle, confirmLabel, confirmStyle, showReasonInput = false, defaultReason = '' }) {
+  return new Promise((resolve) => {
+    const existing = document.getElementById('adminDecisionModalBackdrop');
+    if (existing) existing.remove();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'adminDecisionModalBackdrop';
+    backdrop.style.cssText =
+      'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+    const card = document.createElement('div');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.style.cssText =
+      'width:100%;max-width:420px;background:var(--surface-solid,#ffffff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:16px;padding:20px;box-shadow:0 20px 50px rgba(15,23,42,0.28);';
+
+    card.innerHTML = `
+      <h3 style="margin:0 0 6px;font-size:1.05rem;">${escapeHtml(title)}</h3>
+      <p style="margin:0 0 14px;font-size:0.86rem;line-height:1.45;color:var(--text-muted,#475569);">${escapeHtml(subtitle)}</p>
+      ${showReasonInput ? `<input type="text" id="adminDecisionReasonInput" maxlength="300" placeholder="Reason for rejection (optional)..." value="${escapeHtml(defaultReason)}" style="width:100%;box-sizing:border-box;margin-bottom:14px;padding:10px 12px;border:1px solid var(--border,#cbd5e1);border-radius:10px;background:var(--surface,#fff);color:var(--text,#0f172a);font-size:0.88rem;" />` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button type="button" id="adminDecisionCancelBtn" class="secondary-btn">Cancel</button>
+        <button type="button" id="adminDecisionConfirmBtn" style="${confirmStyle}">${escapeHtml(confirmLabel)}</button>
+      </div>
+    `;
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+
+    const inputEl = card.querySelector('#adminDecisionReasonInput');
+    if (inputEl) setTimeout(() => inputEl.focus(), 40);
+
+    const cleanup = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+
+    card.querySelector('#adminDecisionCancelBtn')?.addEventListener('click', () => cleanup(null));
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) cleanup(null);
+    });
+    card.querySelector('#adminDecisionConfirmBtn')?.addEventListener('click', () => {
+      cleanup(showReasonInput ? String(inputEl?.value || '') : true);
+    });
   });
 }
 
 async function rejectUser(userId) {
-  const note = window.prompt(
-    'Reason for rejection (optional). It will be included in the email sent to the applicant:',
-    ''
-  );
-  if (note === null) return; // Admin cancelled
+  const targetUser = findManagedUserById(userId);
+  if (!targetUser) return;
+  const note = await openInPageActionModal({
+    title: 'Reject Registration?',
+    subtitle: `Reject ${targetUser.full_name || targetUser.email} (${targetUser.email})? They will receive an email update.`,
+    confirmLabel: 'Confirm Reject',
+    confirmStyle: 'padding:0.52rem 1rem;border:none;border-radius:999px;background:#dc2626;color:#fff;font-weight:700;font-size:0.82rem;cursor:pointer;',
+    showReasonInput: true,
+  });
+  if (note === null) return;
   await postAccountAction(
     'admin/approve_user',
-    { user_id: userId, status: 'rejected', note: note.trim() },
+    {
+      user_id: userId,
+      email: targetUser?.email || '',
+      uid: targetUser?.uid || '',
+      full_name: targetUser?.full_name || '',
+      department: targetUser?.department || '',
+      gender: targetUser?.gender || 'male',
+      status: 'rejected',
+      note: String(note || '').trim(),
+    },
     { status: 'rejected' },
     'Account status updated to rejected.',
     'Unable to reject account.'
@@ -446,6 +416,7 @@ async function rejectUser(userId) {
 }
 
 async function updateUserRole(userId) {
+  const targetUser = findManagedUserById(userId);
   const select = document.querySelector(`[data-role-select="${userId}"]`);
   const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
   const role = select ? select.value : '';
@@ -456,7 +427,13 @@ async function updateUserRole(userId) {
   }
   await postAccountAction(
     'admin/update_role',
-    { user_id: userId, role, secondary_role: secondaryRole },
+    {
+      user_id: userId,
+      email: targetUser?.email || '',
+      uid: targetUser?.uid || '',
+      role,
+      secondary_role: secondaryRole,
+    },
     { role, secondary_role: secondaryRole },
     `Updated assigned role to ${role}${secondaryRole ? ' + ' + secondaryRole : ''}.`,
     'Unable to save role update.'
@@ -464,9 +441,15 @@ async function updateUserRole(userId) {
 }
 
 async function toggleUserStatus(userId, nextStatus) {
+  const targetUser = findManagedUserById(userId);
   await postAccountAction(
     'admin/approve_user',
-    { user_id: userId, status: nextStatus },
+    {
+      user_id: userId,
+      email: targetUser?.email || '',
+      uid: targetUser?.uid || '',
+      status: nextStatus,
+    },
     { status: nextStatus },
     `Account status set to ${nextStatus}.`,
     'Unable to change account status.'
@@ -937,6 +920,7 @@ function applyAdminNotificationRoute(route) {
 window.addEventListener('leyeco:navigate', (e) => applyAdminNotificationRoute(e.detail));
 
 loadUsers().then(() => {
+  connectAdminLiveEvents();
   handleAdminEmailActionDeepLink();
 });
 loadLoginHistory();
@@ -974,11 +958,13 @@ async function handleAdminEmailActionDeepLink() {
           const roleSel = document.querySelector(`[data-role-select="${targetUser.id}"]`);
           if (roleSel && !roleSel.value) roleSel.value = targetUser.role || 'Requestor';
           const chosenRole = roleSel?.value || targetUser.role || 'Requestor';
-          if (
-            window.confirm(
-              `Approve & Activate account for ${targetUser.full_name} (${targetUser.email}) with role "${chosenRole}"?`
-            )
-          ) {
+          const confirmed = await openInPageActionModal({
+            title: 'Approve & Activate Account?',
+            subtitle: `Approve ${targetUser.full_name} (${targetUser.email}) with role "${chosenRole}"? An activation email will be sent immediately.`,
+            confirmLabel: 'Approve & Activate',
+            confirmStyle: 'padding:0.52rem 1rem;border:none;border-radius:999px;background:#16a34a;color:#fff;font-weight:700;font-size:0.82rem;cursor:pointer;',
+          });
+          if (confirmed) {
             await approveUser(targetUser.id);
           }
         } else if (emailAction === 'reject') {
@@ -996,9 +982,85 @@ async function handleAdminEmailActionDeepLink() {
   }
 }
 
-/* Live sync: decisions made from the emailed Approve / Reject links (or by another Admin)
-   appear here automatically without a manual refresh. */
-let lastUsersSnapshot = '';
+/* Live sync: Server-Sent Events (/api/db/events) + Firestore users listener + fallback poll */
+function scheduleLiveUsersReload(toastMsg = '') {
+  if (toastMsg) {
+    showBanner(toastMsg);
+  }
+  clearTimeout(liveReloadDebounceTimer);
+  liveReloadDebounceTimer = setTimeout(async () => {
+    await loadUsers();
+    if (currentAdminView === 'login-history') {
+      await loadLoginHistory();
+    }
+    window.LeyecoRequisitionStore?.syncFromServer?.();
+  }, 150);
+}
+
+function handleAdminUsersSseDetail(detail = {}) {
+  const u = detail.user || {};
+  const name = u.full_name || u.email || detail.email || 'Account';
+  let msg = '';
+  if (detail.reason === 'registration_pending') {
+    msg = `New pending registration: ${name} (${u.department || 'Staff'}) — awaiting approval.`;
+  } else if (detail.reason === 'email_approved') {
+    msg = `${name} approved via email (${u.role || 'Staff'})${detail.emailNotified ? ' — applicant notified by email.' : '.'}`;
+  } else if (detail.reason === 'email_rejected') {
+    msg = `${name} registration rejected via email${detail.emailNotified ? ' — applicant notified by email.' : '.'}`;
+  }
+  scheduleLiveUsersReload(msg);
+}
+
+window.addEventListener('leyeco:sse-connected', () => {
+  adminSseConnected = true;
+});
+
+window.addEventListener('leyeco:sse-users-changed', (ev) => {
+  handleAdminUsersSseDetail(ev?.detail || {});
+});
+
+function connectAdminLiveEvents() {
+  if (window.LeyecoRequisitionStore?.hasLiveSseSupport) {
+    if (window.LeyecoRequisitionStore.isLiveSseConnected?.()) {
+      adminSseConnected = true;
+    }
+    return;
+  }
+  if (typeof window.EventSource !== 'function') return;
+  if (adminSseInstance && adminSseInstance.readyState !== window.EventSource.CLOSED) return;
+  clearTimeout(adminSseRetryTimer);
+  try {
+    const es = new window.EventSource('/api/db/events', { withCredentials: true });
+    adminSseInstance = es;
+    es.addEventListener('connected', () => {
+      adminSseConnected = true;
+    });
+    es.addEventListener('users_changed', (ev) => {
+      let detail = {};
+      try {
+        detail = JSON.parse(ev.data || '{}');
+      } catch (_e) {
+        detail = {};
+      }
+      handleAdminUsersSseDetail(detail);
+    });
+    es.onerror = () => {
+      adminSseConnected = false;
+      if (es.readyState === window.EventSource.CLOSED) {
+        adminSseInstance = null;
+        clearTimeout(adminSseRetryTimer);
+        adminSseRetryTimer = setTimeout(connectAdminLiveEvents, 5000);
+      }
+    };
+  } catch (_e) {
+    adminSseConnected = false;
+  }
+}
+
+window.addEventListener('leyeco:users-live-changed', () => {
+  scheduleLiveUsersReload('');
+});
+
 async function silentRefreshUsers() {
   if (document.hidden) return;
   const active = document.activeElement;
@@ -1017,6 +1079,7 @@ async function silentRefreshUsers() {
     lastUsersSnapshot = snapshot;
     if (first) return; // initial load is handled by loadUsers()
     allUsers = data.users || [];
+    syncPendingCloudUsers(allUsers);
     if (currentAdminView === 'approvals' || currentAdminView === 'active-users') {
       renderTables();
     } else if (currentAdminView === 'login-history') {
@@ -1030,8 +1093,17 @@ async function silentRefreshUsers() {
   }
 }
 silentRefreshUsers();
-setInterval(silentRefreshUsers, 15000);
-document.addEventListener('visibilitychange', silentRefreshUsers);
+setInterval(() => {
+  if (!adminSseConnected && !window.LeyecoRequisitionStore?.isLiveSseConnected?.()) {
+    silentRefreshUsers();
+  }
+}, 8000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    silentRefreshUsers();
+    connectAdminLiveEvents();
+  }
+});
 updateSignatureRegistryStats();
 renderAdminPipeline();
 switchAdminView('approvals');
