@@ -13,10 +13,14 @@
   const canvassMessage = document.getElementById('canvassMessage');
   const canvassFormView = document.getElementById('canvassFormView');
   const canvassListView = document.getElementById('canvassListView');
+  const canvassHistoryView = document.getElementById('canvassHistoryView');
+  const canvassHistoryTableBody = document.getElementById('canvassHistoryTableBody');
   const viewCreateRequisition = document.getElementById('viewCreateRequisition');
   const viewMyTracker = document.getElementById('viewMyTracker');
   const viewLiveTracker = document.getElementById('viewLiveTracker');
   const liveTrackerMount = document.getElementById('liveTrackerMount');
+  const canvassPendingBadge = document.getElementById('canvassPendingBadge');
+  const canvassHistoryBadge = document.getElementById('canvassHistoryBadge');
   const canvassReqCountBadge = document.getElementById('canvassReqCountBadge');
   const myPendingBadge = document.getElementById('myPendingBadge');
   const myReturnedBadge = document.getElementById('myReturnedBadge');
@@ -175,11 +179,65 @@
     return list[0];
   }
 
+  function updateCanvassBadgesAndHistory(reqs) {
+    const list = Array.isArray(reqs) ? reqs : Store.getRequisitions();
+    const pos = Store.getPurchaseOrders();
+    let pendingCount = 0;
+    const signedRows = [];
+
+    list.forEach((r) => {
+      const po = pos[r.rf_control_no];
+      if (po && po.preparedBySignature) {
+        signedRows.push({ req: r, po });
+      } else {
+        pendingCount += 1;
+      }
+    });
+
+    if (canvassPendingBadge) canvassPendingBadge.textContent = String(pendingCount);
+    if (canvassHistoryBadge) canvassHistoryBadge.textContent = String(signedRows.length);
+
+    if (canvassHistoryTableBody) {
+      if (!signedRows.length) {
+        canvassHistoryTableBody.innerHTML =
+          '<tr><td colspan="7" class="muted-text" style="text-align:center;padding:18px;">No signed Purchase Orders yet.</td></tr>';
+      } else {
+        canvassHistoryTableBody.innerHTML = signedRows
+          .map(({ req, po }) => {
+            const poNo = escapeHtml(po.poNumber || '—');
+            const rfNo = escapeHtml(req.rf_control_no);
+            const reqBy = `${escapeHtml(req.requestor || '—')} <span class="muted-text">(${escapeHtml(req.department || '')})</span>`;
+            const supplier = escapeHtml(po.supplier || '—');
+            const total = formatPeso(po.grandTotal || 0);
+            const signedBy = `${escapeHtml(po.preparedByName || 'BAC Secretary')}${po.preparedBySignedAt ? `<br><span class="muted-text" style="font-size:0.78rem;">${escapeHtml(po.preparedBySignedAt)}</span>` : ''}`;
+            return `<tr>
+              <td><strong>${poNo}</strong></td>
+              <td>${rfNo}</td>
+              <td>${reqBy}</td>
+              <td>${supplier}</td>
+              <td><strong>${total}</strong></td>
+              <td>${signedBy}</td>
+              <td><button type="button" class="btn btn-sm btn-outline open-canvass-history-btn" data-rf="${rfNo}">Open</button></td>
+            </tr>`;
+          })
+          .join('');
+        canvassHistoryTableBody.querySelectorAll('.open-canvass-history-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedReqNo = btn.dataset.rf || null;
+            renderAll();
+            switchView('form');
+          });
+        });
+      }
+    }
+  }
+
   function renderRequisitionSelector(reqs) {
     if (!canvassReqSelect) return;
     if (canvassReqCountBadge) {
       canvassReqCountBadge.textContent = reqs.length;
     }
+    updateCanvassBadgesAndHistory(reqs);
     if (!reqs.length) {
       canvassReqSelect.innerHTML = `<option value="">No requisitions available</option>`;
       selectedReqNo = null;
@@ -605,6 +663,7 @@
     const aliasMap = {
       form: 'form',
       builder: 'form',
+      'canvass-history': 'canvass-history',
       list: 'list',
       approvals: 'list',
       create: 'create',
@@ -625,6 +684,7 @@
     const isTracker = ['my-pending', 'my-returned', 'my-approved', 'req-history'].includes(normalized);
     canvassFormView?.classList.toggle('hidden', normalized !== 'form');
     canvassListView?.classList.toggle('hidden', normalized !== 'list');
+    canvassHistoryView?.classList.toggle('hidden', normalized !== 'canvass-history');
     viewCreateRequisition?.classList.toggle('hidden', normalized !== 'create');
     viewMyTracker?.classList.toggle('hidden', !isTracker);
     viewLiveTracker?.classList.toggle('hidden', normalized !== 'live-tracker');

@@ -44,6 +44,17 @@
             <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
             <strong>Canvasing</strong>
           </span>
+          <span class="pill-count" id="canvassPendingBadge">0</span>
+        </div>
+      </button>
+
+      <button type="button" class="menu-option-card req-top-tab" data-view="canvass-history">
+        <div class="menu-option-top">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><polyline points="9 15 11 17 15 13"></polyline></svg>
+            <strong>Canvassing History</strong>
+          </span>
+          <span class="pill-count success" id="canvassHistoryBadge">0</span>
         </div>
       </button>
 
@@ -279,6 +290,32 @@
               </tr>
             </thead>
             <tbody id="canvassReqTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- VIEW 2B: CANVASSING HISTORY (SIGNED POs) -->
+      <section id="canvassHistoryView" class="panel-card hidden no-print">
+        <div class="panel-header">
+          <div>
+            <h2>Canvassing History</h2>
+            <p class="muted-text">Signed Purchase Orders prepared by BAC Secretary.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>PO No.</th>
+                <th>RF Control No.</th>
+                <th>Requestor / Dept</th>
+                <th>Supplier</th>
+                <th>Grand Total</th>
+                <th>Signed By</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="canvassHistoryTableBody"></tbody>
           </table>
         </div>
       </section>
