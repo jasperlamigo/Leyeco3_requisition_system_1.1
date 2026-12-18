@@ -436,19 +436,7 @@
       document.body.appendChild(snowLayer);
     }
 
-    const topbar = document.querySelector('header.topbar');
-    if (!existingLights && topbar) {
-      const lightsBar = document.createElement('div');
-      lightsBar.id = 'leyecoChristmasLights';
-      lightsBar.className = 'christmas-lights-bar no-print';
-      lightsBar.setAttribute('aria-hidden', 'true');
-      for (let i = 0; i < 18; i++) {
-        const bulb = document.createElement('span');
-        bulb.className = 'xmas-bulb';
-        lightsBar.appendChild(bulb);
-      }
-      topbar.appendChild(lightsBar);
-    }
+    if (existingLights) existingLights.remove();
   }
 
   function getThemeIconSvg(nextTheme) {
@@ -2016,15 +2004,57 @@
           }
 
           showHeadsUpNotification({
-            title: mode === 'setup' ? 'Signature Registered' : 'Security Check Verified',
+            title: 'Signature Now Active',
             message:
               mode === 'setup'
-                ? 'Official signature saved (visible in Admin Approver Signatures). Signing is now unlocked.'
-                : 'Account security verified for this session. Document signing is unlocked.',
+                ? 'Official signature registered and now active. Document signing is unlocked.'
+                : 'Signature verified and now active for this session. Document signing is unlocked.',
             type: 'signature',
             playSound: false,
             notifyDevice: false,
           });
+
+          try {
+            const sigActorName = curState.fullName || curIdentity.name || 'User';
+            const sigActorEmail = curState.email || curIdentity.email || '';
+            const sigActorRole = curState.role || curIdentity.role || 'Staff';
+            const sigActorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || curIdentity.uid || '';
+            if (Store?.addNotification) {
+              Store.addNotification(
+                {
+                  targetRole: 'User',
+                  targetUid: sigActorUid,
+                  targetEmail: sigActorEmail,
+                  title: 'Signature Now Active',
+                  message: `Hi ${sigActorName}, your signature is now active for your ${sigActorRole} session.`,
+                  type: 'signature',
+                  ref: sigActorEmail || sigActorRole,
+                },
+                {
+                  extraEmails: sigActorEmail ? [sigActorEmail] : [],
+                  stage: `${sigActorRole} Session`,
+                  actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
+                }
+              );
+              if (String(sigActorRole).toLowerCase() !== 'admin') {
+                Store.addNotification(
+                  {
+                    targetRole: 'Admin',
+                    title: 'Signature Now Active',
+                    message: `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) completed signature security check and is now active.`,
+                    type: 'signature',
+                    ref: sigActorEmail || sigActorRole,
+                  },
+                  {
+                    stage: 'Signature Security Active',
+                    actions: [{ label: 'View Login History', url: '/html/admin/dashboard.html?view=login-history', variant: 'primary' }],
+                  }
+                );
+              }
+            }
+          } catch (e) {
+            // ignore notification dispatch errors
+          }
 
           global.LeyecoData?.fetch?.('auth/record_login_event', {
             method: 'POST',
@@ -2478,12 +2508,11 @@
 
     section = document.createElement('section');
     section.id = 'notifHistoryView';
-    section.className = 'panel-card hidden no-print';
+    section.className = 'panel-card notif-history-panel-3d hidden no-print';
     section.innerHTML = `
       <div class="panel-head">
         <div>
           <h2>Notification History</h2>
-          <span class="panel-hint">Previously read or navigated notifications for this workspace role</span>
         </div>
         <div class="notif-history-controls">
           <input type="text" id="notifHistorySearch" class="mini-search" placeholder="Search title, RF/PO ref, or message..." />
@@ -2496,8 +2525,12 @@
             <option value="warning">Returned / Warnings</option>
             <option value="info">General Info</option>
           </select>
-          <button type="button" id="notifClearHistoryBtn" class="danger-3d-btn">Clear History</button>
-          <button type="button" id="notifHistoryBackBtn" class="ghost-3d-btn">Back</button>
+          <button type="button" id="notifClearHistoryBtn" class="notif-history-icon-btn notif-history-clear-btn" aria-label="Clear History" title="Clear History">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="18" y2="6"></line><line x1="3" y1="12" x2="13" y2="12"></line><line x1="3" y1="18" x2="11" y2="18"></line><line x1="16" y1="13" x2="22" y2="19"></line><line x1="22" y1="13" x2="16" y2="19"></line></svg>
+          </button>
+          <button type="button" id="notifHistoryBackBtn" class="notif-history-icon-btn notif-history-back-btn" aria-label="Close" title="Close">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
         </div>
       </div>
       <div id="notifHistoryList" class="notif-history-list"></div>
@@ -2574,16 +2607,30 @@
                 ${n.ref ? `<span><strong>Ref:</strong> ${escapeHtml(n.ref)}</span>` : ''}
               </div>
             </div>
-            <button type="button" class="ghost-3d-btn js-history-open-btn" data-notif-id="${n.id}">Open View &rarr;</button>
+            <button type="button" class="notif-history-icon-btn notif-history-delete-btn js-history-delete-btn" data-notif-id="${n.id}" aria-label="Delete Notification" title="Delete Notification">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+            </button>
           </div>`
       )
       .join('');
 
-    listEl.querySelectorAll('.js-history-open-btn[data-notif-id]').forEach((btn) => {
+    listEl.querySelectorAll('.js-history-delete-btn[data-notif-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = Number(btn.dataset.notifId);
-        const target = getPortalNotifications(identity.roleKey).find((x) => Number(x.id) === id);
-        if (target) navigateFromNotification(target);
+        if (!Number.isFinite(id)) return;
+        if (global.LeyecoRequisitionStore?.deleteNotificationById) {
+          global.LeyecoRequisitionStore.deleteNotificationById(id);
+        } else {
+          try {
+            const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
+            const remaining = list.filter((x) => Number(x.id) !== id);
+            localStorage.setItem('leyeco_notifications_v1', JSON.stringify(remaining));
+          } catch (err) {
+            // ignore
+          }
+        }
+        renderNotificationHistoryView();
+        renderTopbarNotifications();
       });
     });
   }
@@ -2669,8 +2716,10 @@
     if (!r) return '';
     if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse_head';
     if (r === 'auditor' || r === 'internal auditor') return 'auditor';
-    if (r === 'bac' || r.startsWith('bac member') || r.includes('chairperson')) return 'bac_abstract';
-    if (r.includes('bac') || r.includes('canvass') || r.includes('canvas')) return 'bac';
+    if (r === 'bac_abstract' || r === 'bac abstract' || r === 'bac' || r.startsWith('bac member') || r.includes('chairperson')) {
+      return 'bac_abstract';
+    }
+    if (r.includes('bac') || r.includes('canvass') || r.includes('canvas') || r === 'purchaser') return 'bac';
     return r;
   }
 
@@ -2793,7 +2842,11 @@
       ];
     }
 
-    if (primaryRole === 'requestor') {
+    const isReqForUser =
+      primaryRole === 'requestor' ||
+      (primaryRole === 'user' && (refStr.toUpperCase().startsWith('RF-') || lowerTitle.includes('rf-') || lowerTitle.includes('requisition') || lowerTitle.includes('bac') || lowerTitle.includes('signed') || lowerTitle.includes('submitted') || lowerTitle.includes('returned')));
+
+    if (isReqForUser) {
       const viewName =
         lowerTitle.includes('disapproved') || lowerTitle.includes('returned')
           ? 'returned'

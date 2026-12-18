@@ -1364,6 +1364,12 @@
     };
 
     Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    Store.notifyRequestorBacSigned?.({
+      rfControlNo: req.rf_control_no,
+      signerName: meta.name,
+      signerRole: meta.roleLabel,
+      formLabel: 'Abstract of Bids',
+    });
     bacInlineSignPad.clear();
     renderWorkspace();
     showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
@@ -1487,6 +1493,12 @@
     };
 
     Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+    Store.notifyRequestorBacSigned?.({
+      rfControlNo: req.rf_control_no,
+      signerName: meta.name,
+      signerRole: meta.roleLabel,
+      formLabel: 'Abstract of Bids',
+    });
     closeLiveSignModal();
     renderWorkspace();
     showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);

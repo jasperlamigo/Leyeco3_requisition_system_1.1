@@ -207,6 +207,7 @@ function renderTables() {
               <div class="action-group">
                 <button type="button" class="btn-save" onclick="updateUserRole(${u.id})" aria-label="Save Role" title="Save Role"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg></button>
                 <button type="button" class="btn-reject" onclick="toggleUserStatus(${u.id}, '${isActive ? 'inactive' : 'active'}')" aria-label="${isActive ? 'Deactivate' : 'Activate'}" title="${isActive ? 'Deactivate' : 'Activate'}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg></button>
+                <button type="button" class="btn-reject btn-delete-user" onclick="deleteUserAccount(${u.id})" aria-label="Delete Account" title="Delete Account (${escapeHtml(formatAdminDisplayRole(u.role || 'Staff'))})"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg></button>
               </div>
             </td>
           </tr>`;
@@ -340,29 +341,49 @@ async function approveUser(userId) {
   );
 }
 
-function openInPageActionModal({ title, subtitle, confirmLabel, confirmStyle, showReasonInput = false, defaultReason = '' }) {
+function openInPageActionModal({ title, subtitle, confirmLabel, confirmStyle = '', showReasonInput = false, defaultReason = '' }) {
   return new Promise((resolve) => {
     const existing = document.getElementById('adminDecisionModalBackdrop');
     if (existing) existing.remove();
 
+    const lowerMeta = `${String(title || '')} ${String(confirmLabel || '')} ${String(confirmStyle || '')}`.toLowerCase();
+    const isDelete = lowerMeta.includes('delete');
+    const isReject = !isDelete && (lowerMeta.includes('reject') || lowerMeta.includes('#dc2626'));
+    const tone = isDelete || isReject ? 'danger' : lowerMeta.includes('approve') || lowerMeta.includes('#16a34a') ? 'approve' : 'primary';
+
+    const badgeIconSvg = isDelete
+      ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>'
+      : isReject
+        ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>'
+        : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>';
+
+    const confirmIconSvg = isDelete
+      ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>'
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+    const cancelIconSvg =
+      '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+
     const backdrop = document.createElement('div');
     backdrop.id = 'adminDecisionModalBackdrop';
-    backdrop.style.cssText =
-      'position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,0.55);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
+    backdrop.className = 'admin-decision-backdrop';
 
     const card = document.createElement('div');
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-modal', 'true');
-    card.style.cssText =
-      'width:100%;max-width:420px;background:var(--surface-solid,#ffffff);color:var(--text,#0f172a);border:1px solid var(--border,#cbd5e1);border-radius:16px;padding:20px;box-shadow:0 20px 50px rgba(15,23,42,0.28);';
+    card.className = `admin-decision-card tone-${tone}`;
 
     card.innerHTML = `
-      <h3 style="margin:0 0 6px;font-size:1.05rem;">${escapeHtml(title)}</h3>
-      <p style="margin:0 0 14px;font-size:0.86rem;line-height:1.45;color:var(--text-muted,#475569);">${escapeHtml(subtitle)}</p>
-      ${showReasonInput ? `<input type="text" id="adminDecisionReasonInput" maxlength="300" placeholder="Reason for rejection (optional)..." value="${escapeHtml(defaultReason)}" style="width:100%;box-sizing:border-box;margin-bottom:14px;padding:10px 12px;border:1px solid var(--border,#cbd5e1);border-radius:10px;background:var(--surface,#fff);color:var(--text,#0f172a);font-size:0.88rem;" />` : ''}
-      <div style="display:flex;justify-content:flex-end;gap:10px;">
-        <button type="button" id="adminDecisionCancelBtn" class="secondary-btn">Cancel</button>
-        <button type="button" id="adminDecisionConfirmBtn" style="${confirmStyle}">${escapeHtml(confirmLabel)}</button>
+      <div class="admin-decision-header">
+        <div class="admin-decision-copy">
+          <h3>${escapeHtml(title)}</h3>
+          <p>${escapeHtml(subtitle)}</p>
+        </div>
+      </div>
+      ${showReasonInput ? `<input type="text" id="adminDecisionReasonInput" class="admin-decision-input" maxlength="300" placeholder="Reason for rejection (optional)..." value="${escapeHtml(defaultReason)}" />` : ''}
+      <div class="admin-decision-actions">
+        <button type="button" id="adminDecisionCancelBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel" title="Cancel">${cancelIconSvg}</button>
+        <button type="button" id="adminDecisionConfirmBtn" class="admin-modal-icon-btn tone-${tone}" aria-label="${escapeHtml(confirmLabel || 'Confirm')}" title="${escapeHtml(confirmLabel || 'Confirm')}">${confirmIconSvg}</button>
       </div>
     `;
     backdrop.appendChild(card);
@@ -456,6 +477,46 @@ async function toggleUserStatus(userId, nextStatus) {
   );
 }
 
+async function deleteUserAccount(userId) {
+  const targetUser = findManagedUserById(userId);
+  if (!targetUser) return;
+  const roleDisplay = formatAdminDisplayRole(targetUser.role || 'Staff');
+  const confirmed = await openInPageActionModal({
+    title: 'Delete User Account?',
+    subtitle: `Permanently delete ${targetUser.full_name || targetUser.email} (${targetUser.email}) with role "${roleDisplay}"? This cannot be undone.`,
+    confirmLabel: 'Confirm Delete',
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const res = await window.LeyecoData.fetch('admin/delete_user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: userId,
+        email: targetUser.email || '',
+        uid: targetUser.uid || '',
+        role: targetUser.role || '',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showBanner(data.error || 'Unable to delete account.', true);
+      return;
+    }
+    allUsers = allUsers.filter(
+      (u) =>
+        Number(u.id) !== Number(userId) &&
+        !(targetUser.email && String(u.email || '').toLowerCase() === String(targetUser.email).toLowerCase())
+    );
+    renderTables();
+    showBanner(data.message || `Deleted account ${targetUser.full_name || targetUser.email} (${roleDisplay}).`);
+  } catch (err) {
+    showBanner('Server connection error while deleting account.', true);
+  }
+}
+
 pendingUserSearch?.addEventListener('input', renderTables);
 pendingDeptFilter?.addEventListener('change', renderTables);
 managedUserSearch?.addEventListener('input', renderTables);
@@ -505,6 +566,13 @@ function updateSignatureRegistryStats() {
   const history = Store.getSigHistory();
 
   if (menuSigPendingCount) menuSigPendingCount.textContent = pendingReqs.length;
+  const sigReqTabBtn = document.querySelector('.req-top-tab[data-view="sig-requests"]');
+  if (sigReqTabBtn) {
+    sigReqTabBtn.classList.toggle('hidden', pendingReqs.length === 0);
+  }
+  if (pendingReqs.length === 0 && typeof currentAdminView !== 'undefined' && currentAdminView === 'sig-requests') {
+    setAdminView('approvals');
+  }
   if (menuSigActiveCount) menuSigActiveCount.textContent = activeSpecimens.length;
   if (menuSigHistoryCount) menuSigHistoryCount.textContent = history.length;
 

@@ -1106,6 +1106,26 @@
         stage: 'Department Head',
       }
     );
+    const bacCanvassNotif = addNotification(
+      {
+        targetRole: 'BAC Canvassing',
+        title: `New Requisition ${rfControlNo} (BAC Canvassing)`,
+        message: `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Canvassing & signature anytime.`,
+        type: 'requisition',
+        ref: rfControlNo,
+      },
+      { skipRemote: true, stage: 'BAC Canvassing' }
+    );
+    const bacAbstractNotif = addNotification(
+      {
+        targetRole: 'BAC Abstract',
+        title: `New Requisition ${rfControlNo} (BAC Abstract)`,
+        message: `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Abstract review & signature anytime.`,
+        type: 'requisition',
+        ref: rfControlNo,
+      },
+      { skipRemote: true, stage: 'BAC Abstract' }
+    );
     apiPost('requisitions.php', {
       action: 'create',
       requestorName,
@@ -1119,7 +1139,7 @@
       action: 'requisition_created',
       ref: rfControlNo,
       requisition: newReq,
-      notifications: [createdNotif, adminNotif, submitActorNotif],
+      notifications: [createdNotif, adminNotif, submitActorNotif, bacCanvassNotif, bacAbstractNotif],
     });
     pushCloud((sdk) =>
       Promise.all([
@@ -1127,9 +1147,42 @@
         sdk.createNotification(createdNotif),
         sdk.createNotification(adminNotif),
         sdk.createNotification(submitActorNotif),
+        sdk.createNotification(bacCanvassNotif),
+        sdk.createNotification(bacAbstractNotif),
       ])
     );
     return newReq;
+  }
+
+  function notifyRequestorBacSigned({ rfControlNo, signerName, signerRole, formLabel = 'BAC Form' }) {
+    if (!rfControlNo) return null;
+    const list = getRequisitions();
+    const req = list.find((r) => String(r.rf_control_no) === String(rfControlNo));
+    const displayRole = signerRole || 'BAC';
+    const displayName = signerName || displayRole;
+    const viewName = req && (req.status === 'Approved' || req.status === 'Completed') ? 'approved' : 'pending';
+    return addNotification(
+      {
+        targetRole: req?.ownerUid ? 'User' : 'Requestor',
+        targetUid: req?.ownerUid || '',
+        targetEmail: req?.requestor_email || '',
+        title: `${rfControlNo} Signed by ${displayRole}`,
+        message: `${displayName} (${displayRole}) signed ${formLabel} for ${rfControlNo}.`,
+        type: 'signature',
+        ref: rfControlNo,
+      },
+      {
+        extraEmails: req?.requestor_email ? [req.requestor_email] : [],
+        stage: formLabel,
+        actions: [
+          {
+            label: 'View Requisition & Tracker',
+            url: `/html/requestor/dashboard.html?view=${viewName}&ref=${encodeURIComponent(rfControlNo)}`,
+            variant: 'primary',
+          },
+        ],
+      }
+    );
   }
 
   function approveAndSignRequisition({ reqId, roleKey, signatureDataUrl, remarks, updatedItems }) {
@@ -1872,6 +1925,7 @@
         message,
         ref,
         stage: options.stage || targetRole,
+        actions: options.actions || null,
       });
     }
     if (!options.skipRemote) {
@@ -1979,6 +2033,16 @@
     if (removedIds.length) {
       pushCloud((sdk) => Promise.all(removedIds.map((nid) => sdk.deleteNotification(nid))));
     }
+    return filtered;
+  }
+
+  function deleteNotificationById(notifId) {
+    const idNum = Number(notifId);
+    if (!Number.isFinite(idNum)) return [];
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const filtered = list.filter((n) => Number(n.id) !== idNum);
+    writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
+    pushCloud((sdk) => sdk.deleteNotification(idNum));
     return filtered;
   }
 
@@ -4031,6 +4095,7 @@
     saveRequisitions,
     getRequisitionById,
     createRequisition,
+    notifyRequestorBacSigned,
     approveAndSignRequisition,
     disapproveRequisition,
     resubmitRequisition,
@@ -4045,6 +4110,7 @@
     markNotificationRead,
     markAllNotificationsRead,
     clearReadNotifications,
+    deleteNotificationById,
     getAocs,
     saveAocs,
     ensureAocForReq,

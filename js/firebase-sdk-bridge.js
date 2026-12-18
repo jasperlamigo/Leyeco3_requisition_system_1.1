@@ -1726,6 +1726,23 @@ function isNotificationOwnedOrAllowed(notif, uid, email, isAdmin) {
   return true;
 }
 
+async function adminDeleteUser(uid) {
+  await readyPromise;
+  if (!isSignedInVerified() || !uid) return false;
+  if (auth.currentUser?.uid === uid) return false;
+  try {
+    await deleteDoc(doc(db, 'users', uid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}`);
+  }
+  try {
+    await deleteDoc(doc(db, 'admins', uid));
+  } catch (_e) {
+    // Non-fatal if user was not in admins collection
+  }
+  return true;
+}
+
 async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
   const colRef = collection(db, 'notifications');
   const email = String(auth?.currentUser?.email || '').trim().toLowerCase();
@@ -2227,6 +2244,7 @@ window.LeyecoFirebaseSDK = {
   fetchCurrentUserProfile,
   fetchAllUsers,
   adminUpdateUser,
+  adminDeleteUser,
   updateOwnProfile,
   deleteOwnUser,
   upsertApproverProfile,

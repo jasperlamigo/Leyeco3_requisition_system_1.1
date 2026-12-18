@@ -1219,6 +1219,12 @@
       preparedBySignature: signatureDataUrl,
       preparedBySignedAt: signedAt,
     });
+    Store.notifyRequestorBacSigned?.({
+      rfControlNo: selectedReqNo,
+      signerName,
+      signerRole: resolveCurrentSignerRoleLabel(),
+      formLabel: 'Purchase Order (Canvassing)',
+    });
     closeLiveSigModal();
     renderWorkspace();
     flashPoSavedIndicator();
@@ -1302,6 +1308,12 @@
       preparedByName: signerName,
       preparedBySignature: signatureDataUrl,
       preparedBySignedAt: signedAt,
+    });
+    Store.notifyRequestorBacSigned?.({
+      rfControlNo: selectedReqNo,
+      signerName,
+      signerRole: resolveCurrentSignerRoleLabel(),
+      formLabel: 'Purchase Order (Canvassing)',
     });
     poInlineSignPad.clear();
     renderWorkspace();

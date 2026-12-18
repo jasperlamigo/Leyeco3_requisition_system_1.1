@@ -52,19 +52,7 @@ function syncCreateAccChristmasDecorations(enabled) {
     }
     document.body.appendChild(snowLayer);
   }
-  const topbar = document.querySelector("header.topbar");
-  if (!existingLights && topbar) {
-    const lightsBar = document.createElement("div");
-    lightsBar.id = "leyecoChristmasLights";
-    lightsBar.className = "christmas-lights-bar no-print";
-    lightsBar.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 18; i++) {
-      const bulb = document.createElement("span");
-      bulb.className = "xmas-bulb";
-      lightsBar.appendChild(bulb);
-    }
-    topbar.appendChild(lightsBar);
-  }
+  if (existingLights) existingLights.remove();
 }
 
 function applyTheme(theme) {

@@ -1099,6 +1099,163 @@
   color: var(--text, #0f172a);
 }
 
+.tracker-spot-sig-preview {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.tracker-spot-sig-preview img {
+  height: 36px;
+  max-width: 120px;
+  object-fit: contain;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 2px 6px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.tracker-bac-sig-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.35rem;
+}
+
+.tracker-bac-sig-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.tracker-bac-sig-card.is-signed {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(236, 253, 245, 0.7);
+}
+
+.tracker-bac-sig-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #475569;
+}
+
+.tracker-bac-sig-card.is-signed .tracker-bac-sig-state {
+  color: #059669;
+}
+
+.tracker-bac-sig-img-wrap {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 8px;
+  border: 1px dashed rgba(148, 163, 184, 0.35);
+  padding: 2px 4px;
+}
+
+.tracker-bac-sig-img-wrap img {
+  max-height: 34px;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.tracker-bac-sig-empty {
+  font-size: 0.68rem;
+  color: #94a3b8;
+}
+
+.tracker-bac-sig-name {
+  font-size: 0.73rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.tracker-bac-sig-time {
+  font-size: 0.65rem;
+  color: #64748b;
+}
+
+.tracker-bac-strip {
+  margin-top: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.tracker-bac-strip-title {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #0f766e;
+  margin-bottom: 0.45rem;
+}
+
+.tracker-bac-strip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.tracker-bac-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  font-size: 0.74rem;
+}
+
+.tracker-bac-pill img {
+  height: 28px;
+  max-width: 72px;
+  object-fit: contain;
+}
+
+.tracker-bac-pill strong,
+.tracker-bac-pill small {
+  display: block;
+  line-height: 1.2;
+}
+
+.tracker-bac-pill small {
+  color: #64748b;
+  font-size: 0.67rem;
+}
+
+[data-theme="dark"] .tracker-spot-sig-preview,
+[data-theme="dark"] .tracker-bac-sig-card,
+[data-theme="dark"] .tracker-bac-strip,
+[data-theme="dark"] .tracker-bac-pill {
+  background: rgba(15, 23, 42, 0.78);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #e2e8f0;
+}
+
+[data-theme="dark"] .tracker-bac-sig-name {
+  color: #f8fafc;
+}
+
 [data-theme="dark"] .tracker-spot-remark {
   color: #fecaca;
   background: rgba(220, 38, 38, 0.2);

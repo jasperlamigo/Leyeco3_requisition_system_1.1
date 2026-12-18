@@ -2119,7 +2119,16 @@ app.post('/api/db/auth/login', (req, res) => {
     status: 'Success',
   });
   issueSessionCookie(req, res, db, user);
+  recordLoginNotificationsAndEmail(req, db, {
+    uid: user.uid || '',
+    full_name: user.full_name,
+    email: user.email,
+    role: user.role,
+    department: user.department,
+    method: 'Credentials',
+  });
   saveAccountsDb(db);
+  broadcastWorkflowEvent('workflow_changed', { reason: 'user_login', actorEmail: user.email });
   const safeUser = sanitizeDbUser(user);
   return res.status(200).json({
     success: true,
@@ -2312,6 +2321,56 @@ app.post('/api/db/auth/profile', dbLargeJsonParser, (req, res) => {
   return res.status(400).json({ success: false, error: 'Unsupported profile action.' });
 });
 
+function recordLoginNotificationsAndEmail(req, db, { uid = '', full_name, email, role, department, method }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const displayName = String(full_name || cleanEmail || 'User').trim();
+  const displayRole = String(role || 'Staff').trim();
+  const displayDept = String(department || '').trim();
+  const loginMethod = String(method || 'Portal').trim();
+
+  if (cleanEmail) {
+    addDbUserNotification(db, {
+      targetUid: String(uid || ''),
+      targetEmail: cleanEmail,
+      targetRole: 'User',
+      title: `Welcome, ${displayName}!`,
+      message: `Welcome back to the LEYECO III Requisition System (${displayRole}). Signed in using ${loginMethod}.`,
+      type: 'info',
+      ref: cleanEmail,
+    });
+  }
+
+  if (displayRole.toLowerCase() !== 'admin' && displayRole.toLowerCase() !== 'super_admin') {
+    addDbUserNotification(db, {
+      targetRole: 'Admin',
+      title: `User Login: ${displayName} (${displayRole})`,
+      message: `${displayName} (${cleanEmail})${displayDept ? ` from ${displayDept}` : ''} signed in as ${displayRole} using ${loginMethod}.`,
+      type: 'info',
+      ref: cleanEmail,
+    });
+  }
+
+  notifyAdminsOnUserLogin(req, db, { full_name: displayName, email: cleanEmail, role: displayRole, department: displayDept, method: loginMethod });
+}
+
+function notifyAdminsOnUserLogin(req, db, { full_name, email, role, department, method }) {
+  const adminEmails = getAdminNotificationEmails(db).filter((a) => a && a !== String(email || '').toLowerCase());
+  if (!adminEmails.length) return;
+  const displayName = String(full_name || email || 'User').trim();
+  const displayRole = String(role || 'Staff').trim();
+  const displayDept = String(department || '').trim();
+  const loginMethod = String(method || 'Portal').trim();
+  sendServerNotificationEmail(req, {
+    to: adminEmails,
+    title: `User Login: ${displayName} (${displayRole})`,
+    customSubject: `[LEYECO III] User Login — ${displayName}`,
+    message: `${displayName} (${email})${displayDept ? ` from ${displayDept}` : ''} signed in as ${displayRole} using ${loginMethod}. Recorded in Admin Login History.`,
+    ref: email,
+    stage: 'Login Activity',
+    actions: [{ label: 'View Login History', url: '/html/admin/dashboard.html?view=login-history', variant: 'primary' }],
+  }).catch(() => {});
+}
+
 app.post('/api/db/auth/login-event', (req, res) => {
   if (!isSameOriginRequest(req)) {
     return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
@@ -2323,15 +2382,30 @@ app.post('/api/db/auth/login-event', (req, res) => {
   if (!email) {
     return res.status(400).json({ success: false, error: 'Email is required.' });
   }
+  const eventStatus = String(body.status || 'Verified');
+  const eventMethod = String(body.method || 'Portal Verification');
   appendDbLoginHistory(db, {
     full_name: sessUser?.full_name || body.full_name || email,
     email,
     role: sessUser?.role || body.role || '',
     department: sessUser?.department || body.department || '',
-    method: body.method || 'Portal Verification',
-    status: body.status || 'Verified',
+    method: eventMethod,
+    status: eventStatus,
   });
-  saveAccountsDb(db);
+  if (eventStatus.toLowerCase() === 'success' && eventMethod.toLowerCase() !== 'credentials') {
+    recordLoginNotificationsAndEmail(req, db, {
+      uid: sessUser?.uid || body.uid || '',
+      full_name: sessUser?.full_name || body.full_name || email,
+      email,
+      role: sessUser?.role || body.role || '',
+      department: sessUser?.department || body.department || '',
+      method: eventMethod,
+    });
+    saveAccountsDb(db);
+    broadcastWorkflowEvent('workflow_changed', { reason: 'user_login', actorEmail: email });
+  } else {
+    saveAccountsDb(db);
+  }
   return res.status(200).json({ success: true });
 });
 
@@ -3249,6 +3323,88 @@ app.post('/api/db/admin/update-role', async (req, res) => {
     emailNotified,
     user: sanitizeDbUser(target),
     message: `Updated ${target.full_name} role to ${target.role}.`,
+  });
+});
+
+app.post('/api/db/admin/delete-user', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const actor = resolveDbSessionUser(req, db);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  const targetUid = String(body.uid || '').trim();
+  const targetIdx = db.users.findIndex(
+    (u) =>
+      Number(u.id) === Number(body.user_id) ||
+      (targetUid && u.uid && String(u.uid) === targetUid) ||
+      (targetEmail && String(u.email || '').trim().toLowerCase() === targetEmail)
+  );
+  if (targetIdx === -1) {
+    return res.status(404).json({ success: false, error: 'User account not found.' });
+  }
+  const target = db.users[targetIdx];
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  const tEmail = String(target.email || '').trim().toLowerCase();
+  if (tEmail && actorEmail && tEmail === actorEmail) {
+    return res.status(400).json({ success: false, error: 'You cannot delete your own active Admin account.' });
+  }
+  const targetRoleLower = String(target.role || '').trim().toLowerCase();
+  if (targetRoleLower === 'admin' || targetRoleLower === 'super_admin') {
+    const activeAdmins = db.users.filter((u) => {
+      const r = String(u?.role || '').trim().toLowerCase();
+      return String(u?.status || '').toLowerCase() === 'active' && (r === 'admin' || r === 'super_admin');
+    });
+    if (activeAdmins.length <= 1 && String(target.status || '').toLowerCase() === 'active') {
+      return res.status(400).json({ success: false, error: 'Cannot delete the last active Administrator account.' });
+    }
+  }
+
+  db.users.splice(targetIdx, 1);
+  if (tEmail && db.passwordResets && db.passwordResets[tEmail]) {
+    delete db.passwordResets[tEmail];
+  }
+  if (db.sessions && typeof db.sessions === 'object') {
+    Object.keys(db.sessions).forEach((sid) => {
+      if (String(db.sessions[sid]?.email || '').trim().toLowerCase() === tEmail) {
+        delete db.sessions[sid];
+      }
+    });
+  }
+  saveAccountsDb(db);
+
+  let emailNotified = false;
+  if (tEmail) {
+    const roleLabel = `${target.role || 'Staff'}${target.secondary_role ? ' + ' + target.secondary_role : ''}`;
+    const mailRes = await sendServerNotificationEmail(req, {
+      to: [tEmail],
+      title: 'Account Removed',
+      customSubject: 'LEYECO III Account Removed by Administrator',
+      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account (${roleLabel}) has been removed by the Administrator.`,
+      ref: tEmail,
+      stage: 'Account Deleted',
+    }).catch(() => ({ sent: false }));
+    emailNotified = Boolean(mailRes?.sent);
+  }
+
+  broadcastAdminEvent('users_changed', {
+    reason: 'user_deleted',
+    emailNotified,
+    user: sanitizeDbUser(target),
+  });
+
+  return res.status(200).json({
+    success: true,
+    emailNotified,
+    deletedUser: sanitizeDbUser(target),
+    message: `Deleted account ${target.full_name || tEmail} (${target.role || 'Staff'}).`,
   });
 });
 

@@ -51,19 +51,7 @@ function syncAuthChristmasDecorations(enabled) {
     }
     document.body.appendChild(snowLayer);
   }
-  const topbar = document.querySelector("header.topbar");
-  if (!existingLights && topbar) {
-    const lightsBar = document.createElement("div");
-    lightsBar.id = "leyecoChristmasLights";
-    lightsBar.className = "christmas-lights-bar no-print";
-    lightsBar.setAttribute("aria-hidden", "true");
-    for (let i = 0; i < 18; i++) {
-      const bulb = document.createElement("span");
-      bulb.className = "xmas-bulb";
-      lightsBar.appendChild(bulb);
-    }
-    topbar.appendChild(lightsBar);
-  }
+  if (existingLights) existingLights.remove();
 }
 
 function applyTheme(theme) {
@@ -522,6 +510,10 @@ if (googleSignInBtn) {
     hideAuthMessage();
     const sdk = window.LeyecoFirebaseSDK;
     if (!sdk || typeof sdk.signInWithGoogle !== "function") {
+      showAuthMessage(
+        "Google Sign-In is still loading or cannot reach Firebase. Please refresh the page and check your internet connection.",
+        true
+      );
       return;
     }
     setGoogleButtonBusy(googleSignInBtn, true);
@@ -569,7 +561,25 @@ if (googleSignInBtn) {
         hideAuthMessage();
       }
     } catch (err) {
-      hideAuthMessage();
+      const code = String(err?.code || "");
+      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+        hideAuthMessage();
+      } else if (code === "auth/unauthorized-domain") {
+        showAuthMessage(
+          `Domain "${window.location.hostname}" is not authorized in Firebase Authentication. Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains.`,
+          true
+        );
+      } else if (code === "auth/popup-blocked") {
+        showAuthMessage(
+          "Google Sign-In popup was blocked by your browser. Please allow popups for localhost and try again.",
+          true
+        );
+      } else {
+        showAuthMessage(
+          err?.message || "Google Sign-In failed. Check your browser console or Firebase Console settings.",
+          true
+        );
+      }
     } finally {
       setGoogleButtonBusy(googleSignInBtn, false);
     }

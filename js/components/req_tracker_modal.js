@@ -38,6 +38,8 @@
       '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="7"></circle><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"></polyline></svg>',
     'BAC Canvassing':
       '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>',
+    'BAC Abstract':
+      '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>',
   };
 
   const TRACKER_STAGES = [
@@ -48,6 +50,7 @@
     { key: 'Auditor', slotKey: 'checked_by', shortLabel: 'Auditor', fullLabel: 'Internal Auditor' },
     { key: 'General Manager', slotKey: 'approved_by', shortLabel: 'GM', fullLabel: 'General Manager' },
     { key: 'BAC Canvassing', slotKey: null, shortLabel: 'Canvasing', fullLabel: 'Canvasing / Purchase Order' },
+    { key: 'BAC Abstract', slotKey: null, shortLabel: 'BAC Abstract', fullLabel: 'BAC Abstract of Bids' },
   ];
 
   let inlineHostEl = null;
@@ -191,17 +194,18 @@
     return livePriority || sorted[0];
   }
 
-  function computeStageModels(req, mergedPo) {
+  function computeStageModels(req, mergedPo, mergedBac) {
     const sigs = req.signatories || {};
     const statusText = String(req.status || 'Pending Approval');
+    const gmDone = Boolean(
+      sigs.approved_by?.signature_data_url || statusText === 'Approved' || statusText === 'Completed'
+    );
 
     return TRACKER_STAGES.map((stage, idx) => {
       const icon = STAGE_ICONS[stage.key] || '';
       if (stage.key === 'BAC Canvassing') {
-        const poSigned = Boolean(mergedPo?.poSignatories?.prepared_by?.signature_data_url);
-        const gmDone = Boolean(
-          sigs.approved_by?.signature_data_url || statusText === 'Approved' || statusText === 'Completed'
-        );
+        const poSigUrl = mergedPo?.poSignatories?.prepared_by?.signature_data_url || '';
+        const poSigned = Boolean(poSigUrl);
         const state = poSigned ? 'done' : gmDone ? 'current' : 'pending';
         const signer = poSigned ? mergedPo?.poSignatories?.prepared_by?.name || '' : '';
         const signedAt = poSigned ? mergedPo?.poSignatories?.prepared_by?.signed_at || '' : '';
@@ -215,12 +219,40 @@
           shortLabel: stage.shortLabel,
           fullLabel: stage.fullLabel,
           state,
-          badge: poSigned ? 'PO Issued' : gmDone ? 'In Progress' : 'Upcoming',
-          pinText: gmDone && !poSigned ? 'LIVE' : '',
-          signer: signer || (gmDone ? 'BAC Canvasing Team' : 'Waiting for GM Approval'),
+          badge: poSigned ? 'Signed' : gmDone ? 'In Progress' : 'Open',
+          pinText: (poSigned || gmDone) && !poSigned ? 'LIVE' : '',
+          signer: signer || (gmDone ? 'BAC Secretary' : 'BAC Canvassing (Open)'),
           timestamp: signedAt || (mergedPo?.poNo ? mergedPo.poNo : ''),
-          sub: detail || (gmDone ? 'Approved by GM · Ready for Purchase Order canvassing' : 'Queued after General Manager approval'),
+          sub: detail || 'Purchase Order ready for BAC Secretary signature',
           remark: '',
+          signatureUrl: poSigUrl,
+        };
+      }
+
+      if (stage.key === 'BAC Abstract') {
+        const bacSigs = Object.values(mergedBac?.signatories || {}).filter(Boolean);
+        const signedBac = bacSigs.filter((s) => Boolean(s.signature_data_url));
+        const totalBac = bacSigs.length;
+        const allSigned = totalBac > 0 && signedBac.length === totalBac;
+        const someSigned = signedBac.length > 0;
+        const state = allSigned ? 'done' : someSigned || gmDone ? 'current' : 'pending';
+        const signedNames = signedBac.map((s) => s.name || s.roleLabel).filter(Boolean).join(', ');
+        return {
+          idx,
+          key: stage.key,
+          icon,
+          shortLabel: stage.shortLabel,
+          fullLabel: stage.fullLabel,
+          state,
+          badge: totalBac ? `${signedBac.length}/${totalBac} Signed` : 'Open',
+          pinText: someSigned && !allSigned ? 'LIVE' : '',
+          signer: signedNames || 'BAC Members & Chairperson',
+          timestamp: someSigned ? `${signedBac.length} signed` : '',
+          sub: someSigned
+            ? `Signed by: ${signedNames}`
+            : 'Open for BAC Secretary, Members, Vice-Chair & Chairperson signatures',
+          remark: '',
+          bacSignatories: bacSigs,
         };
       }
 
@@ -256,6 +288,7 @@
         timestamp: signed || returned ? slot.signed_at || '' : '',
         sub: subParts.join(' · ') || (isCurrent ? 'Currently under review for live signature' : 'Waiting in approval queue'),
         remark: returned ? findReturnRemark(req, stage.key) : '',
+        signatureUrl: slot.signature_data_url || '',
       };
     });
   }
@@ -301,6 +334,7 @@
 
     activeTrackRef = req.id;
     const mergedPo = Store.buildMergedCanvassPo ? Store.buildMergedCanvassPo(req) : null;
+    const mergedBac = Store.buildMergedBacAbstract ? Store.buildMergedBacAbstract(req) : null;
     const totalAmt = mergedPo?.grandTotal > 0 ? mergedPo.grandTotal : Store.computeRequisitionTotal(req);
     const statusText = String(req.status || 'Pending Approval');
     const shortStatus =
@@ -316,7 +350,7 @@
           ? 'returned'
           : 'pending';
 
-    const stages = computeStageModels(req, mergedPo);
+    const stages = computeStageModels(req, mergedPo, mergedBac);
     const doneCount = stages.filter((s) => s.state === 'done').length;
     const progressPct = Math.round((doneCount / stages.length) * 100);
     const activeIdx = stages.findIndex((s) => s.state === 'current' || s.state === 'returned');
@@ -511,7 +545,76 @@
               ? `<div class="tracker-spot-remark"><strong>Return Remark:</strong> ${escapeHtml(spot.remark)}</div>`
               : ''
           }
+          ${
+            Array.isArray(spot.bacSignatories) && spot.bacSignatories.length
+              ? `<div class="tracker-bac-sig-grid">
+                  ${spot.bacSignatories
+                    .map(
+                      (s) => `
+                    <div class="tracker-bac-sig-card ${s.signature_data_url ? 'is-signed' : 'is-pending'}">
+                      <div class="tracker-bac-sig-head">
+                        <span class="tracker-bac-sig-role">${escapeHtml(s.roleLabel || 'BAC')}</span>
+                        <span class="tracker-bac-sig-state">${s.signature_data_url ? 'Signed ✓' : 'Pending'}</span>
+                      </div>
+                      <div class="tracker-bac-sig-img-wrap">
+                        ${
+                          s.signature_data_url
+                            ? `<img src="${s.signature_data_url}" alt="Signature of ${escapeHtml(s.name || s.roleLabel || 'BAC')}" />`
+                            : `<span class="tracker-bac-sig-empty">No signature yet</span>`
+                        }
+                      </div>
+                      <div class="tracker-bac-sig-name">${escapeHtml(s.name || s.roleLabel || 'BAC Signatory')}</div>
+                      ${s.signed_at ? `<div class="tracker-bac-sig-time">${escapeHtml(s.signed_at)}</div>` : ''}
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : spot.signatureUrl
+                ? `<div class="tracker-spot-sig-preview">
+                    <img src="${spot.signatureUrl}" alt="Signature for ${escapeHtml(spot.fullLabel)}" />
+                    <span>${escapeHtml(spot.signer || spot.fullLabel)}${spot.timestamp ? ` · ${escapeHtml(spot.timestamp)}` : ''}</span>
+                  </div>`
+                : ''
+          }
         </div>
+        ${(() => {
+          const poSig = mergedPo?.poSignatories?.prepared_by;
+          const bacEntries = Object.values(mergedBac?.signatories || {}).filter((s) => Boolean(s?.signature_data_url));
+          if (!poSig?.signature_data_url && !bacEntries.length) return '';
+          const pills = [];
+          if (poSig?.signature_data_url) {
+            pills.push({
+              name: poSig.name || 'BAC Secretary',
+              role: 'PO Canvasing',
+              sig: poSig.signature_data_url,
+              time: poSig.signed_at || '',
+            });
+          }
+          bacEntries.forEach((s) => {
+            pills.push({
+              name: s.name || s.roleLabel || 'BAC',
+              role: s.roleLabel || 'BAC Abstract',
+              sig: s.signature_data_url,
+              time: s.signed_at || '',
+            });
+          });
+          return `<div class="tracker-bac-strip">
+            <div class="tracker-bac-strip-title">BAC Signatures (${pills.length})</div>
+            <div class="tracker-bac-strip-list">
+              ${pills
+                .map(
+                  (p) => `<div class="tracker-bac-pill">
+                    <img src="${p.sig}" alt="${escapeHtml(p.name)}" />
+                    <div>
+                      <strong>${escapeHtml(p.name)}</strong>
+                      <small>${escapeHtml(p.role)}${p.time ? ` · ${escapeHtml(p.time)}` : ''}</small>
+                    </div>
+                  </div>`
+                )
+                .join('')}
+            </div>
+          </div>`;
+        })()}
       </div>
     `;
   }

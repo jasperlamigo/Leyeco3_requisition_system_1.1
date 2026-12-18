@@ -1456,6 +1456,67 @@
       return jsonRes(200, { success: true, message: `Updated ${u.full_name} role to ${u.role}.` });
     }
 
+    if (route === 'admin/delete_user') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      const resolvedTarget = await resolveAdminTargetUser(body, sdk);
+      const serverPayload = Object.assign({}, body, {
+        user_id: resolvedTarget?.server_id !== undefined ? resolvedTarget.server_id : body.user_id,
+        email: body.email || resolvedTarget?.email || '',
+        uid: body.uid || resolvedTarget?.uid || '',
+      });
+      const srvDel = await callServerDb('admin/delete-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(serverPayload),
+      });
+      if (srvDel.ok && srvDel.status !== 404) {
+        if (srvDel.res.ok && srvDel.data?.success) {
+          const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
+          if (sdk && sdk.isSignedIn() && targetUid) {
+            await sdk.adminDeleteUser(targetUid).catch(() => {});
+          }
+          const idx = db.users.findIndex(
+            (x) =>
+              Number(x.id) === Number(body.user_id) ||
+              (serverPayload.email && String(x.email || '').toLowerCase() === String(serverPayload.email).toLowerCase())
+          );
+          if (idx >= 0) {
+            db.users.splice(idx, 1);
+            saveDb(db);
+          }
+          return jsonRes(srvDel.status, srvDel.data);
+        }
+        if (currentUser.dbBacked || srvDel.status !== 401) {
+          return jsonRes(srvDel.status, srvDel.data);
+        }
+      }
+
+      const idx = db.users.findIndex(
+        (x) =>
+          Number(x.id) === Number(body.user_id) ||
+          (serverPayload.email && String(x.email || '').toLowerCase() === String(serverPayload.email).toLowerCase())
+      );
+      if (idx === -1) return jsonRes(404, { success: false, error: 'User account not found.' });
+      const targetUser = db.users[idx];
+      if (String(targetUser.email || '').toLowerCase() === String(currentUser.email || '').toLowerCase()) {
+        return jsonRes(400, { success: false, error: 'You cannot delete your own active Admin account.' });
+      }
+      db.users.splice(idx, 1);
+      saveDb(db);
+      const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
+      if (sdk && sdk.isSignedIn() && targetUid) {
+        await sdk.adminDeleteUser(targetUid).catch(() => {});
+      }
+      return jsonRes(200, {
+        success: true,
+        deletedUser: targetUser,
+        message: `Deleted account ${targetUser.full_name || targetUser.email}.`,
+      });
+    }
+
     // ---- WORKFLOW STATE & API ROUTES ----------------------------------------
     if (route === 'api/state' && method === 'GET') {
       const mergeRequisitions = (baseList, incomingList) => {
