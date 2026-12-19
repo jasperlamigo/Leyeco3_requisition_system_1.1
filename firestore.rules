@@ -141,6 +141,10 @@ service cloud.firestore {
           (roleKey == 'BAC Chairperson' && (
             getStaffProfile().role == 'BAC Chairperson' ||
             getStaffProfile().secondaryRole == 'BAC Chairperson'
+          )) ||
+          (roleKey in ['BAC Canvassing', 'BAC Abstract', 'Canvasing', 'Canvassing', 'Canvasser'] && (
+            isBacCommitteeRole(getStaffProfile().role) ||
+            isBacCommitteeRole(getStaffProfile().secondaryRole)
           ))
         )
       );
@@ -194,6 +198,7 @@ service cloud.firestore {
           'Canvassing',
           'Canvasser',
           'BAC Member',
+          'BAC Member 2',
           'BAC Vice-Chairperson',
           'BAC Vice -Chairperson',
           'BAC Chairperson',
@@ -214,6 +219,7 @@ service cloud.firestore {
           'Canvassing',
           'Canvasser',
           'BAC Member',
+          'BAC Member 2',
           'BAC Vice-Chairperson',
           'BAC Vice -Chairperson',
           'BAC Chairperson',
@@ -575,6 +581,42 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Assumed Data Model — Collection: login_history/{eventId}
+    // Immutable online login & signature verification audit log (contains email PII; owner or Admin only).
+    // Fields (11 required, strict schema):
+    //   - eventId: string (immutable, == eventId, isValidId)
+    //   - numericId: number (>= 1)
+    //   - ownerUid: string (immutable, == request.auth.uid on create, isValidId)
+    //   - fullName: string (1..120)
+    //   - email: string (3..200, must match verified auth email on non-admin create)
+    //   - role: string (0..60)
+    //   - department: string (0..120)
+    //   - method: string (1..80)
+    //   - status: string (enum: Success | Verified | Pending, max 24)
+    //   - timestamp: string (0..64)
+    //   - createdAt: timestamp (immutable, == request.time on create)
+    function isValidLoginHistoryEvent(data, eventId) {
+      return data.keys().hasAll([
+          'eventId', 'numericId', 'ownerUid', 'fullName', 'email',
+          'role', 'department', 'method', 'status', 'timestamp', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'numericId', 'ownerUid', 'fullName', 'email',
+          'role', 'department', 'method', 'status', 'timestamp', 'createdAt'
+        ]) &&
+        data.eventId is string && data.eventId == eventId && isValidId(data.eventId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.role is string && data.role.size() <= 60 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.method is string && data.method.size() >= 1 && data.method.size() <= 80 &&
+        data.status is string && data.status.size() <= 24 && data.status in ['Success', 'Verified', 'Pending'] &&
+        data.timestamp is string && data.timestamp.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive for all Blueprint Collections)
     // -------------------------------------------------------------------------
@@ -615,10 +657,12 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(uid) &&
-            incoming().email == request.auth.token.email &&
+            request.auth.token.email is string &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
             incoming().status == 'pending' &&
-            incoming().role == 'Requestor' &&
-            incoming().secondaryRole == ''
+            incoming().role != '' &&
+            incoming().role != 'Admin' &&
+            incoming().secondaryRole != 'Admin'
           )
         );
       allow update: if isVerifiedUser() && isValidId(uid) && isValidUserAccount(incoming(), uid) &&
@@ -643,6 +687,21 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'department', 'gender', 'avatarUrl', 'updatedAt'
             ])
+          ) ||
+          // Action: Rejected owner re-submitting registration (strictly pending, non-admin)
+          (
+            isOwner(uid) &&
+            existing().status == 'rejected' &&
+            request.auth.token.email is string &&
+            incoming().email.lower() == request.auth.token.email.lower() &&
+            incoming().email.lower() == existing().email.lower() &&
+            incoming().status == 'pending' &&
+            incoming().role != '' &&
+            incoming().role != 'Admin' &&
+            incoming().secondaryRole != 'Admin' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'status', 'avatarUrl', 'updatedAt'
+            ])
           )
         );
       allow delete: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -655,7 +714,7 @@ service cloud.firestore {
       allow create: if isVerifiedUser() && isValidId(profileId) &&
         isValidApproverProfile(incoming(), profileId) &&
         incoming().updatedAt == request.time &&
-        isAdmin();
+        (isAdmin() || matchesApproverRoleKey(incoming().roleKey));
       allow update: if isVerifiedUser() && isValidId(profileId) &&
         isValidApproverProfile(incoming(), profileId) &&
         incoming().profileId == existing().profileId &&
@@ -819,6 +878,7 @@ service cloud.firestore {
         isAdmin() ||
         (isActiveStaff() && (
           existing().targetUid == request.auth.uid ||
+          existing().createdByUid == request.auth.uid ||
           existing().targetRole == 'All' ||
           matchesApproverRoleKey(existing().targetRole) ||
           (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
@@ -827,6 +887,7 @@ service cloud.firestore {
       allow list: if isAdmin() ||
         (isActiveStaff() && (
           resource.data.targetUid == request.auth.uid ||
+          resource.data.createdByUid == request.auth.uid ||
           resource.data.targetRole == 'All' ||
           matchesApproverRoleKey(resource.data.targetRole) ||
           (resource.data.targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
@@ -864,8 +925,9 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(notifId) && (
         isAdmin() ||
         (existing().targetUid == request.auth.uid && !hasStaffProfile()) ||
-        (isActiveStaff() && existing().read == true && (
+        (isActiveStaff() && (
           existing().targetUid == request.auth.uid ||
+          existing().createdByUid == request.auth.uid ||
           matchesApproverRoleKey(existing().targetRole) ||
           (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
         ))
@@ -1025,6 +1087,30 @@ service cloud.firestore {
         isAdmin() ||
         (isOwner(uid) && !hasStaffProfile())
       );
+    }
+
+    // 11. Online Login & Verification History (Strict PII Isolation, Immutable Audit Log)
+    match /login_history/{eventId} {
+      allow get: if isValidId(eventId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(eventId) &&
+        isValidLoginHistoryEvent(incoming(), eventId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isActiveStaff() &&
+            request.auth.token.email is string &&
+            incoming().email.lower() == request.auth.token.email.lower()
+          )
+        );
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(eventId) && isAdmin();
     }
   }
 }

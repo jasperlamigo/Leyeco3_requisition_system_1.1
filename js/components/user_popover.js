@@ -7,6 +7,7 @@
   const USERS_SIG_KEY = 'leyeco_users_signatures';
   const AVATARS_STORAGE_KEY = 'leyeco_avatars_v1';
   const BUTTON_SOUND_KEY = 'leyeco_button_sound_v1';
+  const BGM_PREFS_KEY = 'leyeco_bgm_prefs_v1';
   const SESSION_SIG_VERIFIED_KEY = 'leyeco_sig_verified_session';
   const SESSION_SIG_GATE_PENDING_KEY = 'leyeco_sig_gate_pending';
 
@@ -154,6 +155,1559 @@
   }
 
   /* --------------------------------------------------------------------------
+   * Background Music Engine (Upbeat Built-in Grooves + Custom Music Files)
+   * Supports IndexedDB-persisted user audio uploads (.mp3/.wav/.m4a/.ogg)
+   * plus lively drum/bass/melody Web Audio synth for Normal Day & Christmas
+   * ----------------------------------------------------------------------- */
+  const BGM_IDB_NAME = 'leyeco_bgm_library_v1';
+  const BGM_IDB_STORE = 'tracks';
+
+  const BGM_NOTE_FREQ = {
+    C2: 65.41,
+    D2: 73.42,
+    Eb2: 77.78,
+    E2: 82.41,
+    F2: 87.31,
+    Fs2: 92.5,
+    G2: 98.0,
+    Gs2: 103.83,
+    A2: 110.0,
+    Bb2: 116.54,
+    B2: 123.47,
+    C3: 130.81,
+    Cs3: 138.59,
+    D3: 146.83,
+    Eb3: 155.56,
+    E3: 164.81,
+    F3: 174.61,
+    Fs3: 185.0,
+    G3: 196.0,
+    Gs3: 207.65,
+    A3: 220.0,
+    Bb3: 233.08,
+    B3: 246.94,
+    C4: 261.63,
+    Cs4: 277.18,
+    D4: 293.66,
+    Eb4: 311.13,
+    E4: 329.63,
+    F4: 349.23,
+    Fs4: 369.99,
+    G4: 392.0,
+    Gs4: 415.3,
+    A4: 440.0,
+    Bb4: 466.16,
+    B4: 493.88,
+    C5: 523.25,
+    Cs5: 554.37,
+    D5: 587.33,
+    Eb5: 622.25,
+    E5: 659.25,
+    F5: 698.46,
+    Fs5: 739.99,
+    G5: 783.99,
+    Gs5: 830.61,
+    A5: 880.0,
+    Bb5: 932.33,
+    B5: 987.77,
+    C6: 1046.5,
+    D6: 1174.66,
+  };
+
+  function makeStepSet(arr) {
+    return new Set(arr);
+  }
+
+  function makeEvery(length, step, offset = 0) {
+    const out = [];
+    for (let i = offset; i < length; i += step) out.push(i);
+    return new Set(out);
+  }
+
+  // 5 Distinct Normal Day Built-in Tracks + 5 Distinct Christmas / Holiday Built-in Tracks
+  const BGM_BUILTIN_CATALOG = {
+    normal: [
+      { id: 'builtin_normal', category: 'normal', name: 'Upbeat Pop Groove', isBuiltin: true },
+      { id: 'builtin_normal_2', category: 'normal', name: 'Sunny Morning Funk', isBuiltin: true },
+      { id: 'builtin_normal_3', category: 'normal', name: 'Office Lo-Fi Chill', isBuiltin: true },
+      { id: 'builtin_normal_4', category: 'normal', name: 'Tropical Workday Vibe', isBuiltin: true },
+      { id: 'builtin_normal_5', category: 'normal', name: 'Energetic Synth Drive', isBuiltin: true },
+    ],
+    christmas: [
+      { id: 'builtin_christmas', category: 'christmas', name: 'Jingle Bells Pop', isBuiltin: true },
+      { id: 'builtin_christmas_2', category: 'christmas', name: 'We Wish You a Merry Christmas', isBuiltin: true },
+      { id: 'builtin_christmas_3', category: 'christmas', name: 'Deck the Halls Groove', isBuiltin: true },
+      { id: 'builtin_christmas_4', category: 'christmas', name: 'Joy to the World Festive', isBuiltin: true },
+      { id: 'builtin_christmas_5', category: 'christmas', name: 'Winter Wonderland Bells', isBuiltin: true },
+    ],
+  };
+
+  const BGM_BUILTIN_PATTERNS = {
+    // --- NORMAL DAY 1: Upbeat Pop Groove (118 BPM, C Major) ---
+    builtin_normal: {
+      stepSec: 60 / 118 / 4,
+      length: 64,
+      cyclesPerSong: 3,
+      timbre: 'pop',
+      useSleigh: false,
+      kicks: makeStepSet([0, 6, 8, 14, 16, 22, 24, 30, 32, 38, 40, 46, 48, 54, 56, 60]),
+      snares: makeStepSet([4, 12, 20, 28, 36, 44, 52, 60]),
+      hats: makeEvery(64, 2),
+      bass: {
+        0: 'C2', 3: 'C3', 6: 'C2', 8: 'G2', 11: 'C3', 14: 'G2',
+        16: 'A2', 19: 'A2', 22: 'E2', 24: 'A2', 27: 'E3', 30: 'G2',
+        32: 'F2', 35: 'F3', 38: 'F2', 40: 'C3', 43: 'F3', 46: 'C3',
+        48: 'G2', 51: 'G3', 54: 'G2', 56: 'D3', 59: 'G3', 62: 'B2',
+      },
+      chords: {
+        0: ['C4', 'E4', 'G4', 'B4'], 6: ['C4', 'E4', 'G4'], 10: ['C4', 'E4', 'G4', 'D5'],
+        16: ['A3', 'C4', 'E4', 'G4'], 22: ['A3', 'C4', 'E4'], 26: ['A3', 'C4', 'E4', 'B4'],
+        32: ['F3', 'A3', 'C4', 'E4'], 38: ['F3', 'A3', 'C4'], 42: ['F3', 'A3', 'C4', 'G4'],
+        48: ['G3', 'B3', 'D4', 'F4'], 54: ['G3', 'B3', 'D4'], 58: ['G3', 'B3', 'D4', 'A4'],
+      },
+      melody: {
+        0: { n: 'E5', d: 2 }, 2: { n: 'G5', d: 2 }, 4: { n: 'A5', d: 3 },
+        8: { n: 'G5', d: 2 }, 10: { n: 'E5', d: 2 }, 12: { n: 'D5', d: 3 },
+        16: { n: 'C5', d: 2 }, 18: { n: 'E5', d: 2 }, 20: { n: 'G5', d: 3 },
+        24: { n: 'E5', d: 2 }, 26: { n: 'D5', d: 2 }, 28: { n: 'C5', d: 3 },
+        32: { n: 'A5', d: 2 }, 34: { n: 'G5', d: 2 }, 36: { n: 'E5', d: 3 },
+        40: { n: 'F5', d: 2 }, 42: { n: 'G5', d: 2 }, 44: { n: 'A5', d: 3 },
+        48: { n: 'B5', d: 2 }, 50: { n: 'A5', d: 2 }, 52: { n: 'G5', d: 2 },
+        54: { n: 'E5', d: 2 }, 56: { n: 'D5', d: 2 }, 58: { n: 'E5', d: 2 }, 60: { n: 'G5', d: 3 },
+      },
+    },
+
+    // --- NORMAL DAY 2: Sunny Morning Funk (114 BPM, F Major) ---
+    builtin_normal_2: {
+      stepSec: 60 / 114 / 4,
+      length: 64,
+      cyclesPerSong: 3,
+      timbre: 'funk',
+      useSleigh: false,
+      kicks: makeStepSet([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
+      snares: makeStepSet([4, 12, 20, 28, 36, 44, 52, 58, 60]),
+      hats: makeEvery(64, 2, 1),
+      bass: {
+        0: 'F2', 2: 'F3', 6: 'A2', 8: 'C3', 10: 'D3', 14: 'C3',
+        16: 'D2', 18: 'D3', 22: 'F2', 24: 'A2', 26: 'C3', 30: 'A2',
+        32: 'Bb2', 34: 'Bb2', 38: 'D3', 40: 'F3', 42: 'D3', 46: 'C3',
+        48: 'C2', 50: 'C3', 54: 'E2', 56: 'G2', 58: 'Bb2', 62: 'C3',
+      },
+      chords: {
+        2: ['F3', 'A3', 'C4', 'E4'], 6: ['F3', 'A3', 'C4'], 12: ['F3', 'A3', 'C4'],
+        18: ['D3', 'F3', 'A3', 'C4'], 22: ['D3', 'F3', 'A3'], 28: ['D3', 'F3', 'A3'],
+        34: ['Bb3', 'D4', 'F4'], 38: ['Bb3', 'D4', 'F4'], 44: ['Bb3', 'D4', 'F4'],
+        50: ['C4', 'E4', 'G4', 'Bb4'], 54: ['C4', 'E4', 'G4'], 60: ['C4', 'E4', 'G4'],
+      },
+      melody: {
+        0: { n: 'A5', d: 2 }, 2: { n: 'G5', d: 2 }, 4: { n: 'F5', d: 2 }, 6: { n: 'A5', d: 2 },
+        10: { n: 'C6', d: 3 }, 14: { n: 'A5', d: 2 },
+        16: { n: 'F5', d: 2 }, 18: { n: 'G5', d: 2 }, 20: { n: 'A5', d: 3 }, 24: { n: 'F5', d: 2 },
+        28: { n: 'D5', d: 3 },
+        32: { n: 'Bb5', d: 2 }, 34: { n: 'A5', d: 2 }, 36: { n: 'G5', d: 2 }, 38: { n: 'F5', d: 2 },
+        40: { n: 'D5', d: 2 }, 42: { n: 'F5', d: 2 }, 44: { n: 'G5', d: 3 },
+        48: { n: 'A5', d: 2 }, 50: { n: 'G5', d: 2 }, 52: { n: 'E5', d: 2 }, 54: { n: 'G5', d: 2 },
+        56: { n: 'C6', d: 3 }, 60: { n: 'A5', d: 3 },
+      },
+    },
+
+    // --- NORMAL DAY 3: Office Lo-Fi Chill (92 BPM, G Major) ---
+    builtin_normal_3: {
+      stepSec: 60 / 92 / 4,
+      length: 64,
+      cyclesPerSong: 2,
+      timbre: 'lofi',
+      useSleigh: false,
+      kicks: makeStepSet([0, 7, 10, 16, 23, 26, 32, 39, 42, 48, 55, 58]),
+      snares: makeStepSet([4, 12, 20, 28, 36, 44, 52, 60]),
+      hats: makeEvery(64, 4, 2),
+      bass: {
+        0: 'G2', 8: 'B2', 16: 'E2', 24: 'G2',
+        32: 'C2', 40: 'E2', 48: 'D2', 56: 'Fs2',
+      },
+      chords: {
+        0: ['G3', 'B3', 'D4', 'Fs4'], 10: ['G3', 'B3', 'D4', 'Fs4'],
+        16: ['E3', 'G3', 'B3', 'D4'], 26: ['E3', 'G3', 'B3', 'D4'],
+        32: ['C3', 'E3', 'G3', 'B3'], 42: ['C3', 'E3', 'G3', 'B3'],
+        48: ['D3', 'Fs3', 'A3', 'C4'], 58: ['D3', 'Fs3', 'A3', 'C4'],
+      },
+      melody: {
+        0: { n: 'B4', d: 3 }, 4: { n: 'D5', d: 3 }, 8: { n: 'Fs5', d: 4 }, 12: { n: 'E5', d: 3 },
+        16: { n: 'D5', d: 4 }, 22: { n: 'B4', d: 3 }, 26: { n: 'A4', d: 4 },
+        32: { n: 'E5', d: 3 }, 36: { n: 'G5', d: 3 }, 40: { n: 'Fs5', d: 4 }, 44: { n: 'E5', d: 3 },
+        48: { n: 'D5', d: 4 }, 54: { n: 'A4', d: 3 }, 58: { n: 'B4', d: 4 },
+      },
+    },
+
+    // --- NORMAL DAY 4: Tropical Workday Vibe (108 BPM, D Major) ---
+    builtin_normal_4: {
+      stepSec: 60 / 108 / 4,
+      length: 64,
+      cyclesPerSong: 3,
+      timbre: 'tropical',
+      useSleigh: false,
+      kicks: makeStepSet([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
+      snares: makeStepSet([4, 12, 20, 28, 36, 44, 52, 60]),
+      hats: makeStepSet([2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62]),
+      bass: {
+        0: 'D2', 6: 'D3', 10: 'A2', 16: 'B2', 22: 'B2', 26: 'Fs2',
+        32: 'G2', 38: 'G3', 42: 'D3', 48: 'A2', 54: 'A2', 58: 'E2',
+      },
+      chords: {
+        0: ['D4', 'Fs4', 'A4'], 6: ['D4', 'Fs4', 'A4'], 12: ['D4', 'Fs4', 'A4'],
+        16: ['B3', 'D4', 'Fs4'], 22: ['B3', 'D4', 'Fs4'], 28: ['B3', 'D4', 'Fs4'],
+        32: ['G3', 'B3', 'D4'], 38: ['G3', 'B3', 'D4'], 44: ['G3', 'B3', 'D4'],
+        48: ['A3', 'Cs4', 'E4'], 54: ['A3', 'Cs4', 'E4'], 60: ['A3', 'Cs4', 'E4'],
+      },
+      melody: {
+        0: { n: 'Fs5', d: 2 }, 3: { n: 'A5', d: 2 }, 6: { n: 'D6', d: 2 }, 10: { n: 'A5', d: 2 }, 13: { n: 'Fs5', d: 2 },
+        16: { n: 'D5', d: 2 }, 19: { n: 'Fs5', d: 2 }, 22: { n: 'B5', d: 3 }, 26: { n: 'A5', d: 2 }, 29: { n: 'Fs5', d: 2 },
+        32: { n: 'G5', d: 2 }, 35: { n: 'B5', d: 2 }, 38: { n: 'D6', d: 2 }, 42: { n: 'B5', d: 2 }, 45: { n: 'G5', d: 2 },
+        48: { n: 'A5', d: 2 }, 51: { n: 'Cs5', d: 2 }, 54: { n: 'E5', d: 2 }, 57: { n: 'G5', d: 2 }, 60: { n: 'A5', d: 3 },
+      },
+    },
+
+    // --- NORMAL DAY 5: Energetic Synth Drive (124 BPM, A Minor -> C Major) ---
+    builtin_normal_5: {
+      stepSec: 60 / 124 / 4,
+      length: 64,
+      cyclesPerSong: 3,
+      timbre: 'synth',
+      useSleigh: false,
+      kicks: makeStepSet([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
+      snares: makeStepSet([4, 12, 20, 28, 36, 44, 52, 60]),
+      hats: makeEvery(64, 2),
+      bass: {
+        0: 'A2', 2: 'A2', 4: 'A2', 6: 'A2', 8: 'A2', 10: 'A2', 12: 'G2', 14: 'E2',
+        16: 'F2', 18: 'F2', 20: 'F2', 22: 'F2', 24: 'F2', 26: 'F2', 28: 'G2', 30: 'A2',
+        32: 'C2', 34: 'C3', 36: 'C2', 38: 'C3', 40: 'C2', 42: 'C3', 44: 'B2', 46: 'A2',
+        48: 'G2', 50: 'G3', 52: 'G2', 54: 'G3', 56: 'G2', 58: 'A2', 60: 'B2', 62: 'G2',
+      },
+      chords: {
+        0: ['A3', 'C4', 'E4'], 8: ['A3', 'C4', 'E4'],
+        16: ['F3', 'A3', 'C4'], 24: ['F3', 'A3', 'C4'],
+        32: ['C4', 'E4', 'G4'], 40: ['C4', 'E4', 'G4'],
+        48: ['G3', 'B3', 'D4'], 56: ['G3', 'B3', 'D4'],
+      },
+      melody: {
+        0: { n: 'A5', d: 2 }, 2: { n: 'E5', d: 2 }, 4: { n: 'C5', d: 2 }, 6: { n: 'E5', d: 2 },
+        8: { n: 'A5', d: 2 }, 10: { n: 'B5', d: 2 }, 12: { n: 'C6', d: 3 },
+        16: { n: 'A5', d: 2 }, 18: { n: 'F5', d: 2 }, 20: { n: 'C5', d: 2 }, 22: { n: 'F5', d: 2 },
+        24: { n: 'A5', d: 2 }, 26: { n: 'G5', d: 2 }, 28: { n: 'F5', d: 3 },
+        32: { n: 'G5', d: 2 }, 34: { n: 'E5', d: 2 }, 36: { n: 'C5', d: 2 }, 38: { n: 'E5', d: 2 },
+        40: { n: 'G5', d: 2 }, 42: { n: 'A5', d: 2 }, 44: { n: 'C6', d: 3 },
+        48: { n: 'B5', d: 2 }, 50: { n: 'G5', d: 2 }, 52: { n: 'D5', d: 2 }, 54: { n: 'G5', d: 2 },
+        56: { n: 'B5', d: 2 }, 58: { n: 'A5', d: 2 }, 60: { n: 'G5', d: 3 },
+      },
+    },
+
+    // --- CHRISTMAS 1: Jingle Bells Pop (126 BPM, C Major) ---
+    builtin_christmas: {
+      stepSec: 60 / 126 / 2,
+      length: 64,
+      cyclesPerSong: 2,
+      timbre: 'bell',
+      useSleigh: true,
+      kicks: makeEvery(64, 4),
+      snares: makeEvery(64, 4, 2),
+      sleighs: makeEvery(64, 1),
+      bass: {
+        0: 'C3', 4: 'G2', 8: 'C3', 12: 'G2',
+        16: 'C3', 20: 'E2', 24: 'G2', 28: 'C3',
+        32: 'F2', 36: 'C3', 40: 'C3', 44: 'G2',
+        48: 'G2', 52: 'D3', 56: 'C3', 60: 'G2',
+      },
+      chords: {
+        0: ['C4', 'E4', 'G4'], 4: ['C4', 'E4', 'G4'], 8: ['C4', 'E4', 'G4'], 12: ['C4', 'E4', 'G4'],
+        16: ['C4', 'E4', 'G4'], 20: ['C4', 'E4', 'G4'], 24: ['C4', 'E4', 'G4'], 28: ['G3', 'B3', 'D4'],
+        32: ['F3', 'A3', 'C4'], 36: ['F3', 'A3', 'C4'], 40: ['C4', 'E4', 'G4'], 44: ['C4', 'E4', 'G4'],
+        48: ['G3', 'B3', 'D4', 'F4'], 52: ['G3', 'B3', 'D4'], 56: ['C4', 'E4', 'G4'], 60: ['G3', 'B3', 'D4'],
+      },
+      melody: {
+        0: { n: 'E5', h: 'C5', d: 1.4 }, 2: { n: 'E5', h: 'C5', d: 1.4 }, 4: { n: 'E5', h: 'C5', d: 2.8 },
+        8: { n: 'E5', h: 'C5', d: 1.4 }, 10: { n: 'E5', h: 'C5', d: 1.4 }, 12: { n: 'E5', h: 'C5', d: 2.8 },
+        16: { n: 'E5', h: 'C5', d: 1.4 }, 18: { n: 'G5', h: 'E5', d: 1.4 }, 20: { n: 'C5', h: 'G4', d: 2.2 },
+        23: { n: 'D5', h: 'B4', d: 0.9 }, 24: { n: 'E5', h: 'C5', d: 4.5 },
+        32: { n: 'F5', h: 'A4', d: 1.4 }, 34: { n: 'F5', h: 'A4', d: 1.4 }, 36: { n: 'F5', h: 'A4', d: 2.2 },
+        39: { n: 'F5', h: 'A4', d: 0.9 }, 40: { n: 'F5', h: 'A4', d: 1.4 }, 42: { n: 'E5', h: 'C5', d: 1.4 },
+        44: { n: 'E5', h: 'C5', d: 1.4 }, 46: { n: 'E5', h: 'C5', d: 0.8 }, 47: { n: 'E5', h: 'C5', d: 0.8 },
+        48: { n: 'G5', h: 'B4', d: 1.4 }, 50: { n: 'G5', h: 'B4', d: 1.4 }, 52: { n: 'F5', h: 'D5', d: 1.4 },
+        54: { n: 'D5', h: 'B4', d: 1.4 }, 56: { n: 'C5', h: 'E4', d: 5.5 },
+      },
+    },
+
+    // --- CHRISTMAS 2: We Wish You a Merry Christmas (116 BPM, G Major, 48 eighth-steps = 8 bars of 3/4) ---
+    builtin_christmas_2: {
+      stepSec: 60 / 116 / 2,
+      length: 48,
+      cyclesPerSong: 2,
+      timbre: 'bell',
+      useSleigh: true,
+      kicks: makeStepSet([0, 6, 12, 18, 24, 30, 36, 42]),
+      snares: makeStepSet([2, 4, 8, 10, 14, 16, 20, 22, 26, 28, 32, 34, 38, 40, 44, 46]),
+      sleighs: makeEvery(48, 2),
+      bass: {
+        0: 'G2', 6: 'C3', 12: 'A2', 18: 'D3',
+        24: 'B2', 30: 'E2', 36: 'C3', 42: 'G2',
+      },
+      chords: {
+        0: ['G3', 'B3', 'D4'], 6: ['C4', 'E4', 'G4'], 12: ['A3', 'C4', 'E4'], 18: ['D3', 'Fs3', 'A3'],
+        24: ['B3', 'D4', 'Fs4'], 30: ['E3', 'G3', 'B3'], 36: ['C4', 'E4', 'G4'], 40: ['D3', 'Fs3', 'A3'], 42: ['G3', 'B3', 'D4'],
+      },
+      melody: {
+        0: { n: 'D5', h: 'B4', d: 1.8 },
+        2: { n: 'G5', h: 'D5', d: 1.8 }, 4: { n: 'G5', h: 'D5', d: 0.9 }, 5: { n: 'A5', h: 'E5', d: 0.9 },
+        6: { n: 'G5', h: 'E5', d: 0.9 }, 7: { n: 'Fs5', h: 'D5', d: 0.9 },
+        8: { n: 'E5', h: 'C5', d: 1.8 }, 10: { n: 'E5', h: 'C5', d: 1.8 }, 12: { n: 'E5', h: 'C5', d: 1.8 },
+        14: { n: 'A5', h: 'E5', d: 1.8 }, 16: { n: 'A5', h: 'E5', d: 0.9 }, 17: { n: 'B5', h: 'G5', d: 0.9 },
+        18: { n: 'A5', h: 'Fs5', d: 0.9 }, 19: { n: 'G5', h: 'E5', d: 0.9 },
+        20: { n: 'Fs5', h: 'D5', d: 1.8 }, 22: { n: 'D5', h: 'A4', d: 1.8 }, 24: { n: 'D5', h: 'B4', d: 1.8 },
+        26: { n: 'B5', h: 'G5', d: 1.8 }, 28: { n: 'B5', h: 'G5', d: 0.9 }, 29: { n: 'C6', h: 'A5', d: 0.9 },
+        30: { n: 'B5', h: 'G5', d: 0.9 }, 31: { n: 'A5', h: 'Fs5', d: 0.9 },
+        32: { n: 'G5', h: 'E5', d: 1.8 }, 34: { n: 'E5', h: 'B4', d: 1.8 },
+        36: { n: 'D5', h: 'B4', d: 0.9 }, 37: { n: 'D5', h: 'B4', d: 0.9 },
+        38: { n: 'E5', h: 'C5', d: 1.8 }, 40: { n: 'A5', h: 'Fs5', d: 1.8 }, 42: { n: 'Fs5', h: 'D5', d: 1.8 },
+        44: { n: 'G5', h: 'D5', d: 3.6 },
+      },
+    },
+
+    // --- CHRISTMAS 3: Deck the Halls Groove (122 BPM, F Major) ---
+    builtin_christmas_3: {
+      stepSec: 60 / 122 / 2,
+      length: 64,
+      cyclesPerSong: 2,
+      timbre: 'warmbell',
+      useSleigh: true,
+      kicks: makeEvery(64, 4),
+      snares: makeEvery(64, 4, 2),
+      sleighs: makeEvery(64, 1),
+      bass: {
+        0: 'F2', 4: 'C3', 8: 'F2', 12: 'C3', 16: 'Bb2', 20: 'F2', 24: 'C3', 28: 'F2',
+        32: 'F2', 36: 'C3', 40: 'F2', 44: 'C3', 48: 'Bb2', 52: 'C3', 56: 'F2', 60: 'C3',
+      },
+      chords: {
+        0: ['F3', 'A3', 'C4'], 4: ['F3', 'A3', 'C4'], 8: ['F3', 'A3', 'C4'], 12: ['C4', 'E4', 'G4'],
+        16: ['Bb3', 'D4', 'F4'], 20: ['F3', 'A3', 'C4'], 24: ['C4', 'E4', 'G4'], 28: ['F3', 'A3', 'C4'],
+        32: ['F3', 'A3', 'C4'], 36: ['F3', 'A3', 'C4'], 40: ['Bb3', 'D4', 'F4'], 44: ['F3', 'A3', 'C4'],
+        48: ['Bb3', 'D4', 'F4'], 52: ['C4', 'E4', 'G4'], 56: ['F3', 'A3', 'C4'], 60: ['C4', 'E4', 'G4'],
+      },
+      melody: {
+        0: { n: 'C6', h: 'A5', d: 2.6 }, 3: { n: 'Bb5', h: 'G5', d: 0.9 },
+        4: { n: 'A5', h: 'F5', d: 1.8 }, 6: { n: 'G5', h: 'E5', d: 1.8 },
+        8: { n: 'F5', h: 'C5', d: 1.8 }, 10: { n: 'G5', h: 'E5', d: 1.8 },
+        12: { n: 'A5', h: 'F5', d: 1.8 }, 14: { n: 'F5', h: 'C5', d: 1.8 },
+        16: { n: 'G5', h: 'D5', d: 0.9 }, 17: { n: 'A5', h: 'F5', d: 0.9 },
+        18: { n: 'Bb5', h: 'G5', d: 0.9 }, 19: { n: 'G5', h: 'E5', d: 0.9 },
+        20: { n: 'A5', h: 'F5', d: 2.6 }, 23: { n: 'G5', h: 'E5', d: 0.9 },
+        24: { n: 'F5', h: 'C5', d: 1.8 }, 26: { n: 'E5', h: 'C5', d: 1.8 },
+        28: { n: 'F5', h: 'A4', d: 3.6 },
+        32: { n: 'G5', h: 'E5', d: 2.6 }, 35: { n: 'A5', h: 'F5', d: 0.9 },
+        36: { n: 'Bb5', h: 'G5', d: 1.8 }, 38: { n: 'G5', h: 'E5', d: 1.8 },
+        40: { n: 'A5', h: 'F5', d: 2.6 }, 43: { n: 'Bb5', h: 'G5', d: 0.9 },
+        44: { n: 'C6', h: 'A5', d: 1.8 }, 46: { n: 'G5', h: 'E5', d: 1.8 },
+        48: { n: 'A5', h: 'F5', d: 0.9 }, 49: { n: 'Bb5', h: 'G5', d: 0.9 },
+        50: { n: 'C6', h: 'A5', d: 1.8 }, 52: { n: 'D6', h: 'Bb5', d: 0.9 },
+        53: { n: 'C6', h: 'A5', d: 0.9 }, 54: { n: 'Bb5', h: 'G5', d: 1.8 },
+        56: { n: 'A5', h: 'F5', d: 1.8 }, 58: { n: 'G5', h: 'E5', d: 1.8 },
+        60: { n: 'F5', h: 'C5', d: 3.8 },
+      },
+    },
+
+    // --- CHRISTMAS 4: Joy to the World Festive (118 BPM, C Major) ---
+    builtin_christmas_4: {
+      stepSec: 60 / 118 / 2,
+      length: 64,
+      cyclesPerSong: 2,
+      timbre: 'bell',
+      useSleigh: true,
+      kicks: makeStepSet([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
+      snares: makeStepSet([2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62]),
+      sleighs: makeEvery(64, 2),
+      bass: {
+        0: 'C3', 4: 'G2', 8: 'F2', 12: 'G2', 16: 'C3', 20: 'F2', 24: 'G2', 28: 'C3',
+        32: 'C3', 36: 'G2', 40: 'A2', 44: 'F2', 48: 'C3', 52: 'G2', 56: 'C3', 60: 'G2',
+      },
+      chords: {
+        0: ['C4', 'E4', 'G4'], 4: ['G3', 'B3', 'D4'], 8: ['F3', 'A3', 'C4'], 12: ['G3', 'B3', 'D4'],
+        16: ['C4', 'E4', 'G4'], 20: ['F3', 'A3', 'C4'], 24: ['G3', 'B3', 'D4'], 28: ['C4', 'E4', 'G4'],
+        32: ['C4', 'E4', 'G4'], 36: ['G3', 'B3', 'D4'], 40: ['A3', 'C4', 'E4'], 44: ['F3', 'A3', 'C4'],
+        48: ['C4', 'E4', 'G4'], 52: ['G3', 'B3', 'D4'], 56: ['C4', 'E4', 'G4'], 60: ['G3', 'B3', 'D4'],
+      },
+      melody: {
+        0: { n: 'C6', h: 'E5', d: 1.9 }, 2: { n: 'B5', h: 'D5', d: 1.0 }, 3: { n: 'A5', h: 'C5', d: 0.9 },
+        4: { n: 'G5', h: 'B4', d: 2.6 }, 7: { n: 'F5', h: 'A4', d: 0.9 },
+        8: { n: 'E5', h: 'C5', d: 1.8 }, 10: { n: 'D5', h: 'B4', d: 1.8 },
+        12: { n: 'C5', h: 'E4', d: 2.8 }, 15: { n: 'G5', h: 'C5', d: 0.9 },
+        16: { n: 'A5', h: 'F5', d: 2.8 }, 19: { n: 'A5', h: 'F5', d: 0.9 },
+        20: { n: 'B5', h: 'G5', d: 2.8 }, 23: { n: 'B5', h: 'G5', d: 0.9 },
+        24: { n: 'C6', h: 'E5', d: 4.2 },
+        32: { n: 'C6', h: 'E5', d: 0.9 }, 33: { n: 'C6', h: 'E5', d: 0.9 },
+        34: { n: 'B5', h: 'D5', d: 0.9 }, 35: { n: 'A5', h: 'C5', d: 0.9 },
+        36: { n: 'G5', h: 'B4', d: 1.8 }, 38: { n: 'G5', h: 'B4', d: 0.9 }, 39: { n: 'F5', h: 'A4', d: 0.9 },
+        40: { n: 'E5', h: 'C5', d: 1.8 }, 42: { n: 'C6', h: 'E5', d: 0.9 }, 43: { n: 'C6', h: 'E5', d: 0.9 },
+        44: { n: 'B5', h: 'D5', d: 0.9 }, 45: { n: 'A5', h: 'C5', d: 0.9 },
+        46: { n: 'G5', h: 'B4', d: 1.8 }, 48: { n: 'E5', h: 'C5', d: 1.4 },
+        50: { n: 'E5', h: 'C5', d: 1.4 }, 52: { n: 'E5', h: 'C5', d: 1.4 },
+        54: { n: 'F5', h: 'A4', d: 1.4 }, 56: { n: 'G5', h: 'B4', d: 2.2 },
+        58: { n: 'F5', h: 'D5', d: 1.2 }, 59: { n: 'E5', h: 'C5', d: 1.2 },
+        60: { n: 'D5', h: 'B4', d: 1.8 }, 62: { n: 'C5', h: 'E4', d: 2.4 },
+      },
+    },
+
+    // --- CHRISTMAS 5: Winter Wonderland Bells (110 BPM, G Major) ---
+    builtin_christmas_5: {
+      stepSec: 60 / 110 / 2,
+      length: 64,
+      cyclesPerSong: 2,
+      timbre: 'warmbell',
+      useSleigh: true,
+      kicks: makeStepSet([0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60]),
+      snares: makeStepSet([2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62]),
+      sleighs: makeEvery(64, 1),
+      bass: {
+        0: 'G2', 4: 'D3', 8: 'G2', 12: 'B2', 16: 'C3', 20: 'G2', 24: 'D3', 28: 'A2',
+        32: 'E2', 36: 'B2', 40: 'C3', 44: 'G2', 48: 'A2', 52: 'D3', 56: 'G2', 60: 'D3',
+      },
+      chords: {
+        0: ['G3', 'B3', 'D4'], 8: ['G3', 'B3', 'D4', 'Fs4'],
+        16: ['C4', 'E4', 'G4'], 24: ['D3', 'Fs3', 'A3', 'C4'],
+        32: ['E3', 'G3', 'B3'], 40: ['C4', 'E4', 'G4'],
+        48: ['A3', 'C4', 'E4'], 52: ['D3', 'Fs3', 'A3', 'C4'], 56: ['G3', 'B3', 'D4'],
+      },
+      melody: {
+        0: { n: 'D5', h: 'B4', d: 1.5 }, 2: { n: 'D5', h: 'B4', d: 2.2 },
+        5: { n: 'B4', h: 'G4', d: 1.2 }, 6: { n: 'D5', h: 'B4', d: 1.8 },
+        8: { n: 'G5', h: 'D5', d: 2.4 }, 11: { n: 'Fs5', h: 'D5', d: 1.2 }, 12: { n: 'E5', h: 'C5', d: 2.4 },
+        16: { n: 'E5', h: 'C5', d: 1.5 }, 18: { n: 'G5', h: 'E5', d: 2.2 },
+        21: { n: 'E5', h: 'C5', d: 1.2 }, 22: { n: 'D5', h: 'B4', d: 1.8 },
+        24: { n: 'Fs5', h: 'A4', d: 2.6 }, 28: { n: 'A5', h: 'D5', d: 2.6 },
+        32: { n: 'B5', h: 'G5', d: 1.8 }, 34: { n: 'A5', h: 'Fs5', d: 1.8 },
+        36: { n: 'G5', h: 'E5', d: 1.8 }, 38: { n: 'Fs5', h: 'D5', d: 1.8 },
+        40: { n: 'E5', h: 'C5', d: 2.2 }, 43: { n: 'G5', h: 'E5', d: 1.2 }, 44: { n: 'C6', h: 'G5', d: 2.6 },
+        48: { n: 'B5', h: 'E5', d: 1.8 }, 50: { n: 'A5', h: 'E5', d: 1.8 },
+        52: { n: 'Fs5', h: 'D5', d: 1.8 }, 54: { n: 'A5', h: 'D5', d: 1.8 },
+        56: { n: 'G5', h: 'B4', d: 5.5 },
+      },
+    },
+  };
+
+  function getDefaultBgmPrefs() {
+    return {
+      enabled: false,
+      mode: 'normal',
+      volume: 0.45,
+      loopMode: 'all', // 'all' (sunod-sunod) | 'one' (isa lang paulit-ulit)
+      shuffle: false,  // true = rumble / random order
+      selectedTrackIds: {
+        normal: 'builtin_normal',
+        christmas: 'builtin_christmas',
+        music: '',
+        video: '',
+      },
+    };
+  }
+
+  function loadBgmPrefs() {
+    try {
+      const raw = localStorage.getItem(BGM_PREFS_KEY);
+      if (!raw) return getDefaultBgmPrefs();
+      const parsed = JSON.parse(raw);
+      const validModes = ['normal', 'christmas', 'music', 'video'];
+      const mode = validModes.includes(parsed?.mode) ? parsed.mode : 'normal';
+      const vol = Number(parsed?.volume);
+      const loopMode = parsed?.loopMode === 'one' ? 'one' : 'all';
+      const shuffle = loopMode === 'one' ? false : Boolean(parsed?.shuffle);
+      return {
+        enabled: Boolean(parsed?.enabled),
+        mode,
+        volume: Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 0.45,
+        loopMode,
+        shuffle,
+        selectedTrackIds: {
+          normal: parsed?.selectedTrackIds?.normal || 'builtin_normal',
+          christmas: parsed?.selectedTrackIds?.christmas || 'builtin_christmas',
+          music: parsed?.selectedTrackIds?.music || '',
+          video: parsed?.selectedTrackIds?.video || '',
+        },
+      };
+    } catch (e) {
+      return getDefaultBgmPrefs();
+    }
+  }
+
+  function saveBgmPrefs(prefs) {
+    try {
+      localStorage.setItem(BGM_PREFS_KEY, JSON.stringify(prefs));
+    } catch (e) {
+      // ignore storage errors
+    }
+  }
+
+  function resolveEffectiveBgmTrack(mode) {
+    if (mode === 'christmas' || mode === 'music' || mode === 'video') return mode;
+    return 'normal';
+  }
+
+  const bgmState = {
+    prefs: loadBgmPrefs(),
+    lastNonZeroVolume: 0.45,
+    isPlaying: false,
+    waitingForGesture: false,
+    activeCategory: 'normal',
+    activePatternId: 'builtin_normal',
+    loopCount: 0,
+    timerId: null,
+    nextStepTime: 0,
+    stepIndex: 0,
+    masterGain: null,
+    filterNode: null,
+    noiseBuffer: null,
+    gestureBound: false,
+    customTracks: [], // [{ id, category, name, blob, url, addedAt }]
+    audioEl: null,
+    loadedCustomId: null,
+    idbLoaded: false,
+    shuffleHistory: [],
+  };
+  if (bgmState.prefs.volume > 0.02) {
+    bgmState.lastNonZeroVolume = bgmState.prefs.volume;
+  }
+
+  function openBgmLibraryDb() {
+    return new Promise((resolve, reject) => {
+      if (!global.indexedDB) {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = global.indexedDB.open(BGM_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(BGM_IDB_STORE)) {
+          db.createObjectStore(BGM_IDB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Failed to open music DB'));
+    });
+  }
+
+  function loadBgmCustomTracksFromDb() {
+    return openBgmLibraryDb()
+      .then(
+        (db) =>
+          new Promise((resolve, reject) => {
+            const tx = db.transaction(BGM_IDB_STORE, 'readonly');
+            const store = tx.objectStore(BGM_IDB_STORE);
+            const req = store.getAll();
+            req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+            req.onerror = () => reject(req.error);
+          })
+      )
+      .then((records) => {
+        bgmState.customTracks.forEach((t) => {
+          if (t.url) URL.revokeObjectURL(t.url);
+        });
+        bgmState.customTracks = records
+          .filter((r) => r && r.id && r.blob)
+          .sort((a, b) => Number(a.addedAt || 0) - Number(b.addedAt || 0))
+          .map((r) => ({
+            id: String(r.id),
+            category: r.category === 'christmas' ? 'christmas' : 'normal',
+            name: String(r.name || 'Custom Music'),
+            sourceKind: r.sourceKind === 'video' ? 'video' : 'audio',
+            blob: r.blob,
+            url: URL.createObjectURL(r.blob),
+            addedAt: Number(r.addedAt || Date.now()),
+          }));
+        bgmState.idbLoaded = true;
+        renderBgmTrackList();
+        syncBgmPopoverUI();
+        return bgmState.customTracks;
+      })
+      .catch(() => {
+        bgmState.idbLoaded = true;
+        return [];
+      });
+  }
+
+  function saveBgmTrackToDb(record) {
+    return openBgmLibraryDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(BGM_IDB_STORE, 'readwrite');
+          tx.objectStore(BGM_IDB_STORE).put(record);
+          tx.oncomplete = () => resolve(record);
+          tx.onerror = () => reject(tx.error);
+        })
+    );
+  }
+
+  function deleteBgmTrackFromDb(trackId) {
+    return openBgmLibraryDb().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(BGM_IDB_STORE, 'readwrite');
+          tx.objectStore(BGM_IDB_STORE).delete(trackId);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        })
+    );
+  }
+
+  function cleanTrackFileName(rawName) {
+    return String(rawName || 'My Music')
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || 'My Music';
+  }
+
+  function getPlaylistForCategory(category) {
+    const cat = resolveEffectiveBgmTrack(category);
+    if (cat === 'normal') {
+      return BGM_BUILTIN_CATALOG.normal.slice();
+    }
+    if (cat === 'christmas') {
+      return BGM_BUILTIN_CATALOG.christmas.slice();
+    }
+    if (cat === 'video') {
+      return bgmState.customTracks.filter((t) => t.sourceKind === 'video');
+    }
+    return bgmState.customTracks.filter((t) => t.sourceKind !== 'video');
+  }
+
+  function getSelectedTrackForCategory(category) {
+    const cat = resolveEffectiveBgmTrack(category);
+    const list = getPlaylistForCategory(cat);
+    if (!list.length) return null;
+    const wantedId = bgmState.prefs.selectedTrackIds?.[cat] || '';
+    const found = list.find((t) => t.id === wantedId);
+    return found || list[0];
+  }
+
+  function ensureBgmAudioEl() {
+    if (!bgmState.audioEl) {
+      // Hidden playsinline <video> acts as a universal audio+video media player
+      // so both audio files (.mp3/.m4a/.wav) and audio from videos (.mp4/.mov/.webm) play reliably
+      const media = document.createElement('video');
+      media.preload = 'auto';
+      media.playsInline = true;
+      media.setAttribute('playsinline', '');
+      media.setAttribute('webkit-playsinline', '');
+      media.muted = false;
+      media.style.cssText =
+        'position:fixed;width:0;height:0;opacity:0;pointer-events:none;left:-9999px;top:-9999px;';
+      if (document.body) {
+        document.body.appendChild(media);
+      }
+      media.addEventListener('ended', () => {
+        if (!bgmState.prefs.enabled) return;
+        const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+        const list = getPlaylistForCategory(cat);
+        if (bgmState.prefs.loopMode === 'one' || list.length <= 1) {
+          media.currentTime = 0;
+          media.play().catch(() => {});
+        } else {
+          stepBgmTrack(1);
+        }
+      });
+      media.addEventListener('error', () => {
+        if (!bgmState.isPlaying) return;
+        bgmState.isPlaying = false;
+        syncBgmPopoverUI();
+      });
+      bgmState.audioEl = media;
+    }
+    return bgmState.audioEl;
+  }
+
+  function ensureBgmAudioGraph() {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return null;
+    if (!bgmState.masterGain || bgmState.masterGain.context !== ctx) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(5200, ctx.currentTime);
+      filter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      const sampleCount = Math.floor(ctx.sampleRate * 0.18);
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      bgmState.filterNode = filter;
+      bgmState.masterGain = gain;
+      bgmState.noiseBuffer = buffer;
+    }
+    return ctx;
+  }
+
+  function applyBgmGainNow(targetVol) {
+    const vol01 = Math.min(1, Math.max(0, Number(targetVol) || 0));
+    if (bgmState.audioEl) {
+      bgmState.audioEl.volume = vol01;
+    }
+    if (!bgmState.masterGain || !sharedAudioCtx) return;
+    const now = sharedAudioCtx.currentTime;
+    const scaled = Math.max(0.0001, Math.min(0.65, vol01 * 0.56));
+    try {
+      bgmState.masterGain.gain.cancelScheduledValues(now);
+      bgmState.masterGain.gain.setTargetAtTime(scaled, now, 0.04);
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function scheduleBgmKick(ctx, startTime) {
+    if (!bgmState.masterGain) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(148, startTime);
+    osc.frequency.exponentialRampToValueAtTime(44, startTime + 0.11);
+    g.gain.setValueAtTime(0.32, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.16);
+    osc.connect(g);
+    g.connect(bgmState.masterGain);
+    osc.start(startTime);
+    osc.stop(startTime + 0.18);
+  }
+
+  function scheduleBgmSnare(ctx, startTime) {
+    if (!bgmState.masterGain || !bgmState.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = bgmState.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(1900, startTime);
+    hp.Q.setValueAtTime(0.9, startTime);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.11);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(bgmState.masterGain);
+    src.start(startTime);
+    src.stop(startTime + 0.13);
+  }
+
+  function scheduleBgmHiHat(ctx, startTime, isSleigh = false) {
+    if (!bgmState.masterGain || !bgmState.noiseBuffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = bgmState.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(isSleigh ? 6200 : 7400, startTime);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(isSleigh ? 0.085 : 0.055, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + (isSleigh ? 0.095 : 0.042));
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(bgmState.masterGain);
+    src.start(startTime);
+    src.stop(startTime + 0.11);
+  }
+
+  function scheduleBgmBassNote(ctx, noteName, startTime, durationSec) {
+    const freq = BGM_NOTE_FREQ[noteName];
+    if (!freq || !bgmState.filterNode) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, startTime);
+    g.gain.setValueAtTime(0.001, startTime);
+    g.gain.linearRampToValueAtTime(0.22, startTime + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + durationSec);
+    osc.connect(g);
+    g.connect(bgmState.filterNode);
+    osc.start(startTime);
+    osc.stop(startTime + durationSec + 0.03);
+  }
+
+  function scheduleBgmChordStab(ctx, notes, startTime, durationSec) {
+    if (!bgmState.filterNode || !notes?.length) return;
+    notes.forEach((noteName, idx) => {
+      const freq = BGM_NOTE_FREQ[noteName];
+      if (!freq) return;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sawtooth';
+      osc.frequency.setValueAtTime(freq, startTime);
+      osc.detune.setValueAtTime(idx % 2 === 0 ? 4 : -4, startTime);
+      const peak = 0.055 / Math.sqrt(notes.length);
+      g.gain.setValueAtTime(0.001, startTime);
+      g.gain.linearRampToValueAtTime(peak, startTime + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + durationSec);
+      osc.connect(g);
+      g.connect(bgmState.filterNode);
+      osc.start(startTime);
+      osc.stop(startTime + durationSec + 0.03);
+    });
+  }
+
+  function scheduleBgmLeadNote(ctx, noteName, startTime, durationSec, timbre, isHarmony = false) {
+    const freq = BGM_NOTE_FREQ[noteName];
+    if (!freq || !bgmState.filterNode) return;
+    const scale = isHarmony ? 0.55 : 1;
+    let partials;
+    if (timbre === 'bell') {
+      partials = [
+        { mult: 1, type: 'triangle', amp: 0.145 * scale, decay: Math.max(0.22, durationSec) },
+        { mult: 2, type: 'sine', amp: 0.062 * scale, decay: Math.max(0.15, durationSec * 0.72) },
+      ];
+    } else if (timbre === 'warmbell') {
+      partials = [
+        { mult: 1, type: 'sine', amp: 0.14 * scale, decay: Math.max(0.26, durationSec * 1.15) },
+        { mult: 2, type: 'triangle', amp: 0.048 * scale, decay: Math.max(0.16, durationSec * 0.65) },
+      ];
+    } else if (timbre === 'lofi') {
+      partials = [
+        { mult: 1, type: 'sine', amp: 0.135 * scale, decay: Math.max(0.28, durationSec * 1.1) },
+        { mult: 1, type: 'triangle', amp: 0.045 * scale, decay: Math.max(0.18, durationSec * 0.85) },
+      ];
+    } else if (timbre === 'tropical') {
+      partials = [
+        { mult: 1, type: 'triangle', amp: 0.14 * scale, decay: Math.max(0.14, durationSec * 0.75) },
+        { mult: 3, type: 'sine', amp: 0.032 * scale, decay: Math.max(0.08, durationSec * 0.35) },
+      ];
+    } else if (timbre === 'funk') {
+      partials = [
+        { mult: 1, type: 'square', amp: 0.052 * scale, decay: Math.max(0.16, durationSec * 0.9) },
+        { mult: 1, type: 'triangle', amp: 0.105 * scale, decay: Math.max(0.2, durationSec) },
+      ];
+    } else if (timbre === 'synth') {
+      partials = [
+        { mult: 1, type: 'sawtooth', amp: 0.072 * scale, decay: Math.max(0.18, durationSec) },
+        { mult: 2, type: 'sine', amp: 0.038 * scale, decay: Math.max(0.14, durationSec * 0.7) },
+      ];
+    } else {
+      partials = [
+        { mult: 1, type: 'sawtooth', amp: 0.068 * scale, decay: Math.max(0.18, durationSec) },
+        { mult: 1, type: 'triangle', amp: 0.095 * scale, decay: Math.max(0.22, durationSec * 1.05) },
+      ];
+    }
+    partials.forEach((p) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(freq * p.mult, startTime);
+      g.gain.setValueAtTime(0.001, startTime);
+      g.gain.linearRampToValueAtTime(p.amp, startTime + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, startTime + p.decay);
+      osc.connect(g);
+      g.connect(bgmState.filterNode);
+      osc.start(startTime);
+      osc.stop(startTime + p.decay + 0.03);
+    });
+  }
+
+  function runBgmSchedulerTick() {
+    if (!bgmState.isPlaying || !sharedAudioCtx) return;
+    if (sharedAudioCtx.state !== 'running') return;
+
+    const fallbackId = bgmState.activeCategory === 'christmas' ? 'builtin_christmas' : 'builtin_normal';
+    const pattern = BGM_BUILTIN_PATTERNS[bgmState.activePatternId] || BGM_BUILTIN_PATTERNS[fallbackId];
+    if (!pattern) return;
+    const isSleighTrack = Boolean(pattern.useSleigh);
+    const timbre = pattern.timbre || (isSleighTrack ? 'bell' : 'pop');
+    const lookAheadSec = 0.22;
+
+    while (bgmState.nextStepTime < sharedAudioCtx.currentTime + lookAheadSec) {
+      const idx = bgmState.stepIndex % pattern.length;
+      const when = bgmState.nextStepTime;
+
+      if (pattern.kicks && pattern.kicks.has(idx)) scheduleBgmKick(sharedAudioCtx, when);
+      if (pattern.snares && pattern.snares.has(idx)) scheduleBgmSnare(sharedAudioCtx, when);
+      if (isSleighTrack) {
+        if (pattern.sleighs && pattern.sleighs.has(idx)) scheduleBgmHiHat(sharedAudioCtx, when, true);
+      } else if (pattern.hats && pattern.hats.has(idx)) {
+        scheduleBgmHiHat(sharedAudioCtx, when, false);
+      }
+
+      const bassNote = pattern.bass?.[idx];
+      if (bassNote) {
+        scheduleBgmBassNote(sharedAudioCtx, bassNote, when, pattern.stepSec * 2.4);
+      }
+      const chordNotes = pattern.chords?.[idx];
+      if (chordNotes) {
+        scheduleBgmChordStab(sharedAudioCtx, chordNotes, when, pattern.stepSec * (isSleighTrack ? 3.2 : 4.2));
+      }
+      const melodyEvent = pattern.melody?.[idx];
+      if (melodyEvent) {
+        scheduleBgmLeadNote(sharedAudioCtx, melodyEvent.n, when, pattern.stepSec * melodyEvent.d, timbre, false);
+        if (melodyEvent.h) {
+          scheduleBgmLeadNote(sharedAudioCtx, melodyEvent.h, when, pattern.stepSec * melodyEvent.d, timbre, true);
+        }
+      }
+
+      bgmState.nextStepTime += pattern.stepSec;
+      const nextStep = bgmState.stepIndex + 1;
+      if (nextStep >= pattern.length) {
+        bgmState.stepIndex = 0;
+        bgmState.loopCount += 1;
+        const cyclesLimit = pattern.cyclesPerSong || 2;
+        if (bgmState.loopCount >= cyclesLimit) {
+          bgmState.loopCount = 0;
+          if (bgmState.prefs.loopMode !== 'one') {
+            if (bgmState.timerId) {
+              clearInterval(bgmState.timerId);
+              bgmState.timerId = null;
+            }
+            const delayMs = Math.max(80, Math.round((bgmState.nextStepTime - sharedAudioCtx.currentTime) * 1000));
+            setTimeout(() => {
+              if (bgmState.isPlaying && bgmState.prefs.enabled && bgmState.prefs.loopMode !== 'one') {
+                stepBgmTrack(1);
+              }
+            }, delayMs);
+            break;
+          }
+        }
+      } else {
+        bgmState.stepIndex = nextStep;
+      }
+    }
+  }
+
+  function stopSynthOnly() {
+    if (bgmState.timerId) {
+      clearInterval(bgmState.timerId);
+      bgmState.timerId = null;
+    }
+    if (bgmState.masterGain && sharedAudioCtx) {
+      try {
+        const now = sharedAudioCtx.currentTime;
+        bgmState.masterGain.gain.cancelScheduledValues(now);
+        bgmState.masterGain.gain.setTargetAtTime(0.0001, now, 0.04);
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  function stopCustomAudioOnly() {
+    if (bgmState.audioEl) {
+      try {
+        bgmState.audioEl.pause();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  function stopBgmPlayback(keepEnabledPref = false) {
+    stopSynthOnly();
+    stopCustomAudioOnly();
+    bgmState.isPlaying = false;
+    bgmState.waitingForGesture = false;
+    if (!keepEnabledPref) {
+      bgmState.prefs.enabled = false;
+      saveBgmPrefs(bgmState.prefs);
+    }
+    syncBgmPopoverUI();
+  }
+
+  function startBgmPlayback(fromUserGesture = false) {
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    bgmState.activeCategory = cat;
+
+    const selected = getSelectedTrackForCategory(cat);
+    if (!selected) {
+      stopBgmPlayback(false);
+      return;
+    }
+
+    bgmState.prefs.enabled = true;
+    saveBgmPrefs(bgmState.prefs);
+
+    if (!selected.isBuiltin && selected.url) {
+      stopSynthOnly();
+      const audio = ensureBgmAudioEl();
+      if (bgmState.loadedCustomId !== selected.id || audio.src !== selected.url) {
+        audio.src = selected.url;
+        audio.currentTime = 0;
+        bgmState.loadedCustomId = selected.id;
+      }
+      audio.volume = Math.min(1, Math.max(0, Number(bgmState.prefs.volume) || 0));
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          bgmState.isPlaying = true;
+          bgmState.waitingForGesture = false;
+          syncBgmPopoverUI();
+        }).catch(() => {
+          bgmState.isPlaying = false;
+          bgmState.waitingForGesture = true;
+          bindBgmAutoResumeGesture();
+          syncBgmPopoverUI();
+        });
+      } else {
+        bgmState.isPlaying = true;
+        bgmState.waitingForGesture = false;
+        syncBgmPopoverUI();
+      }
+      return;
+    }
+
+    stopCustomAudioOnly();
+    const ctx = ensureBgmAudioGraph();
+    if (!ctx) return;
+
+    const beginLoop = () => {
+      if (!bgmState.prefs.enabled) return;
+      bgmState.waitingForGesture = false;
+      bgmState.isPlaying = true;
+      bgmState.activePatternId = selected.id;
+      bgmState.stepIndex = 0;
+      bgmState.loopCount = 0;
+      bgmState.nextStepTime = ctx.currentTime + 0.05;
+      applyBgmGainNow(bgmState.prefs.volume);
+      if (bgmState.timerId) clearInterval(bgmState.timerId);
+      bgmState.timerId = setInterval(runBgmSchedulerTick, 75);
+      runBgmSchedulerTick();
+      syncBgmPopoverUI();
+    };
+
+    if (ctx.state === 'running') {
+      beginLoop();
+    } else if (fromUserGesture) {
+      ctx
+        .resume()
+        .then(() => {
+          if (ctx.state === 'running') beginLoop();
+        })
+        .catch(() => {
+          bgmState.waitingForGesture = true;
+          bindBgmAutoResumeGesture();
+          syncBgmPopoverUI();
+        });
+    } else {
+      bgmState.waitingForGesture = true;
+      bindBgmAutoResumeGesture();
+      syncBgmPopoverUI();
+    }
+  }
+
+  function bindBgmAutoResumeGesture() {
+    if (bgmState.gestureBound) return;
+    bgmState.gestureBound = true;
+    const resumeHandler = () => {
+      bgmState.gestureBound = false;
+      if (bgmState.prefs.enabled && !bgmState.isPlaying) {
+        startBgmPlayback(true);
+      }
+    };
+    document.addEventListener('pointerdown', resumeHandler, { once: true, passive: true });
+    document.addEventListener('keydown', resumeHandler, { once: true, passive: true });
+  }
+
+  function selectBgmTrack(trackId, autoPlay = true) {
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    if (!bgmState.prefs.selectedTrackIds) {
+      bgmState.prefs.selectedTrackIds = { normal: 'builtin', christmas: 'builtin' };
+    }
+    bgmState.prefs.selectedTrackIds[cat] = trackId;
+    saveBgmPrefs(bgmState.prefs);
+    if (autoPlay) {
+      startBgmPlayback(true);
+    } else {
+      syncBgmPopoverUI();
+    }
+    renderBgmTrackList();
+  }
+
+  function stepBgmTrack(delta) {
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    const list = getPlaylistForCategory(cat);
+    if (!list.length) return;
+    const current = getSelectedTrackForCategory(cat);
+    if (list.length === 1) {
+      if (bgmState.audioEl && !list[0].isBuiltin) {
+        bgmState.audioEl.currentTime = 0;
+        if (bgmState.prefs.enabled) bgmState.audioEl.play().catch(() => {});
+      }
+      return;
+    }
+
+    if (bgmState.prefs.shuffle) {
+      if (delta < 0 && bgmState.shuffleHistory.length) {
+        while (bgmState.shuffleHistory.length) {
+          const prevId = bgmState.shuffleHistory.pop();
+          const prevTrack = list.find((t) => t.id === prevId && t.id !== current?.id);
+          if (prevTrack) {
+            selectBgmTrack(prevTrack.id, true);
+            return;
+          }
+        }
+      }
+      if (current?.id) {
+        bgmState.shuffleHistory.push(current.id);
+        if (bgmState.shuffleHistory.length > 25) bgmState.shuffleHistory.shift();
+      }
+      const candidates = list.filter((t) => t.id !== current?.id);
+      const picked = candidates[Math.floor(Math.random() * candidates.length)] || list[0];
+      selectBgmTrack(picked.id, true);
+      return;
+    }
+
+    const curIdx = Math.max(0, list.findIndex((t) => t.id === current?.id));
+    const nextIdx = (curIdx + delta + list.length) % list.length;
+    selectBgmTrack(list[nextIdx].id, true);
+  }
+
+  function toggleBgmLoopMode() {
+    const nextMode = bgmState.prefs.loopMode === 'one' ? 'all' : 'one';
+    bgmState.prefs.loopMode = nextMode;
+    if (nextMode === 'one') {
+      bgmState.prefs.shuffle = false;
+    }
+    saveBgmPrefs(bgmState.prefs);
+    syncBgmPopoverUI();
+  }
+
+  function toggleBgmShuffle() {
+    const nextShuffle = !bgmState.prefs.shuffle;
+    bgmState.prefs.shuffle = nextShuffle;
+    if (nextShuffle && bgmState.prefs.loopMode === 'one') {
+      bgmState.prefs.loopMode = 'all';
+    }
+    bgmState.shuffleHistory = [];
+    saveBgmPrefs(bgmState.prefs);
+    syncBgmPopoverUI();
+  }
+
+  async function handleAddBgmMusicFiles(fileList) {
+    const rawFiles = Array.from(fileList || []);
+    const files = rawFiles.filter(
+      (f) =>
+        f &&
+        (f.type.startsWith('audio/') ||
+          f.type.startsWith('video/') ||
+          /\.(mp3|wav|ogg|m4a|aac|flac|opus|wma|mp4|mov|m4v|webm|mkv|3gp|avi)$/i.test(f.name || ''))
+    );
+    if (!files.length) {
+      if (rawFiles.length && typeof showHeadsUpNotification === 'function') {
+        showHeadsUpNotification({
+          title: 'Unsupported File',
+          message: 'Please select a music or video file (MP3, M4A, WAV, MP4, MOV, etc.).',
+          type: 'error',
+          playSound: false,
+          notifyDevice: false,
+        });
+      }
+      return;
+    }
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    let firstAddedId = null;
+    let firstAddedKind = 'audio';
+    let firstAddedName = '';
+
+    for (const file of files) {
+      const isVideo =
+        file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm|mkv|3gp|avi)$/i.test(file.name || '');
+      const sourceKind = isVideo ? 'video' : 'audio';
+      const targetTab = isVideo ? 'video' : 'music';
+      const id = `bgm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const cleanName = cleanTrackFileName(file.name);
+      const record = {
+        id,
+        category: targetTab,
+        name: cleanName,
+        sourceKind,
+        type: file.type || (isVideo ? 'video/mp4' : 'audio/mpeg'),
+        blob: file,
+        addedAt: Date.now(),
+      };
+      try {
+        await saveBgmTrackToDb(record);
+      } catch (err) {
+        // Fallback in-memory playback even if IndexedDB quota is restricted
+      }
+      const url = URL.createObjectURL(file);
+      bgmState.customTracks.push({
+        id: record.id,
+        category: targetTab,
+        name: record.name,
+        sourceKind,
+        blob: record.blob,
+        url,
+        addedAt: record.addedAt,
+      });
+      if (!firstAddedId) {
+        firstAddedId = record.id;
+        firstAddedKind = sourceKind;
+        firstAddedName = record.name;
+      }
+    }
+
+    if (firstAddedId) {
+      const targetMode = firstAddedKind === 'video' ? 'video' : 'music';
+      bgmState.prefs.mode = targetMode;
+      bgmState.activeCategory = targetMode;
+      if (!bgmState.prefs.selectedTrackIds) {
+        bgmState.prefs.selectedTrackIds = getDefaultBgmPrefs().selectedTrackIds;
+      }
+      bgmState.prefs.selectedTrackIds[targetMode] = firstAddedId;
+      saveBgmPrefs(bgmState.prefs);
+      startBgmPlayback(true);
+      if (typeof showHeadsUpNotification === 'function') {
+        const tabLabel = targetMode === 'video' ? 'Video Audio' : 'My Music';
+        showHeadsUpNotification({
+          title: targetMode === 'video' ? 'Video Audio Added' : 'Music Added',
+          message:
+            files.length > 1
+              ? `${files.length} tracks added to ${tabLabel}.`
+              : `Playing "${firstAddedName}" (${tabLabel}).`,
+          type: 'success',
+          playSound: false,
+          notifyDevice: false,
+        });
+      }
+    } else {
+      renderBgmTrackList();
+      syncBgmPopoverUI();
+    }
+  }
+
+  async function removeCustomBgmTrack(trackId) {
+    const idx = bgmState.customTracks.findIndex((t) => t.id === trackId);
+    if (idx === -1) return;
+    const [removed] = bgmState.customTracks.splice(idx, 1);
+    if (removed?.url) {
+      try {
+        URL.revokeObjectURL(removed.url);
+      } catch (e) {
+        // ignore
+      }
+    }
+    try {
+      await deleteBgmTrackFromDb(trackId);
+    } catch (e) {
+      // ignore
+    }
+    const tab = removed.sourceKind === 'video' ? 'video' : 'music';
+    const remaining = getPlaylistForCategory(tab);
+    const wasSelected = bgmState.prefs.selectedTrackIds?.[tab] === trackId;
+    if (wasSelected) {
+      bgmState.prefs.selectedTrackIds[tab] = remaining[0]?.id || '';
+      saveBgmPrefs(bgmState.prefs);
+      if (resolveEffectiveBgmTrack(bgmState.prefs.mode) === tab) {
+        if (remaining.length && bgmState.prefs.enabled) {
+          startBgmPlayback(true);
+        } else {
+          stopBgmPlayback(false);
+        }
+      }
+    }
+    renderBgmTrackList();
+    syncBgmPopoverUI();
+  }
+
+  function setBgmMode(mode, autoPlay = true) {
+    if (!['normal', 'christmas', 'music', 'video'].includes(mode)) return;
+    bgmState.prefs.mode = mode;
+    bgmState.activeCategory = mode;
+    const list = getPlaylistForCategory(mode);
+    saveBgmPrefs(bgmState.prefs);
+
+    if (!list.length) {
+      // Tab has no uploaded tracks yet — stop previous tab's sound cleanly so only this tab's state is shown
+      stopBgmPlayback(false);
+      renderBgmTrackList();
+      syncBgmPopoverUI();
+      return;
+    }
+
+    if (autoPlay && !bgmState.prefs.enabled) {
+      bgmState.prefs.enabled = true;
+      saveBgmPrefs(bgmState.prefs);
+    }
+
+    if (bgmState.prefs.enabled) {
+      startBgmPlayback(true);
+    } else {
+      syncBgmPopoverUI();
+    }
+    renderBgmTrackList();
+  }
+
+  function setBgmVolume(volume01) {
+    const clamped = Math.min(1, Math.max(0, Number(volume01) || 0));
+    bgmState.prefs.volume = clamped;
+    if (clamped > 0.02) {
+      bgmState.lastNonZeroVolume = clamped;
+    }
+    saveBgmPrefs(bgmState.prefs);
+    applyBgmGainNow(clamped);
+    syncBgmPopoverUI();
+  }
+
+  async function openBgmMediaPicker(kind) {
+    const isVideo = kind === 'video';
+    const isAndroid = /Android/i.test(navigator.userAgent || '');
+
+    const isTopLevel = (() => {
+      try {
+        return window.self === window.top;
+      } catch (e) {
+        return false;
+      }
+    })();
+
+    // Desktop Chromium browsers (top-level): File System Access API jumps directly to the Music / Videos folder
+    if (!isAndroid && isTopLevel && typeof window.showOpenFilePicker === 'function') {
+      try {
+        const handles = await window.showOpenFilePicker({
+          id: isVideo ? 'leyeco_bgm_videos' : 'leyeco_bgm_music',
+          startIn: isVideo ? 'videos' : 'music',
+          multiple: true,
+          excludeAcceptAllOption: false,
+          types: isVideo
+            ? [
+                {
+                  description: 'Video Files',
+                  accept: {
+                    'video/*': ['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.3gp', '.avi'],
+                  },
+                },
+              ]
+            : [
+                {
+                  description: 'Music & Audio Files',
+                  accept: {
+                    'audio/*': ['.mp3', '.m4a', '.wav', '.ogg', '.aac', '.flac', '.opus', '.wma'],
+                  },
+                },
+              ],
+        });
+        if (handles && handles.length) {
+          const pickedFiles = await Promise.all(handles.map((h) => h.getFile()));
+          await handleAddBgmMusicFiles(pickedFiles);
+        }
+        return;
+      } catch (err) {
+        // User cancelled the native picker — do not open a second dialog
+        if (err && (err.name === 'AbortError' || err.name === 'NotAllowedError')) {
+          return;
+        }
+        // Fallback to <input type="file"> when blocked in iframe or unsupported
+      }
+    }
+
+    const inputEl = document.getElementById(isVideo ? 'bgmVideoInput' : 'bgmFileInput');
+    if (!inputEl) return;
+
+    // On Android, omitting `multiple` on pure `accept="audio/*"` sends a single-pick ACTION_GET_CONTENT
+    // intent so OEM Audio/Sound/Music pickers can respond instead of locking into multi-select Recent.
+    if (!isVideo && isAndroid) {
+      inputEl.removeAttribute('multiple');
+    } else {
+      inputEl.setAttribute('multiple', '');
+    }
+    inputEl.click();
+  }
+
+  function toggleBgmEnabled() {
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    const list = getPlaylistForCategory(cat);
+    if (!list.length) {
+      // Clicking Play on an empty My Music or Video Audio tab opens the matching picker directly
+      if (cat === 'video') {
+        openBgmMediaPicker('video');
+      } else if (cat === 'music') {
+        openBgmMediaPicker('music');
+      }
+      return;
+    }
+    if (bgmState.prefs.enabled && bgmState.isPlaying) {
+      stopBgmPlayback(false);
+    } else {
+      if (bgmState.prefs.volume <= 0.01) {
+        bgmState.prefs.volume = bgmState.lastNonZeroVolume || 0.45;
+      }
+      startBgmPlayback(true);
+    }
+  }
+
+  function syncBgmForThemeChange() {
+    syncBgmPopoverUI();
+  }
+
+  function renderBgmTrackList() {
+    const listEl = document.getElementById('bgmTrackList');
+    if (!listEl) return;
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    const list = getPlaylistForCategory(cat);
+    const selected = getSelectedTrackForCategory(cat);
+
+    const rowsHtml = list
+      .map((item) => {
+        const isActive = Boolean(selected && item.id === selected.id);
+        return `
+          <div class="bgm-track-row${isActive ? ' active' : ''}" data-bgm-track-id="${escapeHtml(item.id)}">
+            <button type="button" class="bgm-track-select-btn" data-bgm-select-id="${escapeHtml(item.id)}" title="${escapeHtml(item.name)}">
+              <span class="bgm-track-icon" aria-hidden="true">
+                ${
+                  isActive && bgmState.isPlaying
+                    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="9" width="3.5" height="11" rx="1"/><rect x="10.2" y="4" width="3.5" height="16" rx="1"/><rect x="16.5" y="12" width="3.5" height="8" rx="1"/></svg>'
+                    : '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+                }
+              </span>
+              <span class="bgm-track-name">${escapeHtml(item.name)}</span>
+            </button>
+            ${
+              item.isBuiltin
+                ? ''
+                : `<button type="button" class="bgm-track-del-btn" data-bgm-del-id="${escapeHtml(item.id)}" aria-label="Remove track" title="Remove">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                      <path d="M10 11v6"></path>
+                      <path d="M14 11v6"></path>
+                    </svg>
+                  </button>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    let addRowHtml = '';
+    if (cat === 'music' || cat === 'video') {
+      const actionAttr = cat === 'video' ? 'video' : 'music';
+      const label = cat === 'video' ? 'Add Video Audio' : 'Add Music';
+      addRowHtml = `
+        <button type="button" class="bgm-add-inline-btn" data-bgm-add-kind="${actionAttr}" title="${label}" aria-label="${label}">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>${label}</span>
+        </button>
+      `;
+    }
+
+    listEl.innerHTML = rowsHtml + addRowHtml;
+  }
+
+  function syncBgmPopoverUI() {
+    const btn = document.getElementById('bgmMenuBtn');
+    const playBtn = document.getElementById('bgmPlayPauseBtn');
+    const slider = document.getElementById('bgmVolumeSlider');
+    const volText = document.getElementById('bgmVolumeValue');
+    const muteBtn = document.getElementById('bgmMuteBtn');
+    const statusText = document.getElementById('bgmNowPlayingText');
+    const eqWrap = document.getElementById('bgmEqBars');
+    const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+    const selected = getSelectedTrackForCategory(cat);
+    const volPct = Math.round((bgmState.prefs.volume || 0) * 100);
+    const activePlaying = Boolean(bgmState.prefs.enabled && bgmState.isPlaying && volPct > 0);
+
+    if (btn) {
+      btn.classList.toggle('is-playing', activePlaying);
+      btn.setAttribute('data-bgm-track', cat);
+    }
+    if (playBtn) {
+      const playingNow = Boolean(bgmState.prefs.enabled && bgmState.isPlaying);
+      playBtn.classList.toggle('is-on', playingNow);
+      playBtn.setAttribute('aria-pressed', String(playingNow));
+      playBtn.setAttribute('title', playingNow ? 'Pause' : 'Play');
+      playBtn.setAttribute('aria-label', playingNow ? 'Pause' : 'Play');
+      playBtn.innerHTML = playingNow
+        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1.2"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.2"/></svg>'
+        : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>';
+    }
+    document.querySelectorAll('.bgm-mode-icon-btn[data-bgm-mode]').forEach((mBtn) => {
+      const m = mBtn.getAttribute('data-bgm-mode');
+      const isSelected = m === cat;
+      mBtn.classList.toggle('active', isSelected);
+      mBtn.setAttribute('aria-pressed', String(isSelected));
+    });
+    if (slider && Number(slider.value) !== volPct) {
+      slider.value = String(volPct);
+    }
+    if (volText) {
+      volText.textContent = `${volPct}%`;
+    }
+    if (muteBtn) {
+      muteBtn.classList.toggle('is-muted', volPct === 0);
+      muteBtn.setAttribute('aria-label', volPct === 0 ? 'Unmute' : 'Mute');
+      muteBtn.setAttribute('title', volPct === 0 ? 'Unmute' : 'Mute');
+    }
+    const shuffleBtn = document.getElementById('bgmShuffleBtn');
+    const loopBtn = document.getElementById('bgmLoopModeBtn');
+    if (shuffleBtn) {
+      const isShuffleOn = Boolean(bgmState.prefs.shuffle);
+      shuffleBtn.classList.toggle('is-active', isShuffleOn);
+      shuffleBtn.setAttribute('aria-pressed', String(isShuffleOn));
+      shuffleBtn.setAttribute('title', isShuffleOn ? 'Shuffle / Rumble: ON' : 'Shuffle / Rumble: OFF');
+      shuffleBtn.setAttribute('aria-label', isShuffleOn ? 'Shuffle On' : 'Shuffle Off');
+    }
+    if (loopBtn) {
+      const isRepeatOne = bgmState.prefs.loopMode === 'one';
+      loopBtn.classList.toggle('is-repeat-one', isRepeatOne);
+      loopBtn.classList.toggle('is-repeat-all', !isRepeatOne);
+      loopBtn.setAttribute('aria-pressed', String(isRepeatOne));
+      loopBtn.setAttribute(
+        'title',
+        isRepeatOne ? 'Repeat One (Isa lang paulit-ulit)' : 'Play All (Sunod-sunod)'
+      );
+      loopBtn.setAttribute(
+        'aria-label',
+        isRepeatOne ? 'Repeat One Track' : 'Play All Tracks Sequentially'
+      );
+      loopBtn.innerHTML = isRepeatOne
+        ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="17 2 21 6 17 10"></polyline>
+            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+            <polyline points="7 22 3 18 7 14"></polyline>
+            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+            <path d="M11 10h1.5v5"></path>
+          </svg>`
+        : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="17 2 21 6 17 10"></polyline>
+            <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+            <polyline points="7 22 3 18 7 14"></polyline>
+            <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+          </svg>`;
+    }
+    if (eqWrap) {
+      eqWrap.classList.toggle('is-active', activePlaying);
+    }
+    if (statusText) {
+      const emptyLabel =
+        cat === 'video' ? 'No video audio yet' : cat === 'music' ? 'No added music yet' : 'Paused';
+      const songTitle = selected?.name || emptyLabel;
+      if (!selected) {
+        statusText.textContent = emptyLabel;
+      } else if (!bgmState.prefs.enabled) {
+        statusText.textContent = songTitle;
+      } else if (bgmState.waitingForGesture) {
+        statusText.textContent = `Tap to play • ${songTitle}`;
+      } else if (volPct === 0) {
+        statusText.textContent = `Muted • ${songTitle}`;
+      } else {
+        statusText.textContent = songTitle;
+      }
+    }
+    renderBgmTrackList();
+  }
+
+  window.addEventListener('beforeunload', () => {
+    stopSynthOnly();
+    stopCustomAudioOnly();
+    bgmState.customTracks.forEach((t) => {
+      if (t.url) URL.revokeObjectURL(t.url);
+    });
+  });
+
+  /* --------------------------------------------------------------------------
    * Role-Based Portal Access Matrix & Server/Client Session Guard
    * ----------------------------------------------------------------------- */
   const PORTAL_ROLE_GUARD_RULES = [
@@ -243,7 +1797,7 @@
       sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
       sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
       sessionStorage.removeItem('leyeco_session_login_sig_v1');
-      Store?.clearSessionLoginSignature?.();
+      global.LeyecoRequisitionStore?.clearSessionLoginSignature?.();
     } catch (e) {
       // ignore
     }
@@ -500,6 +2054,8 @@
       pillBtn.setAttribute('data-label', targetLabel);
       pillBtn.setAttribute('aria-label', targetLabel);
     }
+
+    syncBgmForThemeChange();
   }
 
   function toggleTheme() {
@@ -866,7 +2422,7 @@
     try {
       sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
       sessionStorage.removeItem('leyeco_session_login_sig_v1');
-      Store?.clearSessionLoginSignature?.();
+      global.LeyecoRequisitionStore?.clearSessionLoginSignature?.();
     } catch (e) {
       // ignore
     }
@@ -1263,6 +2819,7 @@
         <div class="global-settings-dialog sig-security-dialog" style="max-width: 580px;" role="dialog" aria-modal="true" aria-labelledby="globalSigSecurityTitle">
           <div class="global-settings-head" style="align-items:center;">
             <h3 id="globalSigSecurityTitle">Signature required</h3>
+            <span id="globalSigSecurityStepBadge" class="sig-step-indicator hidden">Step 1 of 2</span>
           </div>
 
           <div id="globalSigSecurityBanner" class="alert-banner hidden"></div>
@@ -1270,6 +2827,7 @@
           <div class="req-sig-block">
             <div class="req-sig-head">
               <strong id="globalSigSecurityPadLabel">Signature</strong>
+              <small id="globalSigSecurityHint" class="sig-step-hint hidden"></small>
             </div>
 
             <div class="req-sig-split">
@@ -1291,6 +2849,18 @@
           </div>
 
           <div class="sig-modal-footer">
+            <button
+              type="button"
+              id="backGlobalSigSecurityBtn"
+              class="decision-icon-btn decision-icon-neutral hidden"
+              aria-label="Start Over (Step 1)"
+              title="Start Over (Step 1)"
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10"></polyline>
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+              </svg>
+            </button>
             <button
               type="button"
               id="clearGlobalSigSecurityBtn"
@@ -1833,6 +3403,21 @@
 
   let sigSecurityPad = null;
   let sigSecurityPendingCallback = null;
+  let sigSecuritySetupStep = 1;
+  let sigSecurityFirstDraft = null;
+  let sigSecurityVerifying = false;
+
+  const SIG_CONFIRM_CHECK_SVG = `
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+      <polyline points="22 4 12 14.01 9 11.01"></polyline>
+    </svg>`;
+  const SIG_NEXT_STEP_SVG = `
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"></circle>
+      <polyline points="12 16 16 12 12 8"></polyline>
+      <line x1="8" y1="12" x2="16" y2="12"></line>
+    </svg>`;
 
   function getSessionSecurityToken(identity) {
     const cached = readCachedSessionUser();
@@ -1872,35 +3457,85 @@
     const isSetupMode = forceSetup || !sigState.hasSignature;
     const modal = document.getElementById('globalSigSecurityModal');
     const titleEl = document.getElementById('globalSigSecurityTitle');
+    const stepBadgeEl = document.getElementById('globalSigSecurityStepBadge');
     const padLabelEl = document.getElementById('globalSigSecurityPadLabel');
+    const hintEl = document.getElementById('globalSigSecurityHint');
     const bannerEl = document.getElementById('globalSigSecurityBanner');
     const canvasEl = document.getElementById('globalSigSecurityCanvas');
     const previewImgEl = document.getElementById('globalSigSecurityPreviewImg');
     const previewNameEl = document.getElementById('globalSigSecurityPreviewName');
     const previewRoleEl = document.getElementById('globalSigSecurityPreviewRole');
+    const backBtn = document.getElementById('backGlobalSigSecurityBtn');
     const confirmBtn = document.getElementById('confirmGlobalSigSecurityBtn');
     const clearBtn = document.getElementById('clearGlobalSigSecurityBtn');
     if (!modal || !canvasEl) return;
 
     sigSecurityPendingCallback = typeof onVerified === 'function' ? onVerified : null;
     modal.dataset.securityMode = isSetupMode ? 'setup' : 'verify';
+    sigSecuritySetupStep = 1;
+    sigSecurityFirstDraft = null;
+    sigSecurityVerifying = false;
 
-    if (titleEl) {
-      titleEl.textContent = 'Signature required';
+    function syncSigSecurityStepUI() {
+      const mode = modal.dataset.securityMode || 'verify';
+      if (mode === 'setup') {
+        if (sigSecuritySetupStep === 1) {
+          if (titleEl) titleEl.textContent = 'Register Signature';
+          if (stepBadgeEl) {
+            stepBadgeEl.textContent = 'Step 1 of 2';
+            stepBadgeEl.classList.remove('hidden', 'is-confirm');
+          }
+          if (padLabelEl) padLabelEl.textContent = 'Signature';
+          if (hintEl) {
+            hintEl.textContent = 'Draw your signature, then continue to confirm.';
+            hintEl.classList.remove('hidden');
+          }
+          backBtn?.classList.add('hidden');
+          if (confirmBtn) {
+            confirmBtn.innerHTML = SIG_NEXT_STEP_SVG;
+            confirmBtn.setAttribute('aria-label', 'Next: Confirm Signature');
+            confirmBtn.setAttribute('title', 'Next: Confirm Signature');
+          }
+        } else {
+          if (titleEl) titleEl.textContent = 'Confirm Signature';
+          if (stepBadgeEl) {
+            stepBadgeEl.textContent = 'Step 2 of 2';
+            stepBadgeEl.classList.remove('hidden');
+            stepBadgeEl.classList.add('is-confirm');
+          }
+          if (padLabelEl) padLabelEl.textContent = 'Confirm Signature';
+          if (hintEl) {
+            hintEl.textContent = 'Re-draw your signature to confirm it matches before submitting.';
+            hintEl.classList.remove('hidden');
+          }
+          backBtn?.classList.remove('hidden');
+          if (confirmBtn) {
+            confirmBtn.innerHTML = SIG_CONFIRM_CHECK_SVG;
+            confirmBtn.setAttribute('aria-label', 'Confirm & Register Signature');
+            confirmBtn.setAttribute('title', 'Confirm & Register Signature');
+          }
+        }
+      } else {
+        if (titleEl) titleEl.textContent = 'Signature required';
+        stepBadgeEl?.classList.add('hidden');
+        stepBadgeEl?.classList.remove('is-confirm');
+        if (padLabelEl) padLabelEl.textContent = 'Signature';
+        hintEl?.classList.add('hidden');
+        backBtn?.classList.add('hidden');
+        if (confirmBtn) {
+          confirmBtn.innerHTML = SIG_CONFIRM_CHECK_SVG;
+          confirmBtn.setAttribute('aria-label', 'Verify & Unlock');
+          confirmBtn.setAttribute('title', 'Verify & Unlock');
+        }
+      }
     }
-    if (padLabelEl) {
-      padLabelEl.textContent = 'Signature';
-    }
+
+    syncSigSecurityStepUI();
     if (previewNameEl) {
       previewNameEl.textContent = String(sigState.fullName || identity.name || 'STAFF USER').toUpperCase();
     }
     if (previewRoleEl) {
       previewRoleEl.textContent = 'Signature Over Printed Name';
-    }
-    if (confirmBtn) {
-      const actionTitle = isSetupMode ? 'Register & Unlock' : 'Verify & Unlock';
-      confirmBtn.setAttribute('aria-label', actionTitle);
-      confirmBtn.setAttribute('title', actionTitle);
     }
 
     if (bannerEl) {
@@ -1944,20 +3579,38 @@
         canvasEl.addEventListener(evt, () => setTimeout(updateSecurityLivePreview, 12));
       });
 
+      backBtn?.addEventListener('click', () => {
+        if (sigSecurityVerifying) return;
+        sigSecuritySetupStep = 1;
+        sigSecurityFirstDraft = null;
+        if (bannerEl) {
+          bannerEl.classList.add('hidden');
+          bannerEl.classList.remove('error', 'success');
+        }
+        sigSecurityPad?.clear();
+        updateSecurityLivePreview();
+        syncSigSecurityStepUI();
+      });
+
       clearBtn?.addEventListener('click', () => {
+        if (sigSecurityVerifying) return;
         bannerEl?.classList.add('hidden');
         sigSecurityPad?.clear();
         updateSecurityLivePreview();
       });
 
-      confirmBtn?.addEventListener('click', () => {
+      confirmBtn?.addEventListener('click', async () => {
+        if (sigSecurityVerifying) return;
         if (bannerEl) {
           bannerEl.classList.add('hidden');
           bannerEl.classList.remove('error', 'success');
         }
         if (!sigSecurityPad || sigSecurityPad.isEmpty()) {
           if (bannerEl) {
-            bannerEl.textContent = 'Please draw your signature on the pad first.';
+            const isStep2 = (modal.dataset.securityMode || 'verify') === 'setup' && sigSecuritySetupStep === 2;
+            bannerEl.textContent = isStep2
+              ? 'Please re-draw your signature to confirm before submitting.'
+              : 'Please draw your signature on the pad first.';
             bannerEl.classList.remove('hidden', 'success');
             bannerEl.classList.add('error');
           }
@@ -1971,7 +3624,7 @@
           : curIdentity;
         const mode = modal.dataset.securityMode || 'verify';
 
-        const proceedUnlock = () => {
+        const proceedUnlock = (officialSigUrl = dataUrl, sessionSigUrl = dataUrl) => {
           if (mode === 'setup' && Store?.registerUserInitialSignature) {
             Store.registerUserInitialSignature({
               email: curState.email || curIdentity.email,
@@ -1979,11 +3632,11 @@
               role: curState.role || curIdentity.role,
               department: curState.department || curIdentity.department,
               roleKey: curIdentity.roleKey,
-              signatureDataUrl: dataUrl,
+              signatureDataUrl: officialSigUrl,
             });
           }
 
-          Store?.setSessionLoginSignature?.(dataUrl);
+          Store?.setSessionLoginSignature?.(sessionSigUrl);
 
           try {
             sessionStorage.setItem(SESSION_SIG_VERIFIED_KEY, getSessionSecurityToken(curIdentity));
@@ -1992,6 +3645,8 @@
             // ignore
           }
 
+          sigSecuritySetupStep = 1;
+          sigSecurityFirstDraft = null;
           sigGateActiveThisLoad = false;
           modal.classList.add('hidden');
           document.body?.classList?.remove('sig-security-locked');
@@ -2003,71 +3658,127 @@
             // ignore
           }
 
-          showHeadsUpNotification({
-            title: 'Signature Now Active',
-            message:
-              mode === 'setup'
-                ? 'Official signature registered and now active. Document signing is unlocked.'
-                : 'Signature verified and now active for this session. Document signing is unlocked.',
-            type: 'signature',
-            playSound: false,
-            notifyDevice: false,
-          });
+          const sigActorName = curState.fullName || curIdentity.name || 'User';
+          const sigActorEmail = curState.email || curIdentity.email || '';
+          const sigActorRole = curState.role || curIdentity.role || 'Staff';
+          const sigActorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || curIdentity.uid || '';
 
-          try {
-            const sigActorName = curState.fullName || curIdentity.name || 'User';
-            const sigActorEmail = curState.email || curIdentity.email || '';
-            const sigActorRole = curState.role || curIdentity.role || 'Staff';
-            const sigActorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || curIdentity.uid || '';
-            if (Store?.addNotification) {
-              Store.addNotification(
-                {
-                  targetRole: 'User',
-                  targetUid: sigActorUid,
-                  targetEmail: sigActorEmail,
-                  title: 'Signature Now Active',
-                  message: `Hi ${sigActorName}, your signature is now active for your ${sigActorRole} session.`,
-                  type: 'signature',
-                  ref: sigActorEmail || sigActorRole,
-                },
-                {
-                  extraEmails: sigActorEmail ? [sigActorEmail] : [],
-                  stage: `${sigActorRole} Session`,
-                  actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
+          (async () => {
+            let sigNotifMode = mode === 'setup' ? 'first_activation' : 'none';
+            if (mode !== 'setup' && typeof global.LeyecoFirebaseSDK?.determineCloudSignatureActivationMode === 'function') {
+              try {
+                const cloudMode = await global.LeyecoFirebaseSDK.determineCloudSignatureActivationMode(
+                  sigActorUid,
+                  false
+                );
+                if (cloudMode === 'welcome_back') {
+                  sigNotifMode = 'welcome_back';
                 }
-              );
-              if (String(sigActorRole).toLowerCase() !== 'admin') {
+              } catch (_e) {
+                // ignore cloud lookup error
+              }
+            }
+
+            try {
+              const evtRes = await global.LeyecoData?.fetch?.('auth/record_login_event', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  full_name: sigActorName,
+                  email: sigActorEmail,
+                  role: sigActorRole,
+                  department: curState.department || curIdentity.department || '',
+                  method: mode === 'setup' ? 'Initial Signature Setup' : 'Signature Verified',
+                  status: 'Verified',
+                }),
+              });
+              if (evtRes && typeof evtRes.json === 'function') {
+                const evtData = await evtRes.json().catch(() => null);
+                if (sigNotifMode === 'none' && evtData?.signatureActivationMode === 'welcome_back') {
+                  sigNotifMode = 'welcome_back';
+                }
+              }
+            } catch (_e) {
+              // ignore event logging error
+            }
+
+            if (sigNotifMode === 'first_activation') {
+              showHeadsUpNotification({
+                title: 'Your Account & Signature Are Activated',
+                message: 'Official signature confirmed and activated. Document signing is unlocked.',
+                type: 'signature',
+                playSound: false,
+                notifyDevice: false,
+              });
+            } else if (sigNotifMode === 'welcome_back') {
+              showHeadsUpNotification({
+                title: 'Welcome Back — Signature Active Again',
+                message: 'Welcome back! Your signature is active again for this session.',
+                type: 'signature',
+                playSound: false,
+                notifyDevice: false,
+              });
+            } else {
+              showHeadsUpNotification({
+                title: 'Signature Verified',
+                message: 'Signature verified for this session. Document signing is unlocked.',
+                type: 'signature',
+                playSound: false,
+                notifyDevice: false,
+              });
+            }
+
+            if (sigNotifMode !== 'first_activation' && sigNotifMode !== 'welcome_back') {
+              return;
+            }
+
+            const isFirstActivation = sigNotifMode === 'first_activation';
+            try {
+              if (Store?.addNotification) {
                 Store.addNotification(
                   {
-                    targetRole: 'Admin',
-                    title: 'Signature Now Active',
-                    message: `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) completed signature security check and is now active.`,
+                    targetRole: 'User',
+                    targetUid: sigActorUid,
+                    targetEmail: sigActorEmail,
+                    title: isFirstActivation
+                      ? 'Your Account & Signature Are Activated'
+                      : 'Welcome Back — Signature Active Again',
+                    message: isFirstActivation
+                      ? `Hi ${sigActorName}, your account and official e-signature have been activated for your ${sigActorRole} portal. You can now sign and process documents.`
+                      : `Welcome back, ${sigActorName}! Your e-signature is active again for your ${sigActorRole} portal after more than 30 days away.`,
                     type: 'signature',
                     ref: sigActorEmail || sigActorRole,
                   },
                   {
-                    stage: 'Signature Security Active',
-                    actions: [{ label: 'View Login History', url: '/html/admin/dashboard.html?view=login-history', variant: 'primary' }],
+                    extraEmails: sigActorEmail ? [sigActorEmail] : [],
+                    stage: isFirstActivation ? 'Account & Signature Activated' : 'Signature Reactivated',
+                    actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
                   }
                 );
+                if (String(sigActorRole).toLowerCase() !== 'admin') {
+                  Store.addNotification(
+                    {
+                      targetRole: 'Admin',
+                      title: isFirstActivation
+                        ? 'Signature Activated'
+                        : 'Welcome Back — Signature Active Again',
+                      message: isFirstActivation
+                        ? `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) registered and activated their official e-signature for the first time.`
+                        : `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) returned after 30+ days and reactivated their e-signature.`,
+                      type: 'signature',
+                      ref: sigActorEmail || sigActorRole,
+                    },
+                    {
+                      stage: isFirstActivation ? 'First Signature Activated' : 'Signature Reactivated',
+                      actions: [{ label: 'View Login History', url: '/html/admin/dashboard.html?view=login-history', variant: 'primary' }],
+                    }
+                  );
+                }
               }
+            } catch (e) {
+              // ignore notification dispatch errors
             }
-          } catch (e) {
-            // ignore notification dispatch errors
-          }
-
-          global.LeyecoData?.fetch?.('auth/record_login_event', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              full_name: curState.fullName || curIdentity.name || '',
-              email: curState.email || curIdentity.email || '',
-              role: curState.role || curIdentity.role || '',
-              department: curState.department || curIdentity.department || '',
-              method: mode === 'setup' ? 'Initial Signature Setup' : 'Signature Verified',
-              status: 'Verified',
-            }),
-          }).catch(() => {});
+          })();
 
           const cb = sigSecurityPendingCallback;
           sigSecurityPendingCallback = null;
@@ -2075,6 +3786,74 @@
             cb();
           }
         };
+
+        if (mode === 'setup') {
+          if (sigSecuritySetupStep === 1) {
+            sigSecurityFirstDraft = dataUrl;
+            sigSecuritySetupStep = 2;
+            sigSecurityPad.clear();
+            updateSecurityLivePreview();
+            syncSigSecurityStepUI();
+            if (bannerEl) {
+              bannerEl.textContent = 'First signature captured. Please re-draw your signature to confirm.';
+              bannerEl.classList.remove('hidden', 'error');
+              bannerEl.classList.add('success');
+            }
+            return;
+          }
+
+          // Step 2: Confirm Signature — compare against Step 1 draft; if mismatch, restart from Step 1
+          const firstDraft = sigSecurityFirstDraft;
+          if (!firstDraft) {
+            sigSecuritySetupStep = 1;
+            sigSecurityPad.clear();
+            updateSecurityLivePreview();
+            syncSigSecurityStepUI();
+            return;
+          }
+
+          if (Store?.verifySignatureMatch) {
+            sigSecurityVerifying = true;
+            if (confirmBtn) confirmBtn.disabled = true;
+            try {
+              const res = await Store.verifySignatureMatch(dataUrl, firstDraft);
+              if (!res || !res.matched) {
+                sigSecuritySetupStep = 1;
+                sigSecurityFirstDraft = null;
+                sigSecurityPad.clear();
+                updateSecurityLivePreview();
+                syncSigSecurityStepUI();
+                if (bannerEl) {
+                  bannerEl.textContent =
+                    res?.reason === 'incomplete'
+                      ? 'Signature is too faint or incomplete. Please start over from Step 1 and sign clearly.'
+                      : 'Signatures do not match. Please start over from Step 1 and draw your signature again.';
+                  bannerEl.classList.remove('hidden', 'success');
+                  bannerEl.classList.add('error');
+                }
+                return;
+              }
+            } catch (err) {
+              sigSecuritySetupStep = 1;
+              sigSecurityFirstDraft = null;
+              sigSecurityPad.clear();
+              updateSecurityLivePreview();
+              syncSigSecurityStepUI();
+              if (bannerEl) {
+                bannerEl.textContent = 'Could not verify signature confirmation. Please start over from Step 1.';
+                bannerEl.classList.remove('hidden', 'success');
+                bannerEl.classList.add('error');
+              }
+              return;
+            } finally {
+              sigSecurityVerifying = false;
+              if (confirmBtn) confirmBtn.disabled = false;
+            }
+          }
+
+          proceedUnlock(firstDraft, dataUrl);
+          return;
+        }
 
         if (mode !== 'setup' && Store?.runWithSignatureMatchCheck) {
           Store.runWithSignatureMatchCheck({
@@ -2090,12 +3869,12 @@
                 bannerEl.classList.add('error');
               }
             },
-            onVerified: proceedUnlock,
+            onVerified: () => proceedUnlock(dataUrl, dataUrl),
           });
           return;
         }
 
-        proceedUnlock();
+        proceedUnlock(dataUrl, dataUrl);
       });
     }
 
@@ -2462,6 +4241,20 @@
     notifBtn?.blur();
   }
 
+  function closeBgmPopoverImmediately(forceKeepClosed = true) {
+    const bgmWrap = document.getElementById('bgmMenuWrap');
+    const bgmBtn = document.getElementById('bgmMenuBtn');
+    if (bgmWrap) {
+      bgmWrap.classList.remove('open', 'hover-open');
+      if (forceKeepClosed) {
+        bgmWrap.classList.add('force-closed');
+      } else {
+        bgmWrap.classList.remove('force-closed');
+      }
+    }
+    bgmBtn?.setAttribute('aria-expanded', 'false');
+  }
+
   function navigateFromNotification(n) {
     if (!n) return;
     markNotifReadById(n.id);
@@ -2510,9 +4303,12 @@
     section.id = 'notifHistoryView';
     section.className = 'panel-card notif-history-panel-3d hidden no-print';
     section.innerHTML = `
-      <div class="panel-head">
-        <div>
+      <div class="panel-head notif-history-head">
+        <div class="notif-history-title-row">
           <h2>Notification History</h2>
+          <button type="button" id="notifClearHistoryBtn" class="notif-history-icon-btn notif-history-clear-btn" aria-label="Clear History" title="Clear History">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="18" y2="6"></line><line x1="3" y1="12" x2="13" y2="12"></line><line x1="3" y1="18" x2="11" y2="18"></line><line x1="16" y1="13" x2="22" y2="19"></line><line x1="22" y1="13" x2="16" y2="19"></line></svg>
+          </button>
         </div>
         <div class="notif-history-controls">
           <input type="text" id="notifHistorySearch" class="mini-search" placeholder="Search title, RF/PO ref, or message..." />
@@ -2525,12 +4321,6 @@
             <option value="warning">Returned / Warnings</option>
             <option value="info">General Info</option>
           </select>
-          <button type="button" id="notifClearHistoryBtn" class="notif-history-icon-btn notif-history-clear-btn" aria-label="Clear History" title="Clear History">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="18" y2="6"></line><line x1="3" y1="12" x2="13" y2="12"></line><line x1="3" y1="18" x2="11" y2="18"></line><line x1="16" y1="13" x2="22" y2="19"></line><line x1="22" y1="13" x2="16" y2="19"></line></svg>
-          </button>
-          <button type="button" id="notifHistoryBackBtn" class="notif-history-icon-btn notif-history-back-btn" aria-label="Close" title="Close">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-          </button>
         </div>
       </div>
       <div id="notifHistoryList" class="notif-history-list"></div>
@@ -2545,9 +4335,6 @@
 
     document.getElementById('notifHistorySearch')?.addEventListener('input', renderNotificationHistoryView);
     document.getElementById('notifHistoryFilter')?.addEventListener('change', renderNotificationHistoryView);
-    document.getElementById('notifHistoryBackBtn')?.addEventListener('click', () => {
-      closeNotificationHistoryView(false);
-    });
     document.getElementById('notifClearHistoryBtn')?.addEventListener('click', () => {
       const roleKey = resolveUserIdentity().roleKey;
       if (global.LeyecoRequisitionStore?.clearReadNotifications) {
@@ -3578,12 +5365,141 @@
           </div>
         </div>
       </div>
+
+      <div class="bgm-menu-wrap" id="bgmMenuWrap">
+        <button
+          type="button"
+          class="bgm-menu-btn"
+          id="bgmMenuBtn"
+          aria-label="Background Music"
+          title="Background Music"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="12" cy="5.5" r="2.1"></circle>
+            <circle cx="12" cy="12" r="2.1"></circle>
+            <circle cx="12" cy="18.5" r="2.1"></circle>
+          </svg>
+          <span class="bgm-playing-dot" id="bgmPlayingDot" aria-hidden="true"></span>
+        </button>
+
+        <div class="bgm-popover-card" id="bgmPopoverCard" role="region" aria-label="Background Music Controls">
+          <div class="bgm-icon-toolbar" role="group" aria-label="Music Categories">
+            <button type="button" class="bgm-mode-icon-btn" data-bgm-mode="normal" title="Normal Day" aria-label="Normal Day" aria-pressed="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2"></path>
+                <path d="M12 20v2"></path>
+                <path d="m4.93 4.93 1.41 1.41"></path>
+                <path d="m17.66 17.66 1.41 1.41"></path>
+                <path d="M2 12h2"></path>
+                <path d="M20 12h2"></path>
+                <path d="m6.34 17.66-1.41 1.41"></path>
+                <path d="m19.07 4.93-1.41 1.41"></path>
+              </svg>
+            </button>
+
+            <button type="button" class="bgm-mode-icon-btn bgm-mode-christmas" data-bgm-mode="christmas" title="Christmas / Holiday" aria-label="Christmas / Holiday" aria-pressed="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 7 9 10 9 5 15 9 15 4 20 20 20 15 15 19 15 14 9 17 9 12 2"></polygon>
+                <line x1="12" y1="20" x2="12" y2="23"></line>
+              </svg>
+            </button>
+
+            <button type="button" class="bgm-mode-icon-btn bgm-mode-music" data-bgm-mode="music" title="My Music" aria-label="My Music" aria-pressed="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9 18V5l12-2v13"></path>
+                <circle cx="6" cy="18" r="3"></circle>
+                <circle cx="18" cy="16" r="3"></circle>
+              </svg>
+            </button>
+
+            <button type="button" class="bgm-mode-icon-btn bgm-mode-video" data-bgm-mode="video" title="Video Audio" aria-label="Video Audio" aria-pressed="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+                <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+              </svg>
+            </button>
+
+            <input type="file" id="bgmFileInput" accept="audio/*" multiple style="display:none;" />
+            <input type="file" id="bgmVideoInput" accept="video/*" multiple style="display:none;" />
+          </div>
+
+          <div class="bgm-now-box">
+            <span class="bgm-eq-bars" id="bgmEqBars" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="bgm-now-playing" id="bgmNowPlayingText">Upbeat Pop Groove</span>
+          </div>
+
+          <div class="bgm-transport-row">
+            <button type="button" id="bgmShuffleBtn" class="bgm-transport-btn bgm-mode-toggle-btn" title="Shuffle / Rumble: OFF" aria-label="Shuffle Off" aria-pressed="false">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 3 21 3 21 8"></polyline>
+                <line x1="4" y1="20" x2="21" y2="3"></line>
+                <polyline points="21 16 21 21 16 21"></polyline>
+                <line x1="15" y1="15" x2="21" y2="21"></line>
+                <line x1="4" y1="4" x2="9" y2="9"></line>
+              </svg>
+            </button>
+            <button type="button" id="bgmPrevBtn" class="bgm-transport-btn" title="Previous Track" aria-label="Previous Track">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="19 20 9 12 19 4 19 20"></polygon>
+                <rect x="5" y="4" width="2.5" height="16" rx="1"></rect>
+              </svg>
+            </button>
+            <button type="button" id="bgmPlayPauseBtn" class="bgm-play-btn" title="Play" aria-label="Play" aria-pressed="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+              </svg>
+            </button>
+            <button type="button" id="bgmNextBtn" class="bgm-transport-btn" title="Next Track" aria-label="Next Track">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                <rect x="16.5" y="4" width="2.5" height="16" rx="1"></rect>
+              </svg>
+            </button>
+            <button type="button" id="bgmLoopModeBtn" class="bgm-transport-btn bgm-mode-toggle-btn is-repeat-all" title="Play All (Sunod-sunod)" aria-label="Play All Tracks Sequentially" aria-pressed="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="17 2 21 6 17 10"></polyline>
+                <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                <polyline points="7 22 3 18 7 14"></polyline>
+                <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="bgm-volume-row">
+            <button type="button" id="bgmMuteBtn" class="bgm-mute-btn" aria-label="Mute" title="Mute">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+            </button>
+            <input
+              type="range"
+              id="bgmVolumeSlider"
+              class="bgm-volume-slider"
+              min="0"
+              max="100"
+              step="1"
+              value="45"
+              aria-label="Volume"
+            />
+            <span class="bgm-volume-value" id="bgmVolumeValue">45%</span>
+          </div>
+
+          <div class="bgm-track-list" id="bgmTrackList" role="list" aria-label="Playlist"></div>
+        </div>
+      </div>
     `;
 
     const wrap = document.getElementById('userMenuWrap');
     const pillBtn = document.getElementById('userPillBtn');
     const notifWrap = document.getElementById('notifMenuWrap');
     const notifBtn = document.getElementById('notifBellBtn');
+    const bgmWrap = document.getElementById('bgmMenuWrap');
+    const bgmBtn = document.getElementById('bgmMenuBtn');
     const settingsWrap = document.getElementById('notifSettingsWrap');
     const settingsBtn = document.getElementById('notifSettingsBtn');
     const settingsDropdown = document.getElementById('notifSettingsDropdown');
@@ -3597,6 +5513,7 @@
     notifWrap?.addEventListener('mouseenter', () => {
       if (!supportsHover()) return;
       closeUserPopoverImmediately(true);
+      closeBgmPopoverImmediately(true);
       notifWrap.classList.remove('force-closed');
       notifWrap.classList.add('hover-open');
       notifHoverOpenedAt = Date.now();
@@ -3615,6 +5532,7 @@
       e.stopPropagation();
       triggerNotifBellEffect('tap');
       closeUserPopoverImmediately(true);
+      closeBgmPopoverImmediately(true);
       document.querySelectorAll('.burger-menu-wrap.open').forEach((m) => m.classList.remove('open'));
       settingsWrap?.classList.remove('open');
       settingsDropdown?.classList.add('hidden');
@@ -3639,6 +5557,101 @@
       notifWrap.classList.add('open');
       notifBtn.setAttribute('aria-expanded', 'true');
       renderTopbarNotifications();
+    });
+
+    bgmBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeNotifPopoverImmediately(true);
+      closeUserPopoverImmediately(true);
+      document.querySelectorAll('.burger-menu-wrap.open').forEach((m) => m.classList.remove('open'));
+      const willOpen = !bgmWrap?.classList.contains('open');
+      if (willOpen) {
+        bgmWrap?.classList.remove('force-closed');
+        bgmWrap?.classList.add('open');
+        bgmBtn.setAttribute('aria-expanded', 'true');
+        syncBgmPopoverUI();
+      } else {
+        closeBgmPopoverImmediately(false);
+      }
+    });
+
+    document.getElementById('bgmPlayPauseBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleBgmEnabled();
+    });
+
+    document.getElementById('bgmPrevBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stepBgmTrack(-1);
+    });
+
+    document.getElementById('bgmNextBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      stepBgmTrack(1);
+    });
+
+    document.getElementById('bgmShuffleBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleBgmShuffle();
+    });
+
+    document.getElementById('bgmLoopModeBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleBgmLoopMode();
+    });
+
+    const bgmFileInput = document.getElementById('bgmFileInput');
+    const bgmVideoInput = document.getElementById('bgmVideoInput');
+
+    bgmFileInput?.addEventListener('change', (e) => {
+      handleAddBgmMusicFiles(e.target.files);
+      e.target.value = '';
+    });
+    bgmVideoInput?.addEventListener('change', (e) => {
+      handleAddBgmMusicFiles(e.target.files);
+      e.target.value = '';
+    });
+
+    document.querySelectorAll('.bgm-mode-icon-btn[data-bgm-mode]').forEach((modeBtn) => {
+      modeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const mode = modeBtn.getAttribute('data-bgm-mode') || 'normal';
+        setBgmMode(mode, true);
+      });
+    });
+
+    document.getElementById('bgmTrackList')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const addBtn = e.target.closest('[data-bgm-add-kind]');
+      if (addBtn) {
+        const kind = addBtn.getAttribute('data-bgm-add-kind') === 'video' ? 'video' : 'music';
+        openBgmMediaPicker(kind);
+        return;
+      }
+      const delBtn = e.target.closest('[data-bgm-del-id]');
+      if (delBtn) {
+        removeCustomBgmTrack(delBtn.getAttribute('data-bgm-del-id'));
+        return;
+      }
+      const selBtn = e.target.closest('[data-bgm-select-id]');
+      if (selBtn) {
+        selectBgmTrack(selBtn.getAttribute('data-bgm-select-id'), true);
+      }
+    });
+
+    document.getElementById('bgmVolumeSlider')?.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const val = Number(e.target.value) / 100;
+      setBgmVolume(val);
+    });
+
+    document.getElementById('bgmMuteBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if ((bgmState.prefs.volume || 0) > 0.01) {
+        setBgmVolume(0);
+      } else {
+        setBgmVolume(bgmState.lastNonZeroVolume || 0.45);
+      }
     });
 
     let notifOptionsHoverTimer = null;
@@ -3720,6 +5733,7 @@
     wrap?.addEventListener('mouseenter', () => {
       if (!supportsHover()) return;
       closeNotifPopoverImmediately(true);
+      closeBgmPopoverImmediately(true);
       wrap.classList.remove('force-closed');
       wrap.classList.add('hover-open');
       userHoverOpenedAt = Date.now();
@@ -3736,6 +5750,7 @@
     pillBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       closeNotifPopoverImmediately(true);
+      closeBgmPopoverImmediately(true);
       document.querySelectorAll('.burger-menu-wrap.open').forEach((m) => m.classList.remove('open'));
 
       const isPinnedOpen = wrap.classList.contains('open');
@@ -3774,6 +5789,9 @@
       if (notifWrap && !notifWrap.contains(e.target)) {
         closeNotifPopoverImmediately(false);
         notifHoverOpenedAt = 0;
+      }
+      if (bgmWrap && !bgmWrap.contains(e.target)) {
+        closeBgmPopoverImmediately(false);
       }
     });
 
@@ -3846,6 +5864,9 @@
         if (wrap?.classList.contains('open') || wrap?.classList.contains('hover-open')) {
           closeUserPopoverImmediately(true);
           userHoverOpenedAt = 0;
+        }
+        if (bgmWrap?.classList.contains('open') || bgmWrap?.classList.contains('hover-open')) {
+          closeBgmPopoverImmediately(false);
         }
         if (settingsWrap?.classList.contains('open')) {
           settingsWrap.classList.remove('open');
@@ -3948,6 +5969,12 @@
 
     renderTopbarNotifications();
     applyTheme(getSavedTheme());
+    syncBgmPopoverUI();
+    loadBgmCustomTracksFromDb().then(() => {
+      if (bgmState.prefs.enabled) {
+        startBgmPlayback(false);
+      }
+    });
 
     // Enforce mandatory signature gate immediately; unsigned bypasses return to Login page
     const activeCachedUser = readCachedSessionUser();
@@ -3974,6 +6001,17 @@
   window.addEventListener('storage', (e) => {
     if (!e.key || THEME_KEYS.includes(e.key)) {
       applyTheme(getSavedTheme());
+    }
+    if (!e.key || e.key === BGM_PREFS_KEY) {
+      const latest = loadBgmPrefs();
+      bgmState.prefs = latest;
+      bgmState.activeCategory = resolveEffectiveBgmTrack(latest.mode);
+      if (!latest.enabled && bgmState.isPlaying) {
+        stopBgmPlayback(true);
+      } else if (latest.enabled && bgmState.isPlaying) {
+        applyBgmGainNow(latest.volume);
+      }
+      syncBgmPopoverUI();
     }
     refreshTopbarIdentity();
     renderTopbarNotifications();
@@ -4048,5 +6086,8 @@
     hasCompletedSignatureSecurity,
     openSignatureSecurityModal,
     requireSignatureSecurity,
+    toggleBackgroundMusic: toggleBgmEnabled,
+    setBackgroundMusicMode: setBgmMode,
+    setBackgroundMusicVolume: setBgmVolume,
   };
 })(window);

@@ -289,6 +289,7 @@ function getRedirectForRole(role) {
 
 function completeLogin(user) {
   if (user && (user.provider === "Google" || !user.dbBacked)) {
+    const alreadyCloudLogged = Boolean(user.loginEventRecorded);
     window.LeyecoData?.fetch?.("auth/record_login_event", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -297,8 +298,10 @@ function completeLogin(user) {
         email: user.email || "",
         role: user.role || "",
         department: user.department || "",
-        method: user.provider || "Credentials",
+        method: user.provider === "Google" ? "Google Sign-In" : (user.provider || "Credentials"),
         status: "Success",
+        skipCloudWrite: alreadyCloudLogged,
+        skipServerNotif: alreadyCloudLogged,
       }),
     }).catch(() => {});
   }
@@ -328,8 +331,11 @@ function completeLogin(user) {
   } catch (e) {
     // ignore
   }
-  localStorage.setItem("leyeco_current_user", JSON.stringify(sessionUser));
-  localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(sessionUser));
+  const greetingMode = sessionUser.loginGreetingMode || "none";
+  const persistedSessionUser = Object.assign({}, sessionUser);
+  delete persistedSessionUser.loginGreetingMode;
+  localStorage.setItem("leyeco_current_user", JSON.stringify(persistedSessionUser));
+  localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(persistedSessionUser));
   const displayName = sessionUser.full_name || sessionUser.name || sessionUser.email;
   let targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
   try {
@@ -353,7 +359,18 @@ function completeLogin(user) {
     : `/html/${String(targetRedirect || "").replace(/^\.\.\//, "")}`;
   hideAuthMessage();
 
-  if (sessionUser.email && typeof fetch === "function") {
+  if (
+    (greetingMode === "first_login" || greetingMode === "welcome_back") &&
+    sessionUser.email &&
+    typeof fetch === "function"
+  ) {
+    const isFirstLogin = greetingMode === "first_login";
+    const emailTitle = isFirstLogin
+      ? "Welcome to LEYECO III Requisition System!"
+      : `Welcome back, ${displayName}!`;
+    const emailMessage = isFirstLogin
+      ? `Welcome to the LEYECO III Requisition System, ${displayName} (${sessionUser.role})! Your account is ready to use.`
+      : `Welcome back to the LEYECO III Requisition System, ${displayName} (${sessionUser.role})! It has been over a month since your last sign-in.`;
     try {
       fetch("/api/notifications/email", {
         method: "POST",
@@ -364,8 +381,8 @@ function completeLogin(user) {
         },
         body: JSON.stringify({
           to: [sessionUser.email],
-          title: `Welcome, ${displayName}!`,
-          message: `Welcome back to the LEYECO III Requisition System, ${displayName} (${sessionUser.role}). You have successfully signed in${sessionUser.provider ? ` using ${sessionUser.provider}` : ""}.`,
+          title: emailTitle,
+          message: emailMessage,
           ref: sessionUser.email,
           stage: `${sessionUser.role} Portal`,
           actions: [
@@ -406,54 +423,8 @@ function completeLogin(user) {
 
 const loginForm = document.getElementById("loginForm");
 const forgotPasswordLink = document.getElementById("forgotPasswordLink");
-const loginEmailInput = document.getElementById("loginEmail");
-let forgotCheckTimer = null;
-let forgotCheckSeq = 0;
-
-async function updateForgotPasswordVisibility(rawEmail) {
-  if (!forgotPasswordLink) return;
-  const email = (rawEmail || "").trim();
-  const seq = ++forgotCheckSeq;
-
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    forgotPasswordLink.classList.add("hidden");
-    return;
-  }
-
-  try {
-    const res = await window.LeyecoData.fetch("auth/check_email_status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    if (seq !== forgotCheckSeq) return;
-    const ct = res.headers.get("content-type") || "";
-    if (res.ok && ct.includes("application/json")) {
-      const data = await res.json();
-      forgotPasswordLink.classList.toggle("hidden", !data.active);
-      return;
-    }
-  } catch (err) {
-    // Ignore check errors and keep hidden
-  }
-
-  if (seq !== forgotCheckSeq) return;
-  forgotPasswordLink.classList.add("hidden");
-}
-
-if (loginEmailInput && forgotPasswordLink) {
-  const scheduleCheck = () => {
-    clearTimeout(forgotCheckTimer);
-    forgotCheckTimer = setTimeout(() => {
-      updateForgotPasswordVisibility(loginEmailInput.value);
-    }, 220);
-  };
-  loginEmailInput.addEventListener("input", scheduleCheck);
-  loginEmailInput.addEventListener("change", () => updateForgotPasswordVisibility(loginEmailInput.value));
-  loginEmailInput.addEventListener("blur", () => updateForgotPasswordVisibility(loginEmailInput.value));
-  if (loginEmailInput.value.trim()) {
-    updateForgotPasswordVisibility(loginEmailInput.value);
-  }
+if (forgotPasswordLink) {
+  forgotPasswordLink.classList.remove("hidden");
 }
 
 if (loginForm) {
@@ -553,8 +524,8 @@ function handleGoogleSignInOutcome(res) {
   }
   if (res?.notRegistered) {
     showAuthMessage(
-      res.error || "Di ka pa nakapag-create ng account. Please register in Create Account first before signing in with Google.",
-      true
+      res.error || "Complete your Department, Gender, and Role in Create Account, then click Register.",
+      !res.googleVerified
     );
     const regNameEl = document.getElementById("regName");
     const regEmailEl = document.getElementById("regEmail");
@@ -565,6 +536,18 @@ function handleGoogleSignInOutcome(res) {
     if (regEmailEl && res.email) {
       regEmailEl.value = res.email;
       regEmailEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (res.googleVerified && res.email) {
+      window.dispatchEvent(
+        new CustomEvent("leyeco:google-reg-verified", {
+          detail: {
+            uid: res.uid || "",
+            email: res.email,
+            displayName: res.displayName || "",
+            photoURL: res.photoURL || "",
+          },
+        })
+      );
     }
     if (authDualCard) {
       authDualCard.classList.add("mobile-show-register");

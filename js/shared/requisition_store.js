@@ -507,7 +507,7 @@
       if (partial.userSignatures && Object.keys(partial.userSignatures).length) {
         merged.userSignatures = Object.assign({}, getUserSignatures(), partial.userSignatures);
       }
-      if (Array.isArray(partial.requisitions) && partial.requisitions.length) {
+      if (Array.isArray(partial.requisitions)) {
         merged.requisitions = partial.requisitions;
       }
       if (Array.isArray(partial.aocs) && partial.aocs.length) {
@@ -522,8 +522,24 @@
           partial.purchaseOrders
         );
       }
-      if (Array.isArray(partial.changeRequests) && partial.changeRequests.length) {
+      if (Array.isArray(partial.changeRequests)) {
         merged.changeRequests = partial.changeRequests;
+      }
+      if (Array.isArray(partial.sigHistory)) {
+        const shMap = new Map();
+        getSigHistory().forEach((item) => {
+          if (item && item.id !== undefined) shMap.set(String(item.id), item);
+        });
+        partial.sigHistory.forEach((item) => {
+          if (!item || item.id === undefined) return;
+          const prev = shMap.get(String(item.id)) || {};
+          const mergedItem = Object.assign({}, prev, item);
+          if (prev.status === 'Archived' || item.status === 'Archived') {
+            mergedItem.status = 'Archived';
+          }
+          shMap.set(String(item.id), mergedItem);
+        });
+        merged.sigHistory = Array.from(shMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
       }
       if (Array.isArray(partial.notifications)) {
         const curOwner = readSessionNotifIdentity();
@@ -714,8 +730,10 @@
 
     const newEntry = {
       id: Date.now(),
+      ownerUid: curSession?.uid || undefined,
       roleKey: resolvedRoleKey || resolvedRole,
       email: normEmail,
+      ownerEmail: normEmail || undefined,
       approverName: resolvedName,
       role: resolvedRole,
       department: resolvedDept,
@@ -774,35 +792,57 @@
   function getAllRegisteredUserSignatures() {
     const baseProfiles = Object.values(getProfiles());
     const userMap = getUserSignatures();
+    const userList = Object.values(userMap).filter((u) => u && u.email);
     const seenEmails = new Set();
+
+    const normRoleStr = (v) => String(v || '').trim().toLowerCase();
+    const normNameStr = (v) => String(v || '').trim().toLowerCase();
 
     const merged = baseProfiles.map((p) => {
       const em = String(p?.email || '').trim().toLowerCase();
-      if (em) seenEmails.add(em);
-      const uRec = em ? userMap[em] : null;
+      let uRec = em ? userMap[em] : null;
+      if (!uRec) {
+        const pRole = normRoleStr(p?.key || p?.roleKey || p?.role);
+        const pName = normNameStr(p?.fullName);
+        uRec =
+          userList.find((u) => {
+            const uEmail = String(u.email || '').trim().toLowerCase();
+            if (seenEmails.has(uEmail)) return false;
+            const uRole = normRoleStr(u.roleKey || u.role);
+            const uName = normNameStr(u.fullName);
+            return (pRole && uRole === pRole && (!pName || !uName || pName === uName));
+          }) || null;
+      }
+      const matchedEmail = String(uRec?.email || em || '').trim().toLowerCase();
+      if (matchedEmail) seenEmails.add(matchedEmail);
       if (uRec && uRec.specimenSignature && !p.simulateFirstLogin) {
         return Object.assign({}, p, {
+          uid: uRec.uid || p.uid || '',
+          email: matchedEmail || p.email || '',
           fullName: uRec.fullName || p.fullName,
+          department: uRec.department || p.department,
           specimenSignature: uRec.specimenSignature,
-          registeredAt: uRec.registeredAt || p.registeredAt,
+          registeredAt: uRec.updatedAt || uRec.registeredAt || p.registeredAt,
         });
       }
       return p;
     });
 
-    Object.values(userMap).forEach((uRec) => {
+    userList.forEach((uRec) => {
       const em = String(uRec?.email || '').trim().toLowerCase();
       if (!em || seenEmails.has(em)) return;
       seenEmails.add(em);
       merged.push({
         key: em,
+        uid: uRec.uid || '',
         fullName: uRec.fullName || em,
         role: uRec.role || 'Staff',
         roleLabel: uRec.role || 'Staff',
+        roleKey: uRec.roleKey || uRec.role || 'Staff',
         department: uRec.department || 'LEYECO III',
         email: em,
         specimenSignature: uRec.specimenSignature || null,
-        registeredAt: uRec.registeredAt || 'Registered',
+        registeredAt: uRec.updatedAt || uRec.registeredAt || 'Registered',
         simulateFirstLogin: false,
       });
     });
@@ -880,42 +920,112 @@
   }
 
   function registerInitialSignature(roleKey, signatureDataUrl) {
+    const curSession = resolveSessionUserObj();
+    const normEmail = String(curSession?.email || '').trim().toLowerCase();
+    const nowLabel = formatNow();
     const profile = saveProfile(
       roleKey,
       {
+        fullName: curSession?.full_name || undefined,
+        department: curSession?.department || undefined,
+        email: normEmail || undefined,
         specimenSignature: signatureDataUrl,
-        registeredAt: formatNow(),
+        registeredAt: nowLabel,
         simulateFirstLogin: false,
       },
       { skipRemote: true }
     );
 
+    const resolvedName = curSession?.full_name || profile.fullName || roleKey;
+    const resolvedRole = curSession?.role || profile.role || roleKey;
+    const resolvedDept = curSession?.department || profile.department || 'LEYECO III';
+
+    let userSigRecord = null;
+    if (normEmail || curSession?.uid) {
+      const userMap = getUserSignatures();
+      userSigRecord = {
+        uid: curSession?.uid || '',
+        email: normEmail,
+        fullName: resolvedName,
+        role: resolvedRole,
+        roleKey: roleKey || resolvedRole,
+        department: resolvedDept,
+        specimenSignature: signatureDataUrl,
+        registeredAt: (normEmail && userMap[normEmail]?.registeredAt) || nowLabel,
+        updatedAt: nowLabel,
+      };
+      if (normEmail) {
+        userMap[normEmail] = userSigRecord;
+        saveUserSignatures(userMap);
+      }
+    }
+
     const history = getSigHistory();
     history.forEach((item) => {
-      if (item.roleKey === roleKey && item.status === 'Active') {
+      if (!item || item.status !== 'Active') return;
+      const itemEmail = String(item.ownerEmail || item.email || '').trim().toLowerCase();
+      const sameOwner =
+        (curSession?.uid && item.ownerUid && String(item.ownerUid) === String(curSession.uid)) ||
+        (normEmail && itemEmail && itemEmail === normEmail) ||
+        (!itemEmail && item.roleKey === roleKey);
+      if (sameOwner) {
         item.status = 'Archived';
       }
     });
     const newEntry = {
       id: Date.now(),
+      ownerUid: curSession?.uid || undefined,
+      email: normEmail || undefined,
+      ownerEmail: normEmail || undefined,
       roleKey,
-      approverName: profile.fullName,
-      role: profile.role,
-      department: profile.department,
+      approverName: resolvedName,
+      role: resolvedRole,
+      department: resolvedDept,
       signatureDataUrl,
       status: 'Active',
       reason: 'Initial First-Login Signature Registration',
-      timestamp: formatNow(),
+      timestamp: nowLabel,
     };
     history.unshift(newEntry);
     writeJson(STORAGE_KEYS.SIG_HISTORY, history);
+
+    const regNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: 'Security Signature Registered',
+        message: `${resolvedName} (${resolvedRole}) registered their official account signature.`,
+        type: 'signature',
+        ref: normEmail || roleKey,
+      },
+      { skipRemote: true }
+    );
+
     apiPost('signatures.php', { action: 'register_initial', roleKey, signatureDataUrl });
-    pushCloud((sdk) =>
-      Promise.all([
+    pushServerWorkflow({
+      action: 'signature_registered',
+      ref: normEmail || roleKey,
+      profileKey: roleKey,
+      profile,
+      userSignature: userSigRecord,
+      sigHistoryEntry: newEntry,
+      notifications: [regNotif],
+    });
+    pushCloud((sdk) => {
+      const tasks = [
         sdk.upsertApproverProfile(roleKey, profile),
         sdk.createSignatureHistory(newEntry),
-      ])
-    );
+        sdk.createNotification(regNotif),
+      ];
+      if (userSigRecord) {
+        tasks.push(sdk.saveUserSignature(userSigRecord));
+      }
+      return Promise.all(tasks);
+    });
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+    } catch (_e) {
+      // ignore
+    }
     return profile;
   }
 
@@ -1161,7 +1271,17 @@
     const displayRole = signerRole || 'BAC';
     const displayName = signerName || displayRole;
     const viewName = req && (req.status === 'Approved' || req.status === 'Completed') ? 'approved' : 'pending';
-    return addNotification(
+    const lowerForm = String(formLabel || '').toLowerCase();
+
+    const dismissRoles = lowerForm.includes('abstract') || lowerForm.includes('bid')
+      ? ['BAC Abstract']
+      : ['BAC Canvassing', 'Canvasing', 'Canvassing', 'Canvasser'];
+    const dismissTerms = lowerForm.includes('abstract') || lowerForm.includes('bid')
+      ? ['new requisition', 'resubmitted']
+      : ['approved by gm', 'new requisition', 'resubmitted'];
+    dismissNotificationsLocallyByRef(rfControlNo, dismissTerms, dismissRoles);
+
+    const reqNotif = addNotification(
       {
         targetRole: req?.ownerUid ? 'User' : 'Requestor',
         targetUid: req?.ownerUid || '',
@@ -1172,6 +1292,7 @@
         ref: rfControlNo,
       },
       {
+        skipRemote: true,
         extraEmails: req?.requestor_email ? [req.requestor_email] : [],
         stage: formLabel,
         actions: [
@@ -1183,6 +1304,53 @@
         ],
       }
     );
+
+    const adminNotif = addNotification(
+      {
+        targetRole: 'Admin',
+        title: `${rfControlNo} Signed (${displayRole})`,
+        message: `${displayName} (${displayRole}) signed ${formLabel} for ${rfControlNo}.`,
+        type: 'signature',
+        ref: rfControlNo,
+      },
+      { skipRemote: true, skipEmail: true, stage: formLabel }
+    );
+
+    pushCloud((sdk) =>
+      Promise.all([
+        sdk.dismissNotificationsByRef?.(rfControlNo, {
+          targetRoles: dismissRoles,
+          titleIncludes: dismissTerms,
+        }),
+        sdk.createNotification(reqNotif),
+        sdk.createNotification(adminNotif),
+      ])
+    );
+    return reqNotif;
+  }
+
+  function normalizeApproverRoleKey(role) {
+    const clean = String(role || '').trim();
+    if (/^warehouse(?:\s+section)?\s+head$/i.test(clean)) return 'Warehouse Section Head';
+    if (/^(?:internal\s+)?auditor$/i.test(clean)) return 'Auditor';
+    return clean;
+  }
+
+  function getApproverRoleAliases(roleKey) {
+    const canonical = normalizeApproverRoleKey(roleKey);
+    if (canonical === 'Warehouse Section Head') return ['Warehouse Section Head', 'Warehouse Head'];
+    if (canonical === 'Auditor') return ['Auditor', 'Internal Auditor'];
+    return canonical ? [canonical] : [];
+  }
+
+  function resolveApproverActorName(roleKey, profile) {
+    const canonical = normalizeApproverRoleKey(roleKey);
+    const sigState = getCurrentUserSignatureState(canonical);
+    const sessionUser = resolveSessionUserObj();
+    return (
+      String(sigState?.fullName || sessionUser?.full_name || sessionUser?.name || profile?.fullName || canonical).trim() ||
+      canonical
+    );
   }
 
   function approveAndSignRequisition({ reqId, roleKey, signatureDataUrl, remarks, updatedItems }) {
@@ -1190,11 +1358,17 @@
     const req = list.find((r) => Number(r.id) === Number(reqId));
     if (!req) return null;
 
-    const profile = getProfile(roleKey);
-    const slotKey = ROLE_TO_SLOT[roleKey];
+    const canonicalRole = normalizeApproverRoleKey(roleKey);
+    if (req.status !== 'Pending Approval') return null;
+    if (normalizeApproverRoleKey(req.current_stage) !== canonicalRole) return null;
+
+    const profile = getProfile(canonicalRole);
+    const actorName = resolveApproverActorName(canonicalRole, profile);
+    const roleAliases = getApproverRoleAliases(canonicalRole);
+    const slotKey = ROLE_TO_SLOT[canonicalRole];
     const nowText = formatNow();
-    const isFinal = roleKey === 'General Manager';
-    const nextStageIdx = STAGE_FLOW.indexOf(roleKey) + 1;
+    const isFinal = canonicalRole === 'General Manager';
+    const nextStageIdx = STAGE_FLOW.indexOf(canonicalRole) + 1;
     const nextStage = STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
 
     if (Array.isArray(updatedItems) && updatedItems.length === req.items.length) {
@@ -1210,7 +1384,7 @@
     if (!req.signatories) req.signatories = createEmptySignatories();
     if (slotKey && req.signatories[slotKey]) {
       req.signatories[slotKey] = Object.assign({}, req.signatories[slotKey], {
-        name: profile.fullName,
+        name: actorName,
         signature_data_url: signatureDataUrl,
         signed_at: nowText,
         status: 'signed',
@@ -1219,8 +1393,8 @@
 
     req.approval_history = req.approval_history || [];
     req.approval_history.push({
-      approverName: profile.fullName,
-      role: roleKey,
+      approverName: actorName,
+      role: canonicalRole,
       slotKey,
       action: isFinal ? 'Final Approved' : 'Approved',
       remarks:
@@ -1236,22 +1410,25 @@
     }
 
     saveRequisitions(list);
+    const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
+    dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
+
     const displayNextStage = nextStage === 'Warehouse Section Head' ? 'Warehouse Head' : nextStage;
-    const displayActorRole = roleKey === 'Warehouse Section Head' ? 'Warehouse Head' : roleKey;
+    const displayActorRole = canonicalRole === 'Warehouse Section Head' ? 'Warehouse Head' : canonicalRole;
     const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
     const notifStage = addNotification(
       {
         targetRole: nextStage,
         title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${displayActorRole})`,
         message: isFinal
-          ? `${profile.fullName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
-          : `${profile.fullName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
+          ? `${actorName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+          : `${actorName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
       },
       { skipRemote: true, stage: displayNextStage }
     );
-    const actorEmail = getCurrentSessionIdentity().email || '';
+    const actorEmail = String(resolveSessionUserObj()?.email || '').trim().toLowerCase();
     const notifReq = addNotification(
       {
         targetRole: req.ownerUid ? 'User' : 'Requestor',
@@ -1260,7 +1437,7 @@
         title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${displayActorRole}`,
         message: isFinal
           ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
-          : `Your requisition ${req.rf_control_no} was approved by ${profile.fullName} (${displayActorRole}) and forwarded to ${displayNextStage}.`,
+          : `Your requisition ${req.rf_control_no} was approved by ${actorName} (${displayActorRole}) and forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
       },
@@ -1272,7 +1449,7 @@
     );
     const notifActor = addNotification(
       {
-        targetRole: actorUid ? 'User' : roleKey,
+        targetRole: actorUid ? 'User' : canonicalRole,
         targetUid: actorUid,
         targetEmail: actorEmail,
         title: isFinal ? `${req.rf_control_no} Final Approved` : `${req.rf_control_no} Signed & Forwarded`,
@@ -1287,8 +1464,8 @@
         targetRole: 'Admin',
         title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${displayActorRole})`,
         message: isFinal
-          ? `${profile.fullName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
-          : `${profile.fullName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
+          ? `${actorName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+          : `${actorName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
         type: 'requisition',
         ref: req.rf_control_no,
       },
@@ -1298,7 +1475,7 @@
       action: 'approve',
       reqId: req.id,
       controlNo: req.rf_control_no,
-      roleKey,
+      roleKey: canonicalRole,
       signatureDataUrl,
       remarks,
       updatedItems,
@@ -1312,6 +1489,10 @@
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(req, 'approve'),
+        sdk.dismissNotificationsByRef?.(req.rf_control_no, {
+          targetRoles: roleAliases,
+          titleIncludes: handledTitleTerms,
+        }),
         sdk.createNotification(notifStage),
         sdk.createNotification(notifReq),
         sdk.createNotification(notifActor),
@@ -1326,14 +1507,20 @@
     const req = list.find((r) => Number(r.id) === Number(reqId));
     if (!req) return null;
 
-    const profile = getProfile(roleKey);
-    const slotKey = ROLE_TO_SLOT[roleKey];
+    const canonicalRole = normalizeApproverRoleKey(roleKey);
+    if (req.status !== 'Pending Approval') return null;
+    if (normalizeApproverRoleKey(req.current_stage) !== canonicalRole) return null;
+
+    const profile = getProfile(canonicalRole);
+    const actorName = resolveApproverActorName(canonicalRole, profile);
+    const roleAliases = getApproverRoleAliases(canonicalRole);
+    const slotKey = ROLE_TO_SLOT[canonicalRole];
     const nowText = formatNow();
 
     if (!req.signatories) req.signatories = createEmptySignatories();
     if (slotKey && req.signatories[slotKey]) {
       req.signatories[slotKey] = Object.assign({}, req.signatories[slotKey], {
-        name: profile.fullName,
+        name: actorName,
         signature_data_url: null,
         signed_at: nowText,
         status: 'disapproved',
@@ -1342,8 +1529,8 @@
 
     req.approval_history = req.approval_history || [];
     req.approval_history.push({
-      approverName: profile.fullName,
-      role: roleKey,
+      approverName: actorName,
+      role: canonicalRole,
       slotKey,
       action: 'Disapproved & Returned',
       remarks: (remarks || '').trim(),
@@ -1355,16 +1542,19 @@
     req.current_stage = 'Returned to Requestor';
 
     saveRequisitions(list);
-    const displayActorRole = roleKey === 'Warehouse Section Head' ? 'Warehouse Head' : roleKey;
+    const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
+    dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
+
+    const displayActorRole = canonicalRole === 'Warehouse Section Head' ? 'Warehouse Head' : canonicalRole;
     const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
-    const actorEmail = getCurrentSessionIdentity().email || '';
+    const actorEmail = String(resolveSessionUserObj()?.email || '').trim().toLowerCase();
     const retNotif = addNotification(
       {
         targetRole: req.ownerUid ? 'User' : 'Requestor',
         targetUid: req.ownerUid || '',
         targetEmail: req.requestor_email || '',
         title: `${req.rf_control_no} Disapproved / Returned`,
-        message: `${profile.fullName} (${displayActorRole}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
+        message: `${actorName} (${displayActorRole}) returned ${req.rf_control_no}${remarks ? `: ${remarks}` : '.'}`,
         type: 'warning',
         ref: req.rf_control_no,
       },
@@ -1376,7 +1566,7 @@
     );
     const retActorNotif = addNotification(
       {
-        targetRole: actorUid ? 'User' : roleKey,
+        targetRole: actorUid ? 'User' : canonicalRole,
         targetUid: actorUid,
         targetEmail: actorEmail,
         title: `${req.rf_control_no} Returned to Requestor`,
@@ -1390,7 +1580,7 @@
       {
         targetRole: 'Admin',
         title: `${req.rf_control_no} Returned (${displayActorRole})`,
-        message: `${profile.fullName} (${displayActorRole}) returned ${req.rf_control_no} to Requestor${remarks ? `: ${remarks}` : '.'}`,
+        message: `${actorName} (${displayActorRole}) returned ${req.rf_control_no} to Requestor${remarks ? `: ${remarks}` : '.'}`,
         type: 'warning',
         ref: req.rf_control_no,
       },
@@ -1400,7 +1590,7 @@
       action: 'disapprove',
       reqId: req.id,
       controlNo: req.rf_control_no,
-      roleKey,
+      roleKey: canonicalRole,
       remarks,
     });
     pushServerWorkflow({
@@ -1412,6 +1602,10 @@
     pushCloud((sdk) =>
       Promise.all([
         sdk.saveRequisition(req, 'disapprove'),
+        sdk.dismissNotificationsByRef?.(req.rf_control_no, {
+          targetRoles: roleAliases,
+          titleIncludes: handledTitleTerms,
+        }),
         sdk.createNotification(retNotif),
         sdk.createNotification(retActorNotif),
         sdk.createNotification(retAdminNotif),
@@ -1424,6 +1618,7 @@
     const list = getRequisitions();
     const req = list.find((r) => Number(r.id) === Number(reqId));
     if (!req) return null;
+    if (!['Returned', 'Disapproved'].includes(req.status)) return null;
 
     const nowText = formatNow();
     const profiles = getProfiles();
@@ -1481,6 +1676,7 @@
     });
 
     saveRequisitions(list);
+    dismissNotificationsLocallyByRef(req.rf_control_no, ['returned', 'disapproved']);
     const resubNotif = addNotification(
       {
         targetRole: 'Department Head',
@@ -1522,6 +1718,13 @@
         sdk.saveRequisition(req, 'resubmit'),
         sdk.createNotification(resubNotif),
         sdk.createNotification(resubAdminNotif),
+        typeof sdk.dismissNotificationsByRef === 'function'
+          ? sdk.dismissNotificationsByRef(req.rf_control_no, {
+              ownTargetOnly: true,
+              targetRole: 'Requestor',
+              titleIncludes: ['returned', 'disapproved'],
+            })
+          : Promise.resolve(),
       ])
     );
     return req;
@@ -1531,10 +1734,11 @@
     const list = getRequisitions();
     const req = list.find((r) => Number(r.id) === Number(reqId));
     if (!req) return null;
+    if (['Cancelled', 'Completed', 'Approved'].includes(req.status)) return null;
 
     const nowText = formatNow();
     req.status = 'Cancelled';
-    req.current_stage = 'Cancelled by Requestor';
+    req.current_stage = 'Cancelled';
     req.approval_history = req.approval_history || [];
     req.approval_history.push({
       approverName: req.requestor,
@@ -1547,6 +1751,13 @@
     });
 
     saveRequisitions(list);
+    dismissNotificationsLocallyByRef(req.rf_control_no, [
+      'new requisition',
+      'resubmitted requisition',
+      'submitted',
+      'returned',
+      'disapproved',
+    ]);
     const cancelAdminNotif = addNotification(
       {
         targetRole: 'Admin',
@@ -1573,6 +1784,13 @@
       Promise.all([
         sdk.saveRequisition(req, 'cancel'),
         sdk.createNotification(cancelAdminNotif),
+        typeof sdk.dismissNotificationsByRef === 'function'
+          ? sdk.dismissNotificationsByRef(req.rf_control_no, {
+              ownCreatedOnly: true,
+              ownTargetOnly: true,
+              titleIncludes: ['new requisition', 'resubmitted requisition', 'submitted', 'returned', 'disapproved'],
+            })
+          : Promise.resolve(),
       ])
     );
     return req;
@@ -1695,8 +1913,10 @@
       history.forEach((h) => {
         if (!h || h.status !== 'Active') return;
         const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
-        const sameUser = (reqEmail && hEmail && hEmail === reqEmail) || (!hEmail && h.roleKey === req.roleKey);
-        if (sameUser) {
+        const sameUid = Boolean(req.ownerUid && h.ownerUid && String(h.ownerUid) === String(req.ownerUid));
+        const sameEmail = Boolean(reqEmail && hEmail && hEmail === reqEmail);
+        const sameRole = Boolean(!sameUid && !hEmail && h.roleKey === req.roleKey);
+        if (sameUid || sameEmail || sameRole) {
           h.status = 'Archived';
         }
       });
@@ -1758,6 +1978,8 @@
       writeJson(STORAGE_KEYS.SIG_HISTORY, history);
     }
 
+    dismissNotificationsLocallyByRef(String(req.id), ['signature change']);
+
     const revNotif = addNotification(
       {
         targetRole: req.ownerUid ? 'User' : req.roleKey,
@@ -1796,6 +2018,14 @@
         sdk.reviewSignatureChangeRequest(req.id, req.status, req.reviewedAt),
         sdk.createNotification(revNotif),
       ];
+      if (typeof sdk.dismissNotificationsByRef === 'function') {
+        tasks.push(
+          sdk.dismissNotificationsByRef(String(req.id), {
+            targetRole: 'Admin',
+            titleIncludes: 'signature change',
+          })
+        );
+      }
       if (updatedProfile) {
         tasks.push(sdk.upsertApproverProfile(req.roleKey, Object.assign({ __actorRole: 'Admin' }, updatedProfile)));
       }
@@ -1807,6 +2037,15 @@
         );
       }
       if (newHistEntry) {
+        if (typeof sdk.archiveUserSignatureHistory === 'function') {
+          tasks.push(
+            sdk.archiveUserSignatureHistory({
+              ownerUid: req.ownerUid || updatedUserSigRecord?.uid || '',
+              roleKey: req.roleKey,
+              keepNumericId: newHistEntry.id,
+            })
+          );
+        }
         tasks.push(sdk.createSignatureHistory(newHistEntry));
       }
       return Promise.all(tasks);
@@ -1963,7 +2202,8 @@
       if (!rNorm) return false;
       if (t === 'all') return true;
       if (t === rNorm) return true;
-      if (rNorm.includes('bac') && t.includes('bac')) return true;
+      const isBacRoleStr = (s) => s.includes('bac') || s.includes('canvas');
+      if (isBacRoleStr(rNorm) && isBacRoleStr(t)) return true;
       if (
         (rNorm === 'warehouse section head' || rNorm === 'warehouse head') &&
         (t === 'warehouse section head' || t === 'warehouse head')
@@ -2044,6 +2284,34 @@
     writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
     pushCloud((sdk) => sdk.deleteNotification(idNum));
     return filtered;
+  }
+
+  function dismissNotificationsLocallyByRef(ref, titleTerms = [], targetRoles = []) {
+    const cleanRef = String(ref || '').trim().toLowerCase();
+    if (!cleanRef) return;
+    const terms = (Array.isArray(titleTerms) ? titleTerms : [titleTerms])
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean);
+    const roles = (Array.isArray(targetRoles) ? targetRoles : [targetRoles])
+      .map((r) => String(r || '').trim().toLowerCase())
+      .filter(Boolean);
+    const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const filtered = list.filter((n) => {
+      if (!n) return false;
+      const nRef = String(n.ref || '').trim().toLowerCase();
+      if (nRef !== cleanRef) return true;
+      if (roles.length) {
+        const nRole = String(n.targetRole || '').trim().toLowerCase();
+        if (!roles.includes(nRole)) return true;
+      }
+      if (!terms.length) return false;
+      const titleLower = String(n.title || '').toLowerCase();
+      return !terms.some((term) => titleLower.includes(term));
+    });
+    if (filtered.length !== list.length) {
+      writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
+      global.LeyecoUserPopover?.refreshNotifications?.();
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -3373,24 +3641,43 @@
     const poList = getPurchaseOrders();
     const poRec = poList.find((p) => String(p.reqNo) === String(req.rf_control_no)) || null;
     const aoc = getAocs().find((a) => String(a.reqNo) === String(req.rf_control_no)) || null;
+    const aocSuppliers = Array.isArray(aoc?.abstractSuppliers) ? aoc.abstractSuppliers : [];
+    const aocMatrix = Array.isArray(aoc?.quoteMatrix) ? aoc.quoteMatrix : [];
     const winnerQuote = (aoc?.quotations || []).find((q) => q && q.isWinner) || null;
+    let matrixWinnerSupplier = '';
+    for (let rIdx = 0; rIdx < aocMatrix.length; rIdx += 1) {
+      const row = Array.isArray(aocMatrix[rIdx]) ? aocMatrix[rIdx] : [];
+      const winSupIdx = row.findIndex((cell) => cell && cell.isWinner);
+      if (winSupIdx >= 0) {
+        const supName = String(aocSuppliers[winSupIdx]?.name || '').trim();
+        if (supName) {
+          matrixWinnerSupplier = supName;
+          break;
+        }
+      }
+    }
     const overrides = poRec?.itemOverrides || {};
     const globalFund = poRec?.sourceOfFund || '';
 
     const baseItems = (Array.isArray(req.items) ? req.items : []).map((it, i) => {
       const ov = overrides[i] || overrides[String(i)] || {};
+      const matrixRow = Array.isArray(aocMatrix[i]) ? aocMatrix[i] : [];
+      const matrixWinnerCell = matrixRow.find((cell) => cell && cell.isWinner) || null;
       const itemAocWinner = (aoc?.quotations || []).find(
         (q) => Number(q.itemIndex) === Number(i) && q.isWinner
       );
       const qty = Number(it.qty || 0);
+      const matrixUnitPrice = Number(matrixWinnerCell?.unitPrice || 0);
       const rawPrice =
         ov.unitPrice !== undefined && ov.unitPrice !== ''
           ? Number(ov.unitPrice)
-          : itemAocWinner && Number(itemAocWinner.unitPrice) > 0
-            ? Number(itemAocWinner.unitPrice)
-            : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
-              ? Number(it.est_unit_cost)
-              : 0;
+          : Number.isFinite(matrixUnitPrice) && matrixUnitPrice > 0
+            ? matrixUnitPrice
+            : itemAocWinner && Number(itemAocWinner.unitPrice) > 0
+              ? Number(itemAocWinner.unitPrice)
+              : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
+                ? Number(it.est_unit_cost)
+                : 0;
       const unitPrice = Number.isFinite(rawPrice) ? rawPrice : 0;
       const sourceOfFund =
         ov.sourceOfFund !== undefined && ov.sourceOfFund !== ''
@@ -3399,7 +3686,7 @@
       const brand =
         ov.brand !== undefined && ov.brand !== ''
           ? String(ov.brand)
-          : String(it.brand || itemAocWinner?.brand || '');
+          : String(it.brand || matrixWinnerCell?.brand || itemAocWinner?.brand || '');
       return {
         itemNo: i + 1,
         reqItemIdx: i,
@@ -3440,10 +3727,24 @@
     const sigs = req.signatories || {};
 
     const profiles = getProfiles();
+    const aocPrepSig = aoc?.abstractSignatories?.prepared_by || null;
     const aocBacSec = (aoc?.signatures || []).find((s) => s.roleKey === 'BAC Secretary');
-    const preparedSig = poRec?.preparedBySignature || aocBacSec?.signatureDataUrl || null;
+    const preparedSig =
+      poRec?.preparedBySignature ||
+      aocPrepSig?.signature_data_url ||
+      aocBacSec?.signatureDataUrl ||
+      null;
     const preparedName =
-      poRec?.preparedByName || aocBacSec?.signerName || profiles['BAC Secretary']?.fullName || '';
+      poRec?.preparedByName ||
+      aocPrepSig?.name ||
+      aocBacSec?.signerName ||
+      profiles['BAC Secretary']?.fullName ||
+      '';
+    const preparedSignedAt =
+      poRec?.preparedBySignedAt ||
+      aocPrepSig?.signed_at ||
+      aocBacSec?.signedAt ||
+      null;
 
     const budgetSlot = sigs.budget_approved || {};
     const budgetSigned = Boolean(budgetSlot.signature_data_url);
@@ -3466,7 +3767,7 @@
       reqStatus: req.status || 'Pending Approval',
       reqStage: req.current_stage || 'Department Head',
       poNo: poRec?.poNo || '',
-      supplier: poRec?.supplier || winnerQuote?.supplier || '',
+      supplier: poRec?.supplier || matrixWinnerSupplier || winnerQuote?.supplier || '',
       date: poRec?.date || req.date || '',
       sourceOfFund: globalFund,
       conforme: String(poRec?.conforme || '').toUpperCase(),
@@ -3480,7 +3781,7 @@
           name: preparedName,
           roleLabel: 'BAC Secretary',
           signature_data_url: preparedSig,
-          signed_at: poRec?.preparedBySignedAt || aocBacSec?.signedAt || null,
+          signed_at: preparedSignedAt,
           status: preparedSig ? 'signed' : 'pending',
         },
         funds_availability: {

@@ -530,7 +530,10 @@
         if (!srvLogin.res.ok || !srvLogin.data?.success) {
           return jsonRes(srvLogin.status, srvLogin.data || { success: false, error: 'Login failed.' });
         }
-        const sessionUser = Object.assign({}, srvLogin.data.user, { dbBacked: true });
+        const sessionUser = Object.assign({}, srvLogin.data.user, {
+          dbBacked: true,
+          loginGreetingMode: srvLogin.data.loginGreetingMode || 'none',
+        });
         const sdk = await getCloudSdk();
         if (sdk && sdk.isSignedIn()) {
           const fbEmail = String(sdk.getAuthUser()?.email || '').toLowerCase();
@@ -542,6 +545,7 @@
         return jsonRes(200, {
           success: true,
           message: srvLogin.data.message || 'Login successful.',
+          loginGreetingMode: sessionUser.loginGreetingMode,
           user: sessionUser,
           redirect: srvLogin.data.redirect || global.LeyecoData.roleRedirect(sessionUser.role),
         });
@@ -576,6 +580,13 @@
         }
       }
 
+      const prevLoginAt = u.last_login_at || null;
+      const prevMs = prevLoginAt ? Date.parse(prevLoginAt) : 0;
+      const loginGreetingMode = !prevMs || !Number.isFinite(prevMs)
+        ? 'first_login'
+        : Date.now() - prevMs >= 30 * 24 * 60 * 60 * 1000
+          ? 'welcome_back'
+          : 'none';
       u.last_login_at = nowIso();
       const histItem = {
         id: Date.now(),
@@ -601,12 +612,14 @@
         secondary_role: u.secondary_role || '',
         status: u.status,
         avatarDataUrl: u.avatar_url || null,
+        loginGreetingMode,
       };
       setSessionUser(sessionUser);
 
       return jsonRes(200, {
         success: true,
         message: 'Login successful.',
+        loginGreetingMode,
         user: sessionUser,
         redirect: global.LeyecoData.roleRedirect(sessionUser.role),
       });
@@ -841,6 +854,26 @@
     }
 
     if (route === 'auth/record_login_event') {
+      const targetEmail = String(body.email || '').trim().toLowerCase();
+      const reqMethod = String(body.method || 'Signature Verified');
+      const reqStatus = String(body.status || 'Verified');
+      let localSigMode = 'none';
+      if (reqMethod.toLowerCase().includes('initial signature')) {
+        localSigMode = 'first_activation';
+      } else if (targetEmail && (reqStatus.toLowerCase() === 'verified' || reqMethod.toLowerCase().includes('signature'))) {
+        let lastSigMs = 0;
+        (Array.isArray(db.login_history) ? db.login_history : []).forEach((h) => {
+          if (String(h?.email || '').trim().toLowerCase() !== targetEmail) return;
+          const hMethod = String(h?.method || '').toLowerCase();
+          const hStatus = String(h?.status || '').toLowerCase();
+          if (hStatus !== 'verified' && !hMethod.includes('signature')) return;
+          const ts = Number(h?.id) || Date.parse(h?.timestamp || '') || 0;
+          if (ts > lastSigMs) lastSigMs = ts;
+        });
+        if (lastSigMs > 0 && Date.now() - lastSigMs >= 30 * 24 * 60 * 60 * 1000) {
+          localSigMode = 'welcome_back';
+        }
+      }
       const srvEvt = await callServerDb('auth/login-event', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -849,11 +882,11 @@
       const histItem = {
         id: Date.now() + Math.floor(Math.random() * 1000),
         full_name: String(body.full_name || '').trim() || String(body.email || ''),
-        email: String(body.email || '').trim().toLowerCase(),
+        email: targetEmail,
         role: String(body.role || '').trim(),
         department: String(body.department || '').trim(),
-        method: String(body.method || 'Signature Verified'),
-        status: String(body.status || 'Verified'),
+        method: reqMethod,
+        status: reqStatus,
         timestamp: displayNow(),
       };
       if (histItem.email) {
@@ -861,10 +894,14 @@
         db.login_history = db.login_history.slice(0, 300);
         saveDb(db);
       }
+      const sdk = await getCloudSdk();
+      if (!body.skipCloudWrite && sdk && sdk.isSignedIn() && typeof sdk.recordLoginEvent === 'function') {
+        sdk.recordLoginEvent(histItem).catch(() => {});
+      }
       if (srvEvt.ok) {
         return jsonRes(srvEvt.status, srvEvt.data);
       }
-      return jsonRes(200, { success: true });
+      return jsonRes(200, { success: true, signatureActivationMode: localSigMode });
     }
 
     if (route === 'auth/login_history') {
@@ -1219,20 +1256,36 @@
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
+      const merged = [];
+      const seen = new Set();
+      const pushUnique = (lh) => {
+        if (!lh || (!lh.email && !lh.full_name)) return;
+        const emailNorm = String(lh.email || '').trim().toLowerCase();
+        const k = `${emailNorm}|${String(lh.timestamp || '').trim()}|${String(lh.method || '').trim()}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        merged.push(lh);
+      };
+
+      const sdk = await getCloudSdk();
+      if (sdk && sdk.isSignedIn() && typeof sdk.fetchLoginHistory === 'function') {
+        try {
+          const cloudHist = await sdk.fetchLoginHistory();
+          if (Array.isArray(cloudHist)) {
+            cloudHist.forEach(pushUnique);
+          }
+        } catch (_err) {
+          // fall through to server + local history
+        }
+      }
+
       const srvHist = await callServerDb('admin/login-history', { method: 'GET', cache: 'no-store' });
       if (srvHist.ok && srvHist.res.ok && Array.isArray(srvHist.data?.history)) {
-        const merged = [...srvHist.data.history];
-        const seen = new Set(merged.map((h) => `${h.email}|${h.timestamp}|${h.method}`));
-        (db.login_history || []).forEach((lh) => {
-          const k = `${lh.email}|${lh.timestamp}|${lh.method}`;
-          if (!seen.has(k)) {
-            seen.add(k);
-            merged.push(lh);
-          }
-        });
-        return jsonRes(200, { success: true, history: merged.slice(0, 300) });
+        srvHist.data.history.forEach(pushUnique);
       }
-      return jsonRes(200, { success: true, history: Array.isArray(db.login_history) ? db.login_history : [] });
+      (db.login_history || []).forEach(pushUnique);
+      merged.sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+      return jsonRes(200, { success: true, history: merged.slice(0, 300) });
     }
 
     if (route === 'admin/approve_user') {
@@ -1271,7 +1324,6 @@
               const roleLabel = `${updatedUser?.role || body.role}${updatedUser?.secondary_role ? ' + ' + updatedUser.secondary_role : ''}`;
               const targetEmail = updatedUser?.email || serverPayload.email || '';
               sdk.createNotification({
-                id: Date.now(),
                 targetRole: 'User',
                 targetUid,
                 targetEmail,
@@ -1280,6 +1332,13 @@
                 type: 'info',
                 ref: targetEmail,
               }).catch(() => {});
+            }
+          }
+          if (sdk && sdk.isSignedIn() && typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
+            const reviewedEmail = updatedUser?.email || serverPayload.email || '';
+            const reviewedStatus = String(updatedUser?.status || body.status || '').toLowerCase();
+            if (reviewedEmail && (reviewedStatus === 'active' || reviewedStatus === 'rejected')) {
+              sdk.dismissRegistrationNotificationsForEmail(reviewedEmail).catch(() => {});
             }
           }
           return jsonRes(srvApp.status, srvApp.data);
@@ -1310,6 +1369,12 @@
         );
         if (sdk && sdk.isSignedIn()) {
           sdk.createNotification(Object.assign({}, notif, { targetUid: u.uid || '' })).catch(() => {});
+        }
+      }
+      if (sdk && sdk.isSignedIn() && typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
+        const lowerNext = String(nextStatus || '').toLowerCase();
+        if (u.email && (lowerNext === 'active' || lowerNext === 'rejected')) {
+          sdk.dismissRegistrationNotificationsForEmail(u.email).catch(() => {});
         }
       }
       saveDb(db);
@@ -1401,12 +1466,27 @@
         if (srvRole.res.ok && srvRole.data?.success) {
           const updatedUser = srvRole.data.user || resolvedTarget;
           const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
+          const nextRoleVal = updatedUser?.role || body.role || '';
+          const nextSecVal = updatedUser?.secondary_role ?? body.secondary_role ?? '';
+          const targetEmailVal = updatedUser?.email || serverPayload.email || '';
           if (sdk && sdk.isSignedIn() && targetUid) {
             await sdk
               .adminUpdateUser(targetUid, {
-                role: updatedUser?.role || body.role,
-                secondary_role: updatedUser?.secondary_role ?? body.secondary_role ?? '',
-                email: updatedUser?.email || serverPayload.email,
+                role: nextRoleVal,
+                secondary_role: nextSecVal,
+                email: targetEmailVal,
+              })
+              .catch(() => {});
+            const roleLabel = `${nextRoleVal}${nextSecVal ? ' + ' + nextSecVal : ''}`;
+            sdk
+              .createNotification({
+                targetRole: 'User',
+                targetUid,
+                targetEmail: targetEmailVal,
+                title: 'System Role Updated',
+                message: `Administrator updated your LEYECO III system role assignment to ${roleLabel}.`,
+                type: 'info',
+                ref: targetEmailVal,
               })
               .catch(() => {});
           }
@@ -1425,10 +1505,19 @@
         const s = String(body.secondary_role).trim();
         u.secondary_role = s === u.role ? '' : s;
       }
+      const roleLabel = `${u.role}${u.secondary_role ? ' + ' + u.secondary_role : ''}`;
+      const roleNotif = addNotificationRecord(
+        db,
+        'User',
+        'System Role Updated',
+        `Administrator updated your LEYECO III system role assignment to ${roleLabel}.`,
+        'info',
+        u.email || '',
+        { targetUid: u.uid || '', targetEmail: u.email || '' }
+      );
       saveDb(db);
 
       if (u.email) {
-        const roleLabel = `${u.role}${u.secondary_role ? ' + ' + u.secondary_role : ''}`;
         dispatchNotificationEmail({
           to: [u.email],
           title: 'System Role Updated',
@@ -1452,6 +1541,7 @@
             email: u.email,
           })
           .catch(() => {});
+        sdk.createNotification(Object.assign({}, roleNotif, { targetUid: u.uid || '' })).catch(() => {});
       }
       return jsonRes(200, { success: true, message: `Updated ${u.full_name} role to ${u.role}.` });
     }
@@ -1475,18 +1565,29 @@
       if (srvDel.ok && srvDel.status !== 404) {
         if (srvDel.res.ok && srvDel.data?.success) {
           const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
-          if (sdk && sdk.isSignedIn() && targetUid) {
-            await sdk.adminDeleteUser(targetUid).catch(() => {});
+          const targetEmail = String(serverPayload.email || resolvedTarget?.email || '').trim().toLowerCase();
+          if (sdk && sdk.isSignedIn()) {
+            if (targetUid) await sdk.adminDeleteUser(targetUid).catch(() => {});
+            if (targetEmail && typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
+              sdk.dismissRegistrationNotificationsForEmail(targetEmail).catch(() => {});
+            }
           }
           const idx = db.users.findIndex(
             (x) =>
               Number(x.id) === Number(body.user_id) ||
-              (serverPayload.email && String(x.email || '').toLowerCase() === String(serverPayload.email).toLowerCase())
+              (targetEmail && String(x.email || '').toLowerCase() === targetEmail)
           );
           if (idx >= 0) {
             db.users.splice(idx, 1);
             saveDb(db);
           }
+          lastMergedAdminUsers = lastMergedAdminUsers.filter(
+            (x) =>
+              !(
+                (targetUid && x.uid && String(x.uid) === String(targetUid)) ||
+                (targetEmail && String(x.email || '').toLowerCase() === targetEmail)
+              )
+          );
           return jsonRes(srvDel.status, srvDel.data);
         }
         if (currentUser.dbBacked || srvDel.status !== 401) {
@@ -1499,17 +1600,32 @@
           Number(x.id) === Number(body.user_id) ||
           (serverPayload.email && String(x.email || '').toLowerCase() === String(serverPayload.email).toLowerCase())
       );
-      if (idx === -1) return jsonRes(404, { success: false, error: 'User account not found.' });
-      const targetUser = db.users[idx];
+      const targetUser = idx >= 0 ? db.users[idx] : resolvedTarget;
+      if (!targetUser) return jsonRes(404, { success: false, error: 'User account not found.' });
       if (String(targetUser.email || '').toLowerCase() === String(currentUser.email || '').toLowerCase()) {
         return jsonRes(400, { success: false, error: 'You cannot delete your own active Admin account.' });
       }
-      db.users.splice(idx, 1);
-      saveDb(db);
-      const targetUid = serverPayload.uid || resolvedTarget?.uid || '';
-      if (sdk && sdk.isSignedIn() && targetUid) {
-        await sdk.adminDeleteUser(targetUid).catch(() => {});
+      if (idx >= 0) {
+        db.users.splice(idx, 1);
+        saveDb(db);
       }
+      const targetUid = serverPayload.uid || targetUser.uid || '';
+      const targetEmail = String(serverPayload.email || targetUser.email || '').trim().toLowerCase();
+      if (sdk && sdk.isSignedIn()) {
+        if (targetUid) {
+          await sdk.adminDeleteUser(targetUid).catch(() => {});
+        }
+        if (targetEmail && typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
+          sdk.dismissRegistrationNotificationsForEmail(targetEmail).catch(() => {});
+        }
+      }
+      lastMergedAdminUsers = lastMergedAdminUsers.filter(
+        (x) =>
+          !(
+            (targetUid && x.uid && String(x.uid) === String(targetUid)) ||
+            (targetEmail && String(x.email || '').toLowerCase() === targetEmail)
+          )
+      );
       return jsonRes(200, {
         success: true,
         deletedUser: targetUser,

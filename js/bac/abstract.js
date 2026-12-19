@@ -98,6 +98,8 @@
   let knownMaxReqId = 0;
   let saveTimer = null;
   let saveStatusTimer = null;
+  let isSigningAbstract = false;
+  let pendingCancelReqId = null;
 
   function escapeHtml(str) {
     return String(str ?? '')
@@ -276,7 +278,7 @@
         const amountDisplay = awardedTotal > 0 ? awardedTotal : estTotal;
         const amountLabel = awardedTotal > 0 ? 'Awarded' : 'Est.';
         const badgeCls =
-          r.status === 'Approved'
+          r.status === 'Approved' || r.status === 'Completed'
             ? 'success'
             : r.status === 'Disapproved' || r.status === 'Returned' || r.status === 'Cancelled'
               ? 'danger'
@@ -369,11 +371,25 @@
   }
 
   function resolveCurrentUserObj() {
+    let primary = null;
+    let fbSession = null;
     try {
-      const u = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-      if (u && typeof u === 'object') return u;
+      primary = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
     } catch (e) {
-      // ignore
+      primary = null;
+    }
+    try {
+      fbSession = JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
+    } catch (e) {
+      fbSession = null;
+    }
+    const merged = Object.assign(
+      {},
+      fbSession && typeof fbSession === 'object' ? fbSession : {},
+      primary && typeof primary === 'object' ? primary : {}
+    );
+    if (merged.full_name || merged.name || merged.email || merged.uid || merged.role) {
+      return merged;
     }
     return {
       full_name: document.body?.dataset?.userName || '',
@@ -384,18 +400,28 @@
 
   // Own Requisition Submission & Self-Service Tracker
   function isOwnSubmission(req) {
+    if (!req) return false;
     const u = resolveCurrentUserObj();
+    const authUid = String(window.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || u.uid || '').trim();
+    const reqOwnerUid = String(req.ownerUid || '').trim();
+    if (authUid && reqOwnerUid) return authUid === reqOwnerUid;
+
     const currentEmail = String(u.email || '').trim().toLowerCase();
-    const currentName = String(u.full_name || '').trim().toLowerCase();
-    const reqEmail = String(req?.requestor_email || '').trim().toLowerCase();
-    const reqName = String(req?.requestor || '').trim().toLowerCase();
+    const reqEmail = String(req.requestor_email || '').trim().toLowerCase();
     if (currentEmail && reqEmail) return currentEmail === reqEmail;
+
+    if (u.id != null && req.created_by_id != null && String(u.id) === String(req.created_by_id)) {
+      return true;
+    }
+
+    const currentName = String(u.full_name || u.name || '').trim().toLowerCase();
+    const reqName = String(req.requestor || '').trim().toLowerCase();
     return Boolean(currentName && reqName && currentName === reqName);
   }
 
   function classifyOwnBucket(req) {
     if (!req) return 'pending';
-    if (req.status === 'Approved') return 'approved';
+    if (req.status === 'Approved' || req.status === 'Completed') return 'approved';
     if (req.status === 'Returned' || req.status === 'Disapproved' || req.status === 'Cancelled') {
       return 'returned';
     }
@@ -484,6 +510,36 @@
     return primary;
   }
 
+  function selectDepartmentOption(selectEl, deptValue) {
+    if (!selectEl) return;
+    const dept = String(deptValue || '').trim();
+    if (!dept) {
+      selectEl.value = '';
+      return;
+    }
+    const opts = Array.from(selectEl.options || []);
+    const lowerDept = dept.toLowerCase();
+    const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
+    let match =
+      opts.find((o) => o.value === dept) ||
+      opts.find((o) => o.value.toLowerCase() === lowerDept) ||
+      opts.find((o) => o.value.toLowerCase().startsWith(lowerDept)) ||
+      (deptCode
+        ? opts.find((o) => {
+            const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
+            return optCode && optCode === deptCode;
+          })
+        : null);
+    if (!match) {
+      const opt = document.createElement('option');
+      opt.value = dept;
+      opt.textContent = dept;
+      selectEl.appendChild(opt);
+      match = opt;
+    }
+    selectEl.value = match.value;
+  }
+
   function loadCreateIdentityFields(forceUpdate = false) {
     const u = resolveCurrentUserObj();
     const fullName = String(u.full_name || u.name || '').trim();
@@ -496,27 +552,7 @@
       approverReqRole.value = roleLabel;
     }
     if (approverReqDept && (forceUpdate || !approverReqDept.value) && dept) {
-      const opts = Array.from(approverReqDept.options || []);
-      const lowerDept = dept.toLowerCase();
-      const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
-      let match =
-        opts.find((o) => o.value === dept) ||
-        opts.find((o) => o.value.toLowerCase() === lowerDept) ||
-        opts.find((o) => o.value.startsWith(dept)) ||
-        (deptCode
-          ? opts.find((o) => {
-              const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
-              return optCode && optCode === deptCode;
-            })
-          : null);
-      if (!match) {
-        const opt = document.createElement('option');
-        opt.value = dept;
-        opt.textContent = dept;
-        approverReqDept.appendChild(opt);
-        match = opt;
-      }
-      approverReqDept.value = match.value;
+      selectDepartmentOption(approverReqDept, dept);
     }
     updateCreateLiveSigPreview();
   }
@@ -542,17 +578,13 @@
 
   function startOwnEditReq(reqId) {
     const req = Store.getRequisitionById(reqId);
-    if (!req) return;
+    if (!req || (req.status !== 'Returned' && req.status !== 'Disapproved')) return;
     editingOwnReqId = req.id;
     if (approverReqName) approverReqName.value = req.requestor || '';
     if (approverReqRole) {
       approverReqRole.value = req.requestor_role || req.submitted_by_role || formatAbstractRoleSummary(resolveCurrentUserObj());
     }
-    if (approverReqDept) {
-      const opts = Array.from(approverReqDept.options || []);
-      const match = opts.find((o) => o.value === req.department || o.value.startsWith(req.department || ''));
-      approverReqDept.value = match ? match.value : '';
-    }
+    selectDepartmentOption(approverReqDept, req.department || '');
     if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
     if (approverItemsBody) {
       approverItemsBody.innerHTML = '';
@@ -645,7 +677,7 @@
         const sigs = Object.values(req.signatories || {}).filter((s) => s && s.signature_data_url).length;
         const bucket = classifyOwnBucket(req);
         const badgeCls = bucket === 'approved' ? 'success' : bucket === 'returned' ? 'danger' : 'warn';
-        const canResubmit = req.status === 'Returned' || req.status === 'Disapproved' || req.status === 'Cancelled';
+        const canResubmit = req.status === 'Returned' || req.status === 'Disapproved';
         const canCancel = req.status === 'Pending Approval' || req.status === 'Returned' || req.status === 'Disapproved';
 
         return `
@@ -1182,21 +1214,65 @@
 
     const cancelBtn = e.target.closest('[data-cancel-own-req-id]');
     if (cancelBtn) {
-      const targetId = Number(cancelBtn.getAttribute('data-cancel-own-req-id'));
+      openBacCancelModal(Number(cancelBtn.getAttribute('data-cancel-own-req-id')));
+    }
+  });
+
+  function ensureBacCancelModal() {
+    let modal = document.getElementById('bacCancelReqModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'bacCancelReqModal';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:440px;">
+        <div class="modal-head">
+          <h3 style="margin:0;">Withdraw Requisition</h3>
+        </div>
+        <div class="modal-body" style="padding:1rem 1.25rem;">
+          <p id="bacCancelReqText" style="margin:0 0 1rem;line-height:1.5;">Are you sure you want to withdraw this requisition? Cancelled requisitions cannot be resubmitted.</p>
+          <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+            <button type="button" id="bacCancelReqDismissBtn" class="btn btn-outline">Keep Request</button>
+            <button type="button" id="bacCancelReqConfirmBtn" class="btn btn-danger">Confirm Withdraw</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    const close = () => closeBacCancelModal();
+    modal.querySelector('#bacCancelReqDismissBtn')?.addEventListener('click', close);
+    bindSafeBackdropClose(modal, close);
+    modal.querySelector('#bacCancelReqConfirmBtn')?.addEventListener('click', () => {
+      if (!pendingCancelReqId) return;
+      const targetId = pendingCancelReqId;
+      closeBacCancelModal();
       const cancelled = Store.cancelRequisition?.({
         reqId: targetId,
         remarks: 'Withdrawn / cancelled by requestor via BAC Abstract Portal.',
       });
       if (cancelled) {
         renderWorkspace();
+        showBanner(bacMessage, `${cancelled.rf_control_no} has been withdrawn and cancelled.`);
       }
-    }
-  });
+    });
+    return modal;
+  }
 
-  window.addEventListener('leyeco:user-updated', () => {
-    loadCreateIdentityFields();
-    renderOwnRequisitionTracker();
-  });
+  function openBacCancelModal(reqId) {
+    const req = Store.getRequisitionById(reqId);
+    if (!req) return;
+    pendingCancelReqId = req.id;
+    const modal = ensureBacCancelModal();
+    const textEl = modal.querySelector('#bacCancelReqText');
+    if (textEl) {
+      textEl.textContent = `Withdraw ${req.rf_control_no}? This marks the requisition as Cancelled and removes it from the approval queue.`;
+    }
+    modal.classList.remove('hidden');
+  }
+
+  function closeBacCancelModal() {
+    pendingCancelReqId = null;
+    document.getElementById('bacCancelReqModal')?.classList.add('hidden');
+  }
 
   // Inspect FM-PUR-05 Modal
   function closeFmModal() {
@@ -1229,16 +1305,25 @@
   });
 
   // BAC Committee Signatory Slots & Live Signature Pads (Inline Card + Modal)
+  function mapRoleStringToBacSlot(roleStr) {
+    const r = String(roleStr || '').trim().toLowerCase();
+    if (!r) return null;
+    if (r.includes('secretary') || r.includes('canvas')) return 'prepared_by';
+    if (r.includes('vice')) return 'bac_vice_chair';
+    if (r.includes('chair')) return 'bac_chair';
+    if (r.includes('member 2') || r.includes('member2')) return 'bac_member_2';
+    if (r.includes('member 3') || r.includes('member3')) return 'bac_member_3';
+    if (r.includes('member')) return 'bac_member_1';
+    return null;
+  }
+
   function getDefaultSlotKeyForCurrentUser() {
     const u = resolveCurrentUserObj();
-    const curRole = String(u.role || '').trim().toLowerCase();
-    if (curRole.includes('secretary')) return 'prepared_by';
-    if (curRole.includes('vice')) return 'bac_vice_chair';
-    if (curRole.includes('chair')) return 'bac_chair';
-    if (curRole.includes('member 2') || curRole.includes('member2')) return 'bac_member_2';
-    if (curRole.includes('member 3') || curRole.includes('member3')) return 'bac_member_3';
-    if (curRole.includes('member')) return 'bac_member_1';
-    return 'bac_member_1';
+    return (
+      mapRoleStringToBacSlot(u.role) ||
+      mapRoleStringToBacSlot(u.secondary_role || u.secondaryRole) ||
+      'bac_member_1'
+    );
   }
 
   function getBacSignatorySlots() {
@@ -1267,16 +1352,23 @@
   }
 
   function resolveSignatoryMetaForKey(slotKey) {
-    const key = slotKey || getDefaultSlotKeyForCurrentUser();
+    const ownSlotKey = getDefaultSlotKeyForCurrentUser();
+    const key = slotKey || ownSlotKey;
     const slots = getBacSignatorySlots();
     const slot = slots.find((s) => s.key === key) || slots[0];
     const req = getSelectedRequisition();
     const merged = req ? Store.buildMergedBacAbstract(req) : null;
     const existing = merged?.signatories?.[key];
     const u = resolveCurrentUserObj();
+    const sigState = Store.getCurrentUserSignatureState?.();
+    const signedInName = String(sigState?.fullName || u.full_name || u.name || '').trim();
+    const resolvedName =
+      key === ownSlotKey && signedInName
+        ? signedInName
+        : existing?.name || signedInName || slot?.defaultName || slot?.defaultRole || 'BAC Signatory';
     return {
       key,
-      name: existing?.name || u.full_name || slot?.defaultName || slot?.defaultRole || 'BAC Signatory',
+      name: resolvedName,
       roleLabel: existing?.roleLabel || slot?.defaultRole || 'BAC Secretary',
     };
   }
@@ -1305,15 +1397,26 @@
     if (!bacInlineSignCanvas || !bacBottomSigSection) return;
     if (!bacInlineSignPad) {
       bacInlineSignPad = createLivePad(bacInlineSignCanvas, updateBacInlineSigPreview);
-    } else {
+    } else if (bacInlineSignPad.isEmpty() || bacInlineSignCanvas.width === 0) {
       bacInlineSignPad.resize();
     }
     updateBacInlineSigPreview();
   }
 
   window.addEventListener('resize', () => {
-    bacInlineSignPad?.resize();
-    approverReqSigPad?.resize();
+    if (bacInlineSignPad?.isEmpty()) bacInlineSignPad.resize();
+    if (approverReqSigPad?.isEmpty()) approverReqSigPad.resize();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!document.getElementById('bacCancelReqModal')?.classList.contains('hidden')) {
+      closeBacCancelModal();
+    } else if (liveSignModal && !liveSignModal.classList.contains('hidden')) {
+      closeLiveSignModal();
+    } else if (fmPreviewModal && !fmPreviewModal.classList.contains('hidden')) {
+      closeFmModal();
+    }
   });
 
   clearBacInlineSignBtn?.addEventListener('click', () => {
@@ -1323,6 +1426,7 @@
   });
 
   submitBacInlineSignBtn?.addEventListener('click', async () => {
+    if (isSigningAbstract) return;
     hideBanner(bacInlineSigBanner);
     if (
       window.LeyecoUserPopover?.requireSignatureSecurity &&
@@ -1337,42 +1441,49 @@
       return;
     }
 
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(bacInlineSignPad, {
-        lockKey: 'bac_inline_sign',
-        buttonEl: submitBacInlineSignBtn,
-        onMismatch: (msg) => showBanner(bacInlineSigBanner, msg, true),
-      }))
-    ) {
-      return;
+    isSigningAbstract = true;
+    submitBacInlineSignBtn.disabled = true;
+    try {
+      if (
+        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+        !(await Store.verifyPadSignatureMatch(bacInlineSignPad, {
+          lockKey: 'bac_inline_sign',
+          buttonEl: submitBacInlineSignBtn,
+          onMismatch: (msg) => showBanner(bacInlineSigBanner, msg, true),
+        }))
+      ) {
+        return;
+      }
+
+      const patch = collectBacInlinePatch() || {};
+      const meta = resolveSignatoryMetaForKey(getDefaultSlotKeyForCurrentUser());
+      const signatureDataUrl = bacInlineSignPad.toDataURL();
+      const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
+
+      patch.abstractSignatories = {
+        [meta.key]: {
+          key: meta.key,
+          name: meta.name,
+          roleLabel: meta.roleLabel,
+          signature_data_url: signatureDataUrl,
+          signed_at: nowLabel,
+        },
+      };
+
+      Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+      Store.notifyRequestorBacSigned?.({
+        rfControlNo: req.rf_control_no,
+        signerName: meta.name,
+        signerRole: meta.roleLabel,
+        formLabel: 'Abstract of Bids',
+      });
+      bacInlineSignPad.clear();
+      renderWorkspace();
+      showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
+    } finally {
+      isSigningAbstract = false;
+      submitBacInlineSignBtn.disabled = false;
     }
-
-    const patch = collectBacInlinePatch() || {};
-    const meta = resolveSignatoryMetaForKey(getDefaultSlotKeyForCurrentUser());
-    const signatureDataUrl = bacInlineSignPad.toDataURL();
-    const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
-
-    patch.abstractSignatories = {
-      [meta.key]: {
-        key: meta.key,
-        name: meta.name,
-        roleLabel: meta.roleLabel,
-        signature_data_url: signatureDataUrl,
-        signed_at: nowLabel,
-      },
-    };
-
-    Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
-    Store.notifyRequestorBacSigned?.({
-      rfControlNo: req.rf_control_no,
-      signerName: meta.name,
-      signerRole: meta.roleLabel,
-      formLabel: 'Abstract of Bids',
-    });
-    bacInlineSignPad.clear();
-    renderWorkspace();
-    showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
   });
 
   function populateSignSlotOptions(preferredKey) {
@@ -1442,7 +1553,7 @@
     requestAnimationFrame(() => ensureLiveSignPad());
   }
 
-  openBacSignBtn?.addEventListener('click', () => openBacSignModal('prepared_by'));
+  openBacSignBtn?.addEventListener('click', () => openBacSignModal());
 
   bacSignSlotSelect?.addEventListener('change', () => {
     liveSignPad?.clear();
@@ -1459,6 +1570,7 @@
   bindSafeBackdropClose(liveSignModal, closeLiveSignModal);
 
   confirmLiveSigBtn?.addEventListener('click', async () => {
+    if (isSigningAbstract) return;
     const req = getSelectedRequisition();
     if (!req) return;
     if (!liveSignPad || liveSignPad.isEmpty()) {
@@ -1466,42 +1578,49 @@
       return;
     }
 
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(liveSignPad, {
-        lockKey: 'bac_modal_sign',
-        buttonEl: confirmLiveSigBtn,
-        onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
-      }))
-    ) {
-      return;
+    isSigningAbstract = true;
+    confirmLiveSigBtn.disabled = true;
+    try {
+      if (
+        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+        !(await Store.verifyPadSignatureMatch(liveSignPad, {
+          lockKey: 'bac_modal_sign',
+          buttonEl: confirmLiveSigBtn,
+          onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
+        }))
+      ) {
+        return;
+      }
+
+      const patch = collectBacInlinePatch() || {};
+      const meta = resolveSelectedSignatoryMeta();
+      const signatureDataUrl = liveSignPad.toDataURL();
+      const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
+
+      patch.abstractSignatories = {
+        [meta.key]: {
+          key: meta.key,
+          name: meta.name,
+          roleLabel: meta.roleLabel,
+          signature_data_url: signatureDataUrl,
+          signed_at: nowLabel,
+        },
+      };
+
+      Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+      Store.notifyRequestorBacSigned?.({
+        rfControlNo: req.rf_control_no,
+        signerName: meta.name,
+        signerRole: meta.roleLabel,
+        formLabel: 'Abstract of Bids',
+      });
+      closeLiveSignModal();
+      renderWorkspace();
+      showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);
+    } finally {
+      isSigningAbstract = false;
+      confirmLiveSigBtn.disabled = false;
     }
-
-    const patch = collectBacInlinePatch() || {};
-    const meta = resolveSelectedSignatoryMeta();
-    const signatureDataUrl = liveSignPad.toDataURL();
-    const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
-
-    patch.abstractSignatories = {
-      [meta.key]: {
-        key: meta.key,
-        name: meta.name,
-        roleLabel: meta.roleLabel,
-        signature_data_url: signatureDataUrl,
-        signed_at: nowLabel,
-      },
-    };
-
-    Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
-    Store.notifyRequestorBacSigned?.({
-      rfControlNo: req.rf_control_no,
-      signerName: meta.name,
-      signerRole: meta.roleLabel,
-      formLabel: 'Abstract of Bids',
-    });
-    closeLiveSignModal();
-    renderWorkspace();
-    showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);
   });
 
   const handleAbstractIdentityUpdate = () => {

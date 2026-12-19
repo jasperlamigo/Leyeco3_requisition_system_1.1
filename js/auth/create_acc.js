@@ -283,21 +283,43 @@ if (regRoleSelect) {
   });
 }
 
-// 3B. REAL EMAIL VERIFICATION (6-DIGIT CODE SENT TO REAL INBOX)
+// 3B. REAL EMAIL VERIFICATION (GOOGLE ONLINE OR 6-DIGIT CODE SENT TO REAL INBOX)
 const regEmailInput = document.getElementById("regEmail");
 const regSendCodeBtn = document.getElementById("regSendCodeBtn");
+const regGoogleVerifyBtn = document.getElementById("regGoogleVerifyBtn");
 const regEmailVerifyBox = document.getElementById("regEmailVerifyBox");
 const regEmailCodeInput = document.getElementById("regEmailCode");
 const regVerifyCodeBtn = document.getElementById("regVerifyCodeBtn");
 const regEmailVerifiedBadge = document.getElementById("regEmailVerifiedBadge");
 const regEmailVerifyStatus = document.getElementById("regEmailVerifyStatus");
+const regPasswordInput = document.getElementById("regPassword");
+const regConfirmPasswordInput = document.getElementById("regConfirmPassword");
 
 const BASIC_EMAIL_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 let verifiedEmailAddress = "";
 let emailVerificationToken = "";
+let googleVerifiedProfile = null;
 let codeRequestedForEmail = "";
 let resendCooldownTimer = null;
 let resendCooldownRemaining = 0;
+
+function isGoogleVerifiedForEmail(email) {
+  const clean = String(email || "").trim().toLowerCase();
+  return Boolean(googleVerifiedProfile && clean && googleVerifiedProfile.email === clean);
+}
+
+function syncPasswordRequirementForVerification() {
+  const currentEmail = String(regEmailInput?.value || "").trim().toLowerCase();
+  const googleOk = isGoogleVerifiedForEmail(currentEmail);
+  if (regPasswordInput) {
+    regPasswordInput.required = !googleOk;
+    regPasswordInput.placeholder = googleOk ? "Optional (Google Sign-In)" : "Create password";
+  }
+  if (regConfirmPasswordInput) {
+    regConfirmPasswordInput.required = !googleOk;
+    regConfirmPasswordInput.placeholder = googleOk ? "Optional (Google Sign-In)" : "Confirm password";
+  }
+}
 
 function setEmailVerifyStatus(text, tone = "info") {
   if (!regEmailVerifyStatus) return;
@@ -319,9 +341,24 @@ function stopResendCooldown() {
 }
 
 function updateSendCodeButtonState() {
-  if (!regSendCodeBtn) return;
   const currentEmail = String(regEmailInput?.value || "").trim().toLowerCase();
-  if (verifiedEmailAddress && emailVerificationToken && currentEmail === verifiedEmailAddress) {
+  const googleOk = isGoogleVerifiedForEmail(currentEmail);
+
+  if (regGoogleVerifyBtn) {
+    const labelSpan = regGoogleVerifyBtn.querySelector("span") || regGoogleVerifyBtn;
+    if (googleOk) {
+      labelSpan.textContent = "Google Verified ✓ (Online)";
+      regGoogleVerifyBtn.classList.add("is-verified");
+    } else {
+      labelSpan.textContent = "Verify with Google (Online)";
+      regGoogleVerifyBtn.classList.remove("is-verified");
+    }
+  }
+
+  syncPasswordRequirementForVerification();
+
+  if (!regSendCodeBtn) return;
+  if ((verifiedEmailAddress && emailVerificationToken && currentEmail === verifiedEmailAddress) || googleOk) {
     regSendCodeBtn.textContent = "Verified ✓";
     regSendCodeBtn.disabled = true;
     regSendCodeBtn.classList.add("is-verified");
@@ -353,13 +390,105 @@ function startResendCooldown(seconds = 45) {
 function resetEmailVerification({ keepStatus = false, resetCooldown = false } = {}) {
   verifiedEmailAddress = "";
   emailVerificationToken = "";
+  googleVerifiedProfile = null;
   codeRequestedForEmail = "";
   if (resetCooldown) stopResendCooldown();
-  if (regEmailVerifiedBadge) regEmailVerifiedBadge.classList.add("hidden");
+  if (regEmailVerifiedBadge) {
+    regEmailVerifiedBadge.textContent = "✓ Verified";
+    regEmailVerifiedBadge.classList.add("hidden");
+  }
   if (regEmailVerifyBox) regEmailVerifyBox.classList.add("hidden");
   if (regEmailCodeInput) regEmailCodeInput.value = "";
   if (!keepStatus) setEmailVerifyStatus("");
   updateSendCodeButtonState();
+}
+
+function applyGoogleVerifiedRegistration(detail) {
+  const email = String(detail?.email || "").trim().toLowerCase();
+  if (!email) return;
+  googleVerifiedProfile = {
+    uid: String(detail.uid || "").trim(),
+    email,
+    displayName: String(detail.displayName || "").trim(),
+    photoURL: String(detail.photoURL || "").trim(),
+  };
+  verifiedEmailAddress = email;
+  emailVerificationToken = "";
+  stopResendCooldown();
+  const nameEl = document.getElementById("regName");
+  if (nameEl && googleVerifiedProfile.displayName && !nameEl.value.trim()) {
+    nameEl.value = googleVerifiedProfile.displayName;
+  }
+  if (regEmailInput) {
+    regEmailInput.value = email;
+  }
+  if (regEmailVerifyBox) regEmailVerifyBox.classList.add("hidden");
+  if (regEmailVerifiedBadge) {
+    regEmailVerifiedBadge.textContent = "✓ Verified via Google";
+    regEmailVerifiedBadge.classList.remove("hidden");
+  }
+  setEmailVerifyStatus(
+    "Google verified! Your registration will save directly to Firebase online. Password is optional.",
+    "success"
+  );
+  updateSendCodeButtonState();
+}
+
+window.addEventListener("leyeco:google-reg-verified", (ev) => {
+  applyGoogleVerifiedRegistration(ev?.detail || {});
+});
+
+async function waitForCloudAuthSdk(timeoutMs = 6000) {
+  if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function") {
+    return window.LeyecoFirebaseSDK;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function") {
+      return window.LeyecoFirebaseSDK;
+    }
+  }
+  return window.LeyecoFirebaseSDK || null;
+}
+
+if (regGoogleVerifyBtn) {
+  regGoogleVerifyBtn.addEventListener("click", async () => {
+    const labelSpan = regGoogleVerifyBtn.querySelector("span") || regGoogleVerifyBtn;
+    regGoogleVerifyBtn.disabled = true;
+    labelSpan.textContent = "Connecting to Google...";
+    setEmailVerifyStatus("Opening Google verification popup...", "info");
+    try {
+      const sdk = await waitForCloudAuthSdk(6000);
+      if (!sdk || typeof sdk.verifyGoogleForRegistration !== "function") {
+        const msg = "Google verification is unavailable right now. Please refresh or use Send Code.";
+        setEmailVerifyStatus(msg, "error");
+        showMessage(msg, true);
+        return;
+      }
+      const res = await sdk.verifyGoogleForRegistration();
+      if (!res?.ok) {
+        if (!res?.cancelled) {
+          const msg = res?.error || "Unable to verify your Google account.";
+          setEmailVerifyStatus(msg, "error");
+          showMessage(msg, true);
+        } else {
+          setEmailVerifyStatus("");
+        }
+        return;
+      }
+      applyGoogleVerifiedRegistration(res);
+      showMessage(`Google verified (${res.email})! Complete your details and click Register.`, false);
+      saveRegistrationDraft();
+    } catch (err) {
+      const msg = err?.message || "Unable to verify with Google right now.";
+      setEmailVerifyStatus(msg, "error");
+      showMessage(msg, true);
+    } finally {
+      regGoogleVerifyBtn.disabled = false;
+      updateSendCodeButtonState();
+    }
+  });
 }
 
 async function callEmailVerificationRoute(route, serverFallbackPath, payload) {
@@ -613,26 +742,41 @@ if (createAccForm) {
       return;
     }
 
-    if (!emailVerificationToken || verifiedEmailAddress !== email) {
-      const verifyRequiredMsg = "Please verify your real email address first. Click 'Send Code' and enter the 6-digit code sent to your inbox.";
+    const isGoogleVerified = isGoogleVerifiedForEmail(email);
+    const isCodeVerified = Boolean(emailVerificationToken && verifiedEmailAddress === email);
+
+    if (!isGoogleVerified && !isCodeVerified) {
+      const verifyRequiredMsg = "Please verify your email first — click 'Verify with Google (Online)' or 'Send Code'.";
       setEmailVerifyStatus(verifyRequiredMsg, "error");
       showMessage(verifyRequiredMsg, true);
       if (regEmailVerifyBox && !regEmailVerifyBox.classList.contains("hidden")) {
         regEmailCodeInput?.focus?.();
       } else {
-        regSendCodeBtn?.focus?.();
+        (regGoogleVerifyBtn || regSendCodeBtn)?.focus?.();
       }
       return;
     }
 
-    if (password.length < 6) {
-      showMessage("Password must be at least 6 characters.", true);
-      return;
-    }
-
-    if (password !== confirmPassword) {
-      showMessage("Password and Confirm Password do not match.", true);
-      return;
+    if (isGoogleVerified) {
+      if (password || confirmPassword) {
+        if (password.length < 6) {
+          showMessage("Password must be at least 6 characters (or leave blank to sign in with Google).", true);
+          return;
+        }
+        if (password !== confirmPassword) {
+          showMessage("Password and Confirm Password do not match.", true);
+          return;
+        }
+      }
+    } else {
+      if (password.length < 6) {
+        showMessage("Password must be at least 6 characters.", true);
+        return;
+      }
+      if (password !== confirmPassword) {
+        showMessage("Password and Confirm Password do not match.", true);
+        return;
+      }
     }
 
     const submitBtn = createAccForm.querySelector('button[type="submit"]');
@@ -641,9 +785,42 @@ if (createAccForm) {
       (submitBtn.querySelector(".auth-btn-label") || submitBtn).textContent = "Submitting Registration...";
     }
 
-    const pendingMsg = `Registration submitted for ${name} (${department}). Status: Pending Approval. Once approved by the Administrator, you can sign in on the Login page using your password or Continue with Google.`;
+    const pendingMsg = `Registration submitted for ${name} (${department}). Status: Pending Approval. Once approved by the Administrator, you can sign in on the Login page using Continue with Google${password ? " or your password" : ""}.`;
 
     try {
+      if (isGoogleVerified) {
+        const sdk = await waitForCloudAuthSdk(6000);
+        if (!sdk || typeof sdk.registerCloudPendingUser !== "function") {
+          showMessage("Firebase registration service is unavailable right now. Please refresh and try again.", true);
+          return;
+        }
+        const cloudRes = await sdk.registerCloudPendingUser({
+          full_name: name,
+          department,
+          gender,
+          role,
+          secondary_role: secondaryRole,
+          email,
+          password,
+          avatarUrl: googleVerifiedProfile?.photoURL || "",
+        });
+        if (!cloudRes?.ok) {
+          if (cloudRes?.googleVerifyRequired) {
+            resetEmailVerification({ keepStatus: true, resetCooldown: true });
+            setEmailVerifyStatus(cloudRes.error || "Please click Verify with Google again.", "error");
+          }
+          showMessage(cloudRes?.error || "Unable to save registration online.", true);
+          await syncAdminRoleVisibility();
+          return;
+        }
+        showMessage(cloudRes.message || pendingMsg, false);
+        clearRegistrationDraft();
+        createAccForm.reset();
+        resetEmailVerification({ keepStatus: false, resetCooldown: true });
+        await syncAdminRoleVisibility();
+        return;
+      }
+
       const res = await window.LeyecoData.fetch("auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -1197,11 +1197,34 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, async (req, res) => {
   }
   if (body.sigHistoryEntry && typeof body.sigHistoryEntry === 'object') {
     const sh = Object.assign({}, body.sigHistoryEntry);
-    if (!sh.ownerUid && actorUid) sh.ownerUid = actorUid;
-    const resolvedShEmail = String(sh.ownerEmail || sh.email || actorEmail || '').trim().toLowerCase();
+    const isAdminAct = String(actor?.role || '').toLowerCase() === 'admin';
+    const fallbackUid =
+      body.changeRequest?.ownerUid ||
+      body.userSignature?.uid ||
+      (!isAdminAct ? actorUid : '');
+    const fallbackEmail =
+      body.changeRequest?.ownerEmail ||
+      body.changeRequest?.email ||
+      body.userSignature?.email ||
+      (!isAdminAct ? actorEmail : '');
+    if (!sh.ownerUid && fallbackUid) sh.ownerUid = fallbackUid;
+    const resolvedShEmail = String(sh.ownerEmail || sh.email || fallbackEmail || '').trim().toLowerCase();
     if (resolvedShEmail) {
       sh.email = resolvedShEmail;
       sh.ownerEmail = resolvedShEmail;
+    }
+    if (sh.status === 'Active') {
+      wf.sigHistory.forEach((existingH) => {
+        if (!existingH || existingH.status !== 'Active') return;
+        if (String(existingH.id || '') === String(sh.id || '')) return;
+        const exEmail = String(existingH.ownerEmail || existingH.email || '').trim().toLowerCase();
+        const sameUid = Boolean(sh.ownerUid && existingH.ownerUid && String(existingH.ownerUid) === String(sh.ownerUid));
+        const sameEmail = Boolean(resolvedShEmail && exEmail && exEmail === resolvedShEmail);
+        const sameRole = Boolean(!sameUid && !exEmail && sh.roleKey && existingH.roleKey === sh.roleKey);
+        if (sameUid || sameEmail || sameRole) {
+          existingH.status = 'Archived';
+        }
+      });
     }
     wf.sigHistory = upsertWorkflowList(wf.sigHistory, sh, (x) => x?.id, 200);
     wfChanged = true;
@@ -1954,11 +1977,37 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
   const fullName = String(body.full_name || verified.displayName || email.split('@')[0]).trim().slice(0, 120);
   const department = String(body.department || 'OGM (OFFICE OF THE GENERAL MANAGER)').trim().slice(0, 120);
   const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
-  const role = 'Requestor';
+  const rawRole = String(body.role || 'Requestor').trim();
+  const role =
+    ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
+      ? rawRole
+      : 'Requestor';
+  const rawSecRole = String(body.secondary_role || '').trim();
+  const secondaryRole =
+    ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole.toLowerCase() !== 'admin' && rawSecRole !== role
+      ? rawSecRole
+      : '';
+  const rawPassword = typeof body.password === 'string' ? body.password : '';
+  const passwordHash = rawPassword.length >= 6 ? hashDbPassword(rawPassword) : '';
 
   const db = loadAccountsDb();
   let existing = db.users.find((u) => String(u?.email || '').toLowerCase() === email);
-  if (!existing) {
+  if (existing && String(existing.status || '').toLowerCase() === 'rejected') {
+    existing.uid = verified.uid || existing.uid || null;
+    existing.full_name = fullName;
+    existing.department = department;
+    existing.gender = gender;
+    existing.role = role;
+    existing.secondary_role = secondaryRole;
+    existing.status = 'pending';
+    if (passwordHash) existing.password_hash = passwordHash;
+    existing.updated_at = dbNowIso();
+    saveAccountsDb(db);
+    broadcastAdminEvent('users_changed', {
+      reason: 'registration_pending',
+      user: sanitizeDbUser(existing),
+    });
+  } else if (!existing) {
     existing = {
       id: Number(body.numericId) || Date.now() + Math.floor(Math.random() * 1000),
       uid: verified.uid || null,
@@ -1966,11 +2015,11 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       email,
       email_verified: true,
       email_verified_at: dbNowIso(),
-      password_hash: '',
+      password_hash: passwordHash,
       department,
       gender,
       role,
-      secondary_role: '',
+      secondary_role: secondaryRole,
       status: 'pending',
       avatar_url: verified.photoUrl ? String(verified.photoUrl).slice(0, 150000) : null,
       created_at: dbNowIso(),
@@ -1983,9 +2032,17 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       reason: 'registration_pending',
       user: sanitizeDbUser(existing),
     });
-  } else if (!existing.uid && verified.uid) {
-    existing.uid = verified.uid;
-    saveAccountsDb(db);
+  } else {
+    let changed = false;
+    if (!existing.uid && verified.uid) {
+      existing.uid = verified.uid;
+      changed = true;
+    }
+    if (passwordHash && !existing.password_hash) {
+      existing.password_hash = passwordHash;
+      changed = true;
+    }
+    if (changed) saveAccountsDb(db);
   }
 
   const adminEmails = getAdminNotificationEmails(db);
@@ -1996,7 +2053,7 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       ? sendServerNotificationEmail(req, {
           to: adminEmails,
           title: 'New Google Account Registration Pending Approval',
-          message: `${fullName} (${department}) registered via Google (${email}) requesting the ${role} role. Review & Approve or Reject directly below.`,
+          message: `${fullName} (${department}) registered via Google (${email}) requesting the ${role}${secondaryRole ? ' + ' + secondaryRole : ''} role. Review & Approve or Reject directly below.`,
           ref: email,
           stage: 'Pending Admin Approval',
           actions: [
@@ -2038,7 +2095,9 @@ app.post('/api/db/auth/firebase-session', async (req, res) => {
   const db = loadAccountsDb();
   let user = db.users.find((u) => String(u?.email || '').toLowerCase() === verified.email);
 
+  let prevLoginAt = user?.last_login_at || null;
   if (!user && verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+    prevLoginAt = null;
     user = {
       id: Date.now() + Math.floor(Math.random() * 1000),
       uid: verified.uid,
@@ -2071,11 +2130,13 @@ app.post('/api/db/auth/firebase-session', async (req, res) => {
     });
   }
 
+  const loginGreetingMode = computeLoginGreetingMode(prevLoginAt);
   issueSessionCookie(req, res, db, user);
   saveAccountsDb(db);
   return res.status(200).json({
     success: true,
     sessionIssued: true,
+    loginGreetingMode,
     user: sanitizeDbUser(user),
     redirect: roleRedirectForDb(user.role),
   });
@@ -2112,6 +2173,8 @@ app.post('/api/db/auth/login', (req, res) => {
     });
   }
 
+  const prevLoginAt = user.last_login_at || null;
+  const loginGreetingMode = computeLoginGreetingMode(prevLoginAt);
   user.last_login_at = dbNowIso();
   appendDbLoginHistory(db, {
     full_name: user.full_name,
@@ -2129,6 +2192,7 @@ app.post('/api/db/auth/login', (req, res) => {
     role: user.role,
     department: user.department,
     method: 'Credentials',
+    greetingMode: loginGreetingMode,
   });
   saveAccountsDb(db);
   broadcastWorkflowEvent('workflow_changed', { reason: 'user_login', actorEmail: user.email });
@@ -2136,6 +2200,7 @@ app.post('/api/db/auth/login', (req, res) => {
   return res.status(200).json({
     success: true,
     message: 'Login successful.',
+    loginGreetingMode,
     user: safeUser,
     redirect: roleRedirectForDb(safeUser.role),
     hasDatabaseAdmin: hasDatabaseAdmin(db),
@@ -2143,6 +2208,9 @@ app.post('/api/db/auth/login', (req, res) => {
 });
 
 app.post('/api/db/auth/logout', (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
   const db = loadAccountsDb();
   clearSessionCookie(req, res, db);
   res.status(200).json({ success: true });
@@ -2324,36 +2392,40 @@ app.post('/api/db/auth/profile', dbLargeJsonParser, (req, res) => {
   return res.status(400).json({ success: false, error: 'Unsupported profile action.' });
 });
 
-function recordLoginNotificationsAndEmail(req, db, { uid = '', full_name, email, role, department, method }) {
+const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
+
+function computeLoginGreetingMode(previousLoginIso) {
+  if (!previousLoginIso) return 'first_login';
+  const prevMs = Date.parse(previousLoginIso);
+  if (!Number.isFinite(prevMs) || prevMs <= 0) return 'first_login';
+  if (Date.now() - prevMs >= ONE_MONTH_MS) return 'welcome_back';
+  return 'none';
+}
+
+function recordLoginNotificationsAndEmail(req, db, { uid = '', full_name, email, role, department, method, greetingMode = 'none' }) {
+  if (greetingMode !== 'first_login' && greetingMode !== 'welcome_back') {
+    return;
+  }
   const cleanEmail = String(email || '').trim().toLowerCase();
   const displayName = String(full_name || cleanEmail || 'User').trim();
   const displayRole = String(role || 'Staff').trim();
-  const displayDept = String(department || '').trim();
-  const loginMethod = String(method || 'Portal').trim();
+  const isFirst = greetingMode === 'first_login';
 
   if (cleanEmail) {
     addDbUserNotification(db, {
       targetUid: String(uid || ''),
       targetEmail: cleanEmail,
       targetRole: 'User',
-      title: `Welcome, ${displayName}!`,
-      message: `Welcome back to the LEYECO III Requisition System (${displayRole}). Signed in using ${loginMethod}.`,
+      title: isFirst
+        ? 'Welcome to LEYECO III Requisition System!'
+        : `Welcome back, ${displayName}!`,
+      message: isFirst
+        ? `Welcome to the LEYECO III Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`
+        : `Welcome back to the LEYECO III Requisition System, ${displayName} (${displayRole})! It has been over a month since your last sign-in.`,
       type: 'info',
       ref: cleanEmail,
     });
   }
-
-  if (displayRole.toLowerCase() !== 'admin' && displayRole.toLowerCase() !== 'super_admin') {
-    addDbUserNotification(db, {
-      targetRole: 'Admin',
-      title: `User Login: ${displayName} (${displayRole})`,
-      message: `${displayName} (${cleanEmail})${displayDept ? ` from ${displayDept}` : ''} signed in as ${displayRole} using ${loginMethod}.`,
-      type: 'info',
-      ref: cleanEmail,
-    });
-  }
-
-  notifyAdminsOnUserLogin(req, db, { full_name: displayName, email: cleanEmail, role: displayRole, department: displayDept, method: loginMethod });
 }
 
 function notifyAdminsOnUserLogin(req, db, { full_name, email, role, department, method }) {
@@ -2387,15 +2459,42 @@ app.post('/api/db/auth/login-event', (req, res) => {
   }
   const eventStatus = String(body.status || 'Verified');
   const eventMethod = String(body.method || 'Portal Verification');
-  appendDbLoginHistory(db, {
-    full_name: sessUser?.full_name || body.full_name || email,
-    email,
-    role: sessUser?.role || body.role || '',
-    department: sessUser?.department || body.department || '',
-    method: eventMethod,
-    status: eventStatus,
-  });
-  if (eventStatus.toLowerCase() === 'success' && eventMethod.toLowerCase() !== 'credentials') {
+  const skipServerNotif = Boolean(body.skipServerNotif);
+  const existingHist = Array.isArray(db.loginHistory) ? db.loginHistory : [];
+  let signatureActivationMode = 'none';
+  if (eventMethod.toLowerCase().includes('initial signature')) {
+    signatureActivationMode = 'first_activation';
+  } else if (eventStatus.toLowerCase() === 'verified' || eventMethod.toLowerCase().includes('signature')) {
+    let lastSigMs = 0;
+    existingHist.forEach((h) => {
+      if (String(h?.email || '').trim().toLowerCase() !== email) return;
+      const hMethod = String(h?.method || '').toLowerCase();
+      const hStatus = String(h?.status || '').toLowerCase();
+      if (hStatus !== 'verified' && !hMethod.includes('signature')) return;
+      const ts = Number(h?.id) || Date.parse(h?.timestamp || '') || 0;
+      if (ts > lastSigMs) lastSigMs = ts;
+    });
+    if (lastSigMs > 0 && Date.now() - lastSigMs >= ONE_MONTH_MS) {
+      signatureActivationMode = 'welcome_back';
+    }
+  }
+  const recentDup = existingHist.find(
+    (h) =>
+      String(h?.email || '').trim().toLowerCase() === email &&
+      String(h?.status || '').trim().toLowerCase() === eventStatus.toLowerCase() &&
+      Math.abs(Date.now() - Number(h?.id || 0)) < 5000
+  );
+  if (!recentDup) {
+    appendDbLoginHistory(db, {
+      full_name: sessUser?.full_name || body.full_name || email,
+      email,
+      role: sessUser?.role || body.role || '',
+      department: sessUser?.department || body.department || '',
+      method: eventMethod,
+      status: eventStatus,
+    });
+  }
+  if (!skipServerNotif && eventStatus.toLowerCase() === 'success' && eventMethod.toLowerCase() !== 'credentials') {
     recordLoginNotificationsAndEmail(req, db, {
       uid: sessUser?.uid || body.uid || '',
       full_name: sessUser?.full_name || body.full_name || email,
@@ -2409,7 +2508,7 @@ app.post('/api/db/auth/login-event', (req, res) => {
   } else {
     saveAccountsDb(db);
   }
-  return res.status(200).json({ success: true });
+  return res.status(200).json({ success: true, signatureActivationMode });
 });
 
 app.get('/api/db/admin/login-history', (req, res) => {
@@ -3433,8 +3532,8 @@ let isShuttingDown = false;
 function gracefulShutdown() {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  for (const [clientRes, timer] of Array.from(sseAdminClients.entries())) {
-    if (timer) clearInterval(timer);
+  for (const [clientRes, meta] of Array.from(sseAdminClients.entries())) {
+    if (meta?.timer) clearInterval(meta.timer);
     try {
       clientRes.end();
     } catch {

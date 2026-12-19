@@ -523,3 +523,23 @@ body {
     font-size: 0.78rem;
   }
 }
+
+.fp-theme-fab {
+  position: fixed;
+  top: 0.9rem;
+  right: 0.9rem;
+  z-index: 40;
+  width: 40px;
+  height: 40px;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+@media (max-width: 600px) {
+  .fp-theme-fab {
+    top: 0.65rem;
+    right: 0.65rem;
+    width: 34px;
+    height: 34px;
+  }
+}

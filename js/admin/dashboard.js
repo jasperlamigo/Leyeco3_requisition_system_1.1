@@ -7,6 +7,7 @@ const ROLES = [
   'General Manager',
   'Canvasing',
   'BAC Member',
+  'BAC Member 2',
   'BAC Vice-Chairperson',
   'BAC Chairperson',
   'BAC Secretary',
@@ -22,6 +23,7 @@ const SECONDARY_ROLES = [
   'General Manager',
   'Canvasing',
   'BAC Member',
+  'BAC Member 2',
   'BAC Vice-Chairperson',
   'BAC Chairperson',
   'BAC Secretary'
@@ -36,11 +38,200 @@ const adminHeaderSub = document.getElementById('adminHeaderSub');
 const pendingUsersBody = document.getElementById('pendingUsersBody');
 const managedUsersBody = document.getElementById('managedUsersBody');
 const pendingUserSearch = document.getElementById('pendingUserSearch');
-const pendingDeptFilter = document.getElementById('pendingDeptFilter');
 const managedUserSearch = document.getElementById('managedUserSearch');
-const managedDeptFilter = document.getElementById('managedDeptFilter');
 const adminMessage = document.getElementById('adminMessage');
 const themeToggle = document.getElementById('themeToggle');
+
+const ADMIN_DEPARTMENTS = [
+  { code: 'FSD', label: 'Finance Services', full: 'FSD (FINANCE SERVICES DEPARTMENT)' },
+  { code: 'TSD', label: 'Technical Services', full: 'TSD (TECHNICAL SERVICES DEPARTMENT)' },
+  { code: 'ISD', label: 'Institutional Services', full: 'ISD (INSTITUTIONAL SERVICES DEPARTMENT)' },
+  { code: 'OGM', label: 'Office of the GM', full: 'OGM (OFFICE OF THE GENERAL MANAGER)' },
+];
+
+const ADMIN_ROLE_FILTERS = [
+  { key: '', label: 'All Roles' },
+  { key: 'Requestor', label: 'Requestor' },
+  { key: 'Department Head', label: 'Dept Head' },
+  { key: 'Warehouse Head', label: 'Warehouse' },
+  { key: 'Budget Officer', label: 'Budget' },
+  { key: 'Internal Auditor', label: 'Auditor' },
+  { key: 'General Manager', label: 'General Manager' },
+  { key: 'Canvasing', label: 'Canvassing' },
+  { key: 'BAC', label: 'BAC' },
+  { key: 'Admin', label: 'Admin' },
+];
+
+const orgFilterState = {
+  pending: { dept: '', role: '' },
+  managed: { dept: '', role: '' },
+  pipeline: { dept: '', role: '' },
+  sigRequests: { dept: '', role: '' },
+  loginHistory: { dept: '', role: '' },
+  sigHistory: { dept: '', role: '' },
+};
+
+function resolveDepartmentCode(deptText) {
+  const raw = String(deptText || '').trim().toUpperCase();
+  if (!raw) return '';
+  if (raw.startsWith('FSD') || raw.includes('FINANCE')) return 'FSD';
+  if (raw.startsWith('TSD') || raw.includes('TECHNICAL')) return 'TSD';
+  if (raw.startsWith('ISD') || raw.includes('INSTITUTIONAL')) return 'ISD';
+  if (raw.startsWith('OGM') || raw.includes('GENERAL MANAGER') || raw.includes('GENERAL SERVICES')) return 'OGM';
+  return '';
+}
+
+function resolveCanonicalRoleBucket(roleText) {
+  const r = String(roleText || '').trim().toLowerCase();
+  if (!r) return 'Unassigned';
+  if (r === 'admin' || r === 'super_admin' || r.includes('administrator')) return 'Admin';
+  if (r.includes('requestor') || r.includes('requester')) return 'Requestor';
+  if (r.includes('department head') || r.includes('dept head') || r === 'depthead' || r.includes('dept. head')) return 'Department Head';
+  if (r.includes('warehouse')) return 'Warehouse Head';
+  if (r.includes('budget')) return 'Budget Officer';
+  if (r.includes('auditor') || r.includes('audit')) return 'Internal Auditor';
+  if (r.includes('general manager') || r === 'gm') return 'General Manager';
+  if (r.includes('canvass') || r.includes('canvas') || r.includes('purchaser') || r.includes('procurement po')) return 'Canvasing';
+  if (r.includes('bac') || r.includes('abstract')) return 'BAC';
+  return '';
+}
+
+function itemMatchesDept(deptText, selectedDeptCode) {
+  if (!selectedDeptCode) return true;
+  return resolveDepartmentCode(deptText) === selectedDeptCode;
+}
+
+function itemMatchesRole(roleList, selectedRoleKey) {
+  if (!selectedRoleKey) return true;
+  const arr = Array.isArray(roleList) ? roleList : [roleList];
+  if (selectedRoleKey === 'Unassigned') {
+    return arr.every((r) => !String(r || '').trim());
+  }
+  return arr.some((r) => resolveCanonicalRoleBucket(r) === selectedRoleKey);
+}
+
+function renderOrgFilterBar(filterKey, items, getDeptFn, getRolesFn, opts = {}) {
+  const host = document.querySelector(`[data-org-filter="${filterKey}"]`);
+  if (!host) return;
+  const state = orgFilterState[filterKey] || { dept: '', role: '' };
+  const list = Array.isArray(items) ? items : [];
+
+  // Count per department (across full list for this card)
+  const deptCounts = { FSD: 0, TSD: 0, ISD: 0, OGM: 0 };
+  list.forEach((item) => {
+    const code = resolveDepartmentCode(getDeptFn(item));
+    if (code && Object.prototype.hasOwnProperty.call(deptCounts, code)) {
+      deptCounts[code] += 1;
+    }
+  });
+
+  // Items matching the currently selected department (used to compute Role counts)
+  const deptScoped = state.dept
+    ? list.filter((item) => itemMatchesDept(getDeptFn(item), state.dept))
+    : list;
+
+  const roleDefs = ADMIN_ROLE_FILTERS.slice();
+  if (opts.includeUnassigned) {
+    const unassignedCount = deptScoped.filter((item) => itemMatchesRole(getRolesFn(item), 'Unassigned')).length;
+    if (unassignedCount > 0 || state.role === 'Unassigned') {
+      roleDefs.splice(1, 0, { key: 'Unassigned', label: 'Unassigned' });
+    }
+  }
+
+  const deptButtonsHtml = ADMIN_DEPARTMENTS.map((d) => {
+    const count = deptCounts[d.code] || 0;
+    const isActive = state.dept === d.code;
+    return `
+      <button
+        type="button"
+        class="org-dept-btn${isActive ? ' active' : ''}${count === 0 ? ' is-empty' : ''}"
+        data-org-key="${filterKey}"
+        data-org-dept="${d.code}"
+        aria-pressed="${isActive ? 'true' : 'false'}"
+        title="${escapeHtml(d.full)}"
+      >
+        <span class="org-dept-meta">
+          <span class="org-dept-code">${d.code}</span>
+          <span class="org-dept-name">${escapeHtml(d.label)}</span>
+        </span>
+        <span class="org-count">${count}</span>
+      </button>`;
+  }).join('');
+
+  const roleButtonsHtml = roleDefs
+    .map((r) => {
+      const count = r.key
+        ? deptScoped.filter((item) => itemMatchesRole(getRolesFn(item), r.key)).length
+        : deptScoped.length;
+      const isActive = state.role === r.key;
+      return `
+        <button
+          type="button"
+          class="org-role-btn${isActive ? ' active' : ''}${count === 0 ? ' is-empty' : ''}"
+          data-org-key="${filterKey}"
+          data-org-role="${escapeHtml(r.key)}"
+          aria-pressed="${isActive ? 'true' : 'false'}"
+        >
+          <span>${escapeHtml(r.label)}</span>
+          <span class="org-role-count">${count}</span>
+        </button>`;
+    })
+    .join('');
+
+  const resetDeptBtnHtml = state.dept
+    ? `<button type="button" class="org-reset-dept-btn" data-org-key="${filterKey}" data-org-reset-dept="1" title="Show All Departments">All Depts &times;</button>`
+    : '';
+
+  host.innerHTML = `
+    <div class="org-dept-grid" role="group" aria-label="Departments">${deptButtonsHtml}</div>
+    <div class="org-role-strip" role="group" aria-label="Roles">${roleButtonsHtml}${resetDeptBtnHtml}</div>
+  `;
+}
+
+function triggerOrgFilterRender(filterKey) {
+  if (filterKey === 'pending' || filterKey === 'managed') {
+    renderTables();
+  } else if (filterKey === 'pipeline') {
+    renderAdminPipeline();
+  } else if (filterKey === 'loginHistory') {
+    renderLoginHistory();
+  } else if (filterKey === 'sigHistory' || filterKey === 'sigRequests') {
+    renderSignatureRegistry();
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const deptBtn = e.target.closest('.org-dept-btn[data-org-key]');
+  if (deptBtn) {
+    const key = deptBtn.getAttribute('data-org-key');
+    const dept = deptBtn.getAttribute('data-org-dept') || '';
+    if (key && orgFilterState[key]) {
+      orgFilterState[key].dept = orgFilterState[key].dept === dept ? '' : dept;
+      triggerOrgFilterRender(key);
+    }
+    return;
+  }
+
+  const resetBtn = e.target.closest('.org-reset-dept-btn[data-org-key]');
+  if (resetBtn) {
+    const key = resetBtn.getAttribute('data-org-key');
+    if (key && orgFilterState[key]) {
+      orgFilterState[key].dept = '';
+      triggerOrgFilterRender(key);
+    }
+    return;
+  }
+
+  const roleBtn = e.target.closest('.org-role-btn[data-org-key]');
+  if (roleBtn) {
+    const key = roleBtn.getAttribute('data-org-key');
+    const role = roleBtn.getAttribute('data-org-role') || '';
+    if (key && orgFilterState[key]) {
+      orgFilterState[key].role = orgFilterState[key].role === role && role !== '' ? '' : role;
+      triggerOrgFilterRender(key);
+    }
+  }
+});
 
 let allUsers = [];
 let lastUsersSnapshot = '';
@@ -65,13 +256,13 @@ function getSavedTheme() {
 }
 
 function applyTheme(theme) {
-  const normalized = theme === 'dark' ? 'dark' : 'light';
+  const normalized = theme === 'dark' || theme === 'christmas' ? theme : 'light';
   document.documentElement.setAttribute('data-theme', normalized);
   document.body.setAttribute('data-theme', normalized);
   localStorage.setItem('leyeco_theme', normalized);
   localStorage.setItem('theme', normalized);
   if (themeToggle) {
-    themeToggle.textContent = normalized === 'light' ? '🌞 Light Mode' : '🌙 Dark Mode';
+    themeToggle.textContent = normalized === 'light' ? '🌞 Light Mode' : normalized === 'christmas' ? '🎄 Christmas' : '🌙 Dark Mode';
   }
 }
 
@@ -108,34 +299,54 @@ function renderStats(users) {
   if (menuActiveEl) menuActiveEl.textContent = activeCount;
 }
 
-function filterUsers(users, queryText, deptValue) {
+function filterUsers(users, queryText, deptCode, roleKey) {
   const q = (queryText || '').trim().toLowerCase();
-  const dept = deptValue || '';
 
   return users.filter((u) => {
-    const matchesDept = !dept || (u.department || '').toLowerCase() === dept.toLowerCase();
+    const matchesDept = itemMatchesDept(u.department, deptCode);
+    const matchesRole = itemMatchesRole([u.role, u.secondary_role], roleKey);
     const matchesText =
       !q ||
       (u.full_name || '').toLowerCase().includes(q) ||
       (u.email || '').toLowerCase().includes(q) ||
       (u.role || '').toLowerCase().includes(q) ||
+      (u.secondary_role || '').toLowerCase().includes(q) ||
       (u.department || '').toLowerCase().includes(q);
-    return matchesDept && matchesText;
+    return matchesDept && matchesRole && matchesText;
   });
 }
 
 function renderTables() {
   renderStats(allUsers);
 
+  const pendingBase = allUsers.filter((u) => u.status === 'pending' || u.status === 'deactivated');
+  const managedBase = allUsers.filter((u) => u.status !== 'pending' && u.status !== 'deactivated');
+
+  renderOrgFilterBar(
+    'pending',
+    pendingBase,
+    (u) => u.department,
+    (u) => [u.role, u.secondary_role],
+    { includeUnassigned: true }
+  );
+  renderOrgFilterBar(
+    'managed',
+    managedBase,
+    (u) => u.department,
+    (u) => [u.role, u.secondary_role]
+  );
+
   const pending = filterUsers(
-    allUsers.filter((u) => u.status === 'pending' || u.status === 'deactivated'),
+    pendingBase,
     pendingUserSearch?.value,
-    pendingDeptFilter?.value
+    orgFilterState.pending.dept,
+    orgFilterState.pending.role
   );
   const managed = filterUsers(
-    allUsers.filter((u) => u.status !== 'pending' && u.status !== 'deactivated'),
+    managedBase,
     managedUserSearch?.value,
-    managedDeptFilter?.value
+    orgFilterState.managed.dept,
+    orgFilterState.managed.role
   );
 
   if (!pending.length) {
@@ -269,6 +480,7 @@ async function loadUsers() {
       lastUsersSnapshot = JSON.stringify(allUsers);
       renderTables();
       syncPendingCloudUsers(allUsers);
+      syncPendingCloudSigReviews();
       return;
     }
     allUsers = [];
@@ -518,9 +730,7 @@ async function deleteUserAccount(userId) {
 }
 
 pendingUserSearch?.addEventListener('input', renderTables);
-pendingDeptFilter?.addEventListener('change', renderTables);
 managedUserSearch?.addEventListener('input', renderTables);
-managedDeptFilter?.addEventListener('change', renderTables);
 
 /* --------------------------------------------------------------------------
  * Signature Registry & Audit History + Single-View Navigation
@@ -530,17 +740,21 @@ const pendingUsersView = document.getElementById('pendingUsersView');
 const activeUsersView = document.getElementById('activeUsersView');
 const requisitionPipelineSection = document.getElementById('requisitionPipelineSection');
 const sigRequestsView = document.getElementById('sigRequestsView');
-const sigSpecimensView = document.getElementById('sigSpecimensView');
-const sigHistoryView = document.getElementById('sigHistoryView');
-const loginHistoryView = document.getElementById('loginHistoryView');
+const historyView = document.getElementById('historyView');
+const historyLoginPane = document.getElementById('historyLoginPane');
+const historySignaturePane = document.getElementById('historySignaturePane');
+const historyTabLoginBtn = document.getElementById('historyTabLoginBtn');
+const historyTabSigBtn = document.getElementById('historyTabSigBtn');
 const loginHistoryBody = document.getElementById('loginHistoryBody');
 const loginHistorySearch = document.getElementById('loginHistorySearch');
 const menuLoginHistoryCount = document.getElementById('menuLoginHistoryCount');
+const menuHistoryTotalCount = document.getElementById('menuHistoryTotalCount');
 
 const pendingSigRequestsContainer = document.getElementById('pendingSigRequestsContainer');
 const activeRegistryBody = document.getElementById('activeRegistryBody');
 const sigHistoryBody = document.getElementById('sigHistoryBody');
 const sigHistorySearch = document.getElementById('sigHistorySearch');
+const sigHistoryLogCount = document.getElementById('sigHistoryLogCount');
 const pipelineSearch = document.getElementById('pipelineSearch');
 const adminPipelineBody = document.getElementById('adminPipelineBody');
 
@@ -549,21 +763,220 @@ const menuSigPendingCount = document.getElementById('menuSigPendingCount');
 const menuSigActiveCount = document.getElementById('menuSigActiveCount');
 const menuSigHistoryCount = document.getElementById('menuSigHistoryCount');
 
+let currentHistorySubTab = 'login';
+
+function updateHistoryTopBadgeCount() {
+  if (!menuHistoryTotalCount) return;
+  const loginCount = Array.isArray(allLoginHistory) ? allLoginHistory.length : 0;
+  const sigCount = Number(menuSigHistoryCount?.textContent || 0) || 0;
+  menuHistoryTotalCount.textContent = loginCount + sigCount;
+}
+
+function switchHistorySubTab(tabKey = 'login') {
+  const nextTab = tabKey === 'signature' ? 'signature' : 'login';
+  currentHistorySubTab = nextTab;
+  const isLogin = nextTab === 'login';
+  if (historyTabLoginBtn) {
+    historyTabLoginBtn.classList.toggle('active', isLogin);
+    historyTabLoginBtn.setAttribute('aria-selected', isLogin ? 'true' : 'false');
+  }
+  if (historyTabSigBtn) {
+    historyTabSigBtn.classList.toggle('active', !isLogin);
+    historyTabSigBtn.setAttribute('aria-selected', !isLogin ? 'true' : 'false');
+  }
+  historyLoginPane?.classList.toggle('hidden', !isLogin);
+  historySignaturePane?.classList.toggle('hidden', isLogin);
+  if (isLogin) {
+    loadLoginHistory();
+  } else {
+    renderSignatureRegistry();
+  }
+}
+
+historyTabLoginBtn?.addEventListener('click', () => switchHistorySubTab('login'));
+historyTabSigBtn?.addEventListener('click', () => switchHistorySubTab('signature'));
+
 function showRegistryBanner(msg, isError = false) {
   showBanner(msg, isError);
 }
 
+function buildGroupedSignatureRows(profiles, history) {
+  const uidToCanon = new Map();
+  const emailToCanon = new Map();
+  const nameToCanon = new Map();
+
+  const registerIdentity = ({ uid, email, name }) => {
+    const cleanUid = String(uid || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim().toLowerCase();
+    const canon =
+      (cleanEmail && emailToCanon.get(cleanEmail)) ||
+      (cleanUid && uidToCanon.get(cleanUid)) ||
+      (cleanName && nameToCanon.get(cleanName)) ||
+      cleanEmail ||
+      cleanUid ||
+      cleanName;
+    if (!canon) return '';
+    if (cleanEmail) emailToCanon.set(cleanEmail, canon);
+    if (cleanUid) uidToCanon.set(cleanUid, canon);
+    if (cleanName) nameToCanon.set(cleanName, canon);
+    return canon;
+  };
+
+  (Array.isArray(allUsers) ? allUsers : []).forEach((u) => {
+    registerIdentity({ uid: u?.uid, email: u?.email, name: u?.full_name });
+  });
+  (Array.isArray(profiles) ? profiles : []).forEach((p) => {
+    registerIdentity({ uid: p?.uid, email: p?.email, name: p?.fullName });
+  });
+
+  const resolveUserKey = (item) => {
+    const cleanEmail = String(item?.ownerEmail || item?.email || '').trim().toLowerCase();
+    const cleanUid = String(item?.ownerUid || item?.uid || '').trim();
+    const cleanName = String(item?.approverName || item?.fullName || '').trim().toLowerCase();
+    const cleanRole = String(item?.roleKey || item?.role || '').trim().toLowerCase();
+    return (
+      (cleanEmail && emailToCanon.get(cleanEmail)) ||
+      (cleanUid && uidToCanon.get(cleanUid)) ||
+      (cleanName && nameToCanon.get(cleanName)) ||
+      cleanEmail ||
+      cleanUid ||
+      cleanName ||
+      cleanRole ||
+      'staff'
+    );
+  };
+
+  const groupsMap = new Map();
+  const ensureGroup = (userKey) => {
+    let g = groupsMap.get(userKey);
+    if (!g) {
+      g = { userKey, sigsByUrl: new Map() };
+      groupsMap.set(userKey, g);
+    }
+    return g;
+  };
+
+  const upsertSig = (item, dataUrl, forceActive = false) => {
+    const cleanUrl = String(dataUrl || '').trim();
+    if (!cleanUrl) return;
+    const userKey = resolveUserKey(item);
+    const group = ensureGroup(userKey);
+    const existing = group.sigsByUrl.get(cleanUrl);
+    const itemReason = String(item?.reason || '').trim();
+    const isItemAuto = itemReason.toLowerCase() === 'active registered official signature';
+    const itemIsActive = forceActive || item?.status === 'Active';
+    const itemEmail = String(item?.ownerEmail || item?.email || '').trim().toLowerCase();
+
+    if (!existing) {
+      group.sigsByUrl.set(cleanUrl, {
+        ...item,
+        id: Number(item?.id) || Date.now(),
+        approverName: item?.approverName || item?.fullName || itemEmail || 'Staff User',
+        email: itemEmail,
+        role: item?.role || item?.roleKey || 'Staff',
+        department: item?.department || '',
+        signatureDataUrl: cleanUrl,
+        status: itemIsActive ? 'Active' : 'Archived',
+        reason: itemReason || 'Initial Account Security Signature Registration',
+        timestamp: item?.timestamp || item?.registeredAt || '',
+      });
+    } else {
+      const existingAuto = String(existing.reason || '').trim().toLowerCase() === 'active registered official signature';
+      const nextReason =
+        !isItemAuto && itemReason && (existingAuto || !existing.reason)
+          ? itemReason
+          : (existing.reason || itemReason || 'Initial Account Security Signature Registration');
+      group.sigsByUrl.set(cleanUrl, {
+        ...existing,
+        id: Math.max(Number(existing.id) || 0, Number(item?.id) || 0),
+        email: existing.email || itemEmail,
+        approverName: existing.approverName || item?.approverName || item?.fullName || 'Staff User',
+        role: existing.role || item?.role || item?.roleKey || 'Staff',
+        department: existing.department || item?.department || '',
+        status: existing.status === 'Active' || itemIsActive ? 'Active' : 'Archived',
+        reason: nextReason,
+        timestamp: existing.timestamp || item?.timestamp || item?.registeredAt || '',
+      });
+    }
+  };
+
+  // 1. Ingest history entries (deduplicated per user by exact signatureDataUrl)
+  (Array.isArray(history) ? history : []).forEach((h) => {
+    if (!h || !h.signatureDataUrl) return;
+    upsertSig(h, h.signatureDataUrl, false);
+  });
+
+  // 2. Ensure every currently registered active user specimen is marked Active
+  (Array.isArray(profiles) ? profiles : []).forEach((p) => {
+    if (!p || !p.specimenSignature || p.simulateFirstLogin) return;
+    const userKey = resolveUserKey(p);
+    const group = ensureGroup(userKey);
+    const activeUrl = String(p.specimenSignature).trim();
+    // Any other genuinely different signature for this same user becomes Archived
+    group.sigsByUrl.forEach((entry, urlKey) => {
+      if (urlKey !== activeUrl) entry.status = 'Archived';
+    });
+    upsertSig(
+      {
+        id: Number(p.id) || Date.now(),
+        ownerUid: p.uid || '',
+        email: p.email || '',
+        approverName: p.fullName || p.email || 'Staff User',
+        role: p.role || p.roleKey || 'Staff',
+        department: p.department || '',
+        reason: 'Initial Account Security Signature Registration',
+        timestamp: p.registeredAt || '',
+      },
+      activeUrl,
+      true
+    );
+  });
+
+  const unifiedRows = [];
+  const groups = [];
+  groupsMap.forEach((g) => {
+    const entries = Array.from(g.sigsByUrl.values());
+    entries.sort((a, b) => {
+      const aAct = a.status === 'Active' ? 1 : 0;
+      const bAct = b.status === 'Active' ? 1 : 0;
+      if (aAct !== bAct) return bAct - aAct;
+      return (Number(b.id) || 0) - (Number(a.id) || 0);
+    });
+    const active = entries.find((e) => e.status === 'Active') || null;
+    const archived = entries
+      .filter((e) => e !== active)
+      .map((e) => ({ ...e, status: 'Archived' }));
+    if (active) unifiedRows.push(active);
+    archived.forEach((a) => unifiedRows.push(a));
+    groups.push({ userKey: g.userKey, active, archived });
+  });
+
+  groups.sort((a, b) => {
+    const aHasActive = a.active ? 1 : 0;
+    const bHasActive = b.active ? 1 : 0;
+    if (aHasActive !== bHasActive) return bHasActive - aHasActive;
+    const aId = Number(a.active?.id || a.archived[0]?.id || 0);
+    const bId = Number(b.active?.id || b.archived[0]?.id || 0);
+    return bId - aId;
+  });
+
+  return { unifiedRows, groups };
+}
+
+const expandedArchivedSigUsers = new Set();
+
 function updateSignatureRegistryStats() {
   const Store = window.LeyecoSignatureStore;
-  if (!Store) return { pendingReqs: [], profiles: [], history: [] };
+  if (!Store) return { pendingReqs: [], profiles: [], history: [], unifiedRows: [], groups: [] };
 
   const requests = Store.getChangeRequests();
   const pendingReqs = requests.filter((r) => r.status === 'pending');
   const profiles = Store.getAllRegisteredUserSignatures
     ? Store.getAllRegisteredUserSignatures()
     : Object.values(Store.getProfiles());
-  const activeSpecimens = profiles.filter((p) => Boolean(p.specimenSignature) && !p.simulateFirstLogin);
   const history = Store.getSigHistory();
+  const { unifiedRows, groups } = buildGroupedSignatureRows(profiles, history);
 
   if (menuSigPendingCount) menuSigPendingCount.textContent = pendingReqs.length;
   const sigReqTabBtn = document.querySelector('.req-top-tab[data-view="sig-requests"]');
@@ -571,12 +984,12 @@ function updateSignatureRegistryStats() {
     sigReqTabBtn.classList.toggle('hidden', pendingReqs.length === 0);
   }
   if (pendingReqs.length === 0 && typeof currentAdminView !== 'undefined' && currentAdminView === 'sig-requests') {
-    setAdminView('approvals');
+    switchAdminView('approvals');
   }
-  if (menuSigActiveCount) menuSigActiveCount.textContent = activeSpecimens.length;
-  if (menuSigHistoryCount) menuSigHistoryCount.textContent = history.length;
+  if (menuSigHistoryCount) menuSigHistoryCount.textContent = groups.length;
+  updateHistoryTopBadgeCount();
 
-  return { pendingReqs, profiles, history };
+  return { pendingReqs, profiles, history, unifiedRows, groups };
 }
 
 function formatAdminDisplayRole(roleText) {
@@ -591,14 +1004,27 @@ function renderSignatureRegistry() {
   const Store = window.LeyecoSignatureStore;
   if (!Store) return;
 
-  const { pendingReqs, profiles, history } = updateSignatureRegistryStats();
+  const { pendingReqs, groups } = updateSignatureRegistryStats();
 
   // 1. Pending Signature / Name Change Requests (Side-by-Side)
+  renderOrgFilterBar(
+    'sigRequests',
+    pendingReqs,
+    (req) => req.department,
+    (req) => [req.role, req.roleKey]
+  );
   if (pendingSigRequestsContainer) {
-    if (!pendingReqs.length) {
-      pendingSigRequestsContainer.innerHTML = `<div class="empty-cell">No pending signature or name change requests.</div>`;
+    const filteredPendingReqs = pendingReqs.filter(
+      (req) =>
+        itemMatchesDept(req.department, orgFilterState.sigRequests.dept) &&
+        itemMatchesRole([req.role, req.roleKey], orgFilterState.sigRequests.role)
+    );
+    if (!filteredPendingReqs.length) {
+      pendingSigRequestsContainer.innerHTML = `<div class="empty-cell">${
+        pendingReqs.length ? 'No signature change requests match your filter.' : 'No pending signature or name change requests.'
+      }</div>`;
     } else {
-      pendingSigRequestsContainer.innerHTML = pendingReqs
+      pendingSigRequestsContainer.innerHTML = filteredPendingReqs
         .map(
           (req) => `
           <div class="sig-compare-card">
@@ -641,81 +1067,152 @@ function renderSignatureRegistry() {
     }
   }
 
-  // 2. Active Approver Specimen Registry
-  if (activeRegistryBody) {
-    if (!profiles.length) {
-      activeRegistryBody.innerHTML = `<tr><td colspan="4" class="empty-cell">No approver profiles found.</td></tr>`;
-    } else {
-      activeRegistryBody.innerHTML = profiles
-        .map((p) => {
-          const hasSig = Boolean(p.specimenSignature) && !p.simulateFirstLogin;
-          return `
-            <tr>
-              <td class="user-meta">
-                <strong>${escapeHtml(p.fullName)}</strong>
-                <small>${escapeHtml(p.email || formatAdminDisplayRole(p.role))}</small>
-              </td>
-              <td>
-                <div>${escapeHtml(formatAdminDisplayRole(p.role))}</div>
-                <small style="color: var(--text-muted);">${escapeHtml(formatAdminDisplayDepartment(p.department))}</small>
-              </td>
-              <td>${escapeHtml(p.registeredAt || 'Pending First Login')}</td>
-              <td>
-                <div class="sig-frame-box compact">
-                  ${
-                    hasSig
-                      ? `<img src="${p.specimenSignature}" alt="Signature of ${escapeHtml(p.fullName)}" />`
-                      : `<span class="sig-empty-note">Not yet registered</span>`
-                  }
-                </div>
-              </td>
-            </tr>`;
-        })
-        .join('');
-    }
-  }
-
-  // 3. Immutable Signature History
+  // 2. Unified Signatures Table (Active row on top; Archived separated under a show icon button below Active)
+  renderOrgFilterBar(
+    'sigHistory',
+    groups,
+    (g) => (g.active || g.archived[0])?.department || '',
+    (g) => [(g.active || g.archived[0])?.role || '', (g.active || g.archived[0])?.roleKey || '']
+  );
   if (sigHistoryBody) {
     const q = (sigHistorySearch?.value || '').trim().toLowerCase();
-    const filteredHistory = history.filter(
-      (h) =>
-        !q ||
-        (h.approverName || '').toLowerCase().includes(q) ||
-        formatAdminDisplayRole(h.role).toLowerCase().includes(q) ||
-        formatAdminDisplayDepartment(h.department).toLowerCase().includes(q) ||
-        (h.reason || '').toLowerCase().includes(q)
-    );
+    const loginList = Array.isArray(allLoginHistory) ? allLoginHistory : [];
+    const latestLoginByEmail = new Map();
+    const latestLoginByName = new Map();
+    loginList.forEach((entry) => {
+      const ts = entry?.timestamp || entry?.created_at || '';
+      if (!ts) return;
+      const em = String(entry.email || '').trim().toLowerCase();
+      const nm = String(entry.full_name || '').trim().toLowerCase();
+      if (em && !latestLoginByEmail.has(em)) latestLoginByEmail.set(em, ts);
+      if (nm && !latestLoginByName.has(nm)) latestLoginByName.set(nm, ts);
+    });
 
-    if (!filteredHistory.length) {
-      sigHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No signature history records match your filter.</td></tr>`;
+    const matchesEntry = (h) =>
+      !q ||
+      (h.approverName || '').toLowerCase().includes(q) ||
+      (h.email || '').toLowerCase().includes(q) ||
+      formatAdminDisplayRole(h.role).toLowerCase().includes(q) ||
+      formatAdminDisplayDepartment(h.department).toLowerCase().includes(q) ||
+      (h.status || '').toLowerCase().includes(q) ||
+      (h.reason || '').toLowerCase().includes(q);
+
+    const filteredGroups = groups.filter((g) => {
+      const primary = g.active || g.archived[0];
+      if (!primary) return false;
+      if (!itemMatchesDept(primary.department, orgFilterState.sigHistory.dept)) return false;
+      if (!itemMatchesRole([primary.role, primary.roleKey], orgFilterState.sigHistory.role)) return false;
+      if (!q) return true;
+      const activeMatch = g.active ? matchesEntry(g.active) : false;
+      const archivedMatch = g.archived.some(matchesEntry);
+      return activeMatch || archivedMatch;
+    });
+
+    const cleanReasonText = (text) =>
+      String(text || '')
+        .replace(/\bSpecimen\b/g, 'Signature')
+        .replace(/\bspecimen\b/gi, 'signature');
+
+    if (!filteredGroups.length) {
+      sigHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">${
+        groups.length ? 'No signatures match your filter.' : 'No registered signatures yet.'
+      }</td></tr>`;
     } else {
-      sigHistoryBody.innerHTML = filteredHistory
-        .map((h) => {
-          const badgeClass = h.status === 'Active' ? 'status-active' : 'status-archived';
-          const cleanReason = String(h.reason || '')
-            .replace(/\bSpecimen\b/g, 'Signature')
-            .replace(/\bspecimen\b/gi, 'signature');
-          return `
+      sigHistoryBody.innerHTML = filteredGroups
+        .map((group) => {
+          const primary = group.active || group.archived[0];
+          const archivedList = group.active ? group.archived : group.archived.slice(1);
+          const hasArchived = archivedList.length > 0;
+          const searchMatchedArchived = Boolean(q) && archivedList.some(matchesEntry);
+          const isExpanded = hasArchived && (expandedArchivedSigUsers.has(group.userKey) || searchMatchedArchived);
+
+          const isActive = primary.status === 'Active';
+          const badgeClass = isActive ? 'status-active' : 'status-archived';
+          const emKey = String(primary.email || primary.ownerEmail || '').trim().toLowerCase();
+          const nmKey = String(primary.approverName || '').trim().toLowerCase();
+          const lastActiveTs = isActive ? (latestLoginByEmail.get(emKey) || latestLoginByName.get(nmKey) || '') : '';
+
+          const toggleBtnHtml = hasArchived
+            ? `
+              <button
+                type="button"
+                class="sig-archive-toggle-btn ${isExpanded ? 'is-open' : ''}"
+                data-toggle-sig-archive="${escapeHtml(group.userKey)}"
+                aria-expanded="${isExpanded ? 'true' : 'false'}"
+                aria-label="${isExpanded ? 'Hide' : 'Show'} Archived Signatures (${archivedList.length})"
+                title="${isExpanded ? 'Hide' : 'Show'} Archived Signatures (${archivedList.length})"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="21 8 21 21 3 21 3 8"></polyline><rect x="1" y="3" width="22" height="5"></rect><line x1="10" y1="12" x2="14" y2="12"></line></svg>
+                <span class="sig-archive-count">${archivedList.length}</span>
+                <svg class="sig-archive-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </button>`
+            : '';
+
+          const primaryRowHtml = `
             <tr>
-              <td><small>${escapeHtml(h.timestamp)}</small></td>
+              <td>
+                <small>${escapeHtml(primary.timestamp || '-')}</small>
+                ${lastActiveTs && lastActiveTs !== primary.timestamp ? `<br><small style="color: var(--text-muted);">Last active: ${escapeHtml(lastActiveTs)}</small>` : ''}
+              </td>
               <td class="user-meta">
-                <strong>${escapeHtml(h.approverName)}</strong>
-                <small>${escapeHtml(formatAdminDisplayRole(h.role))} &bull; ${escapeHtml(formatAdminDisplayDepartment(h.department))}</small>
+                <strong>${escapeHtml(primary.approverName)}</strong>
+                <small>${escapeHtml(formatAdminDisplayRole(primary.role))}${primary.department ? ` &bull; ${escapeHtml(formatAdminDisplayDepartment(primary.department))}` : ''}</small>
               </td>
               <td>
                 <div class="sig-frame-box compact">
-                  <img src="${h.signatureDataUrl}" alt="Historical signature of ${escapeHtml(h.approverName)}" />
+                  <img src="${primary.signatureDataUrl}" alt="Signature of ${escapeHtml(primary.approverName)}" />
                 </div>
               </td>
-              <td><span class="status-badge ${badgeClass}">${escapeHtml(h.status)}</span></td>
-              <td><small>${escapeHtml(cleanReason)}</small></td>
+              <td>
+                <div class="sig-status-stack">
+                  <span class="status-badge ${badgeClass}">${escapeHtml(primary.status)}</span>
+                  ${toggleBtnHtml}
+                </div>
+              </td>
+              <td><small>${escapeHtml(cleanReasonText(primary.reason))}</small></td>
             </tr>`;
+
+          if (!isExpanded) return primaryRowHtml;
+
+          const archivedRowsHtml = archivedList
+            .map(
+              (arch) => `
+              <tr class="sig-archived-child-row">
+                <td><small>${escapeHtml(arch.timestamp || '-')}</small></td>
+                <td class="user-meta">
+                  <strong>${escapeHtml(arch.approverName)}</strong>
+                  <small>${escapeHtml(formatAdminDisplayRole(arch.role))}${arch.department ? ` &bull; ${escapeHtml(formatAdminDisplayDepartment(arch.department))}` : ''}</small>
+                </td>
+                <td>
+                  <div class="sig-frame-box compact">
+                    <img src="${arch.signatureDataUrl}" alt="Archived signature of ${escapeHtml(arch.approverName)}" />
+                  </div>
+                </td>
+                <td><span class="status-badge status-archived">Archived</span></td>
+                <td><small>${escapeHtml(cleanReasonText(arch.reason))}</small></td>
+              </tr>`
+            )
+            .join('');
+
+          return primaryRowHtml + archivedRowsHtml;
         })
         .join('');
     }
   }
 }
+
+sigHistoryBody?.addEventListener('click', (e) => {
+  const toggleBtn = e.target.closest('[data-toggle-sig-archive]');
+  if (!toggleBtn) return;
+  const userKey = toggleBtn.getAttribute('data-toggle-sig-archive') || '';
+  if (!userKey) return;
+  if (expandedArchivedSigUsers.has(userKey)) {
+    expandedArchivedSigUsers.delete(userKey);
+  } else {
+    expandedArchivedSigUsers.add(userKey);
+  }
+  renderSignatureRegistry();
+});
 
 pendingSigRequestsContainer?.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-sig-decision]');
@@ -800,20 +1297,10 @@ const ADMIN_VIEW_META = {
     title: 'Signatures Request',
     sub: 'Review pending signature change requests side-by-side.',
   },
-  'sig-specimens': {
-    eyebrow: 'Administrator Access • E-Signature Governance',
-    title: 'Approver Signatures',
-    sub: 'Inspect official signatures currently authorized for approvals.',
-  },
-  'sig-history': {
+  history: {
     eyebrow: 'Administrator Access • History',
     title: 'History',
-    sub: 'Inspect immutable approver signature history records.',
-  },
-  'login-history': {
-    eyebrow: 'Administrator Access • Attendance',
-    title: 'Login History',
-    sub: '',
+    sub: 'Review login activity and active/archived signature records.',
   },
 };
 
@@ -822,9 +1309,7 @@ const ADMIN_VIEWS = {
   'active-users': activeUsersView,
   requisitions: requisitionPipelineSection,
   'sig-requests': sigRequestsView,
-  'sig-specimens': sigSpecimensView,
-  'sig-history': sigHistoryView,
-  'login-history': loginHistoryView,
+  history: historyView,
 };
 
 let allLoginHistory = [];
@@ -844,11 +1329,20 @@ function getFallbackLoginHistory() {
 function renderLoginHistory() {
   const list = Array.isArray(allLoginHistory) ? allLoginHistory : [];
   if (menuLoginHistoryCount) menuLoginHistoryCount.textContent = list.length;
+  updateHistoryTopBadgeCount();
+  renderOrgFilterBar(
+    'loginHistory',
+    list,
+    (item) => item.department || '',
+    (item) => [item.role || '']
+  );
   if (!loginHistoryBody) return;
 
   const q = (loginHistorySearch?.value || '').trim().toLowerCase();
-  const filtered = list.filter(
-    (item) =>
+  const filtered = list.filter((item) => {
+    if (!itemMatchesDept(item.department, orgFilterState.loginHistory.dept)) return false;
+    if (!itemMatchesRole([item.role], orgFilterState.loginHistory.role)) return false;
+    return (
       !q ||
       (item.full_name || '').toLowerCase().includes(q) ||
       (item.email || '').toLowerCase().includes(q) ||
@@ -856,7 +1350,8 @@ function renderLoginHistory() {
       (item.department || '').toLowerCase().includes(q) ||
       (item.method || '').toLowerCase().includes(q) ||
       (item.status || '').toLowerCase().includes(q)
-  );
+    );
+  });
 
   if (!filtered.length) {
     loginHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No login records found.</td></tr>`;
@@ -894,6 +1389,7 @@ async function loadLoginHistory() {
       if (data?.success && Array.isArray(data.history)) {
         allLoginHistory = data.history;
         renderLoginHistory();
+        renderSignatureRegistry();
         return;
       }
     }
@@ -902,12 +1398,33 @@ async function loadLoginHistory() {
   }
   allLoginHistory = getFallbackLoginHistory();
   renderLoginHistory();
+  renderSignatureRegistry();
 }
 
-loginHistorySearch?.addEventListener('input', renderLoginHistory);
+loginHistorySearch?.addEventListener('input', () => {
+  renderLoginHistory();
+  renderSignatureRegistry();
+});
 
 let currentAdminView = 'approvals';
 let lastAdminWorkspaceView = 'approvals';
+
+const adminFmFormModal = document.getElementById('adminFmFormModal');
+const adminFmModalFormContainer = document.getElementById('adminFmModalFormContainer');
+const adminCloseFmModalBtn = document.getElementById('adminCloseFmModalBtn');
+const adminPrintFmBtn = document.getElementById('adminPrintFmBtn');
+let adminActiveFmReqId = null;
+
+function getRequisitionRoleSignals(r) {
+  const signals = [r.current_stage || ''];
+  if (r.requestor_role) signals.push(r.requestor_role);
+  const reqName = String(r.requestor || '').trim().toLowerCase();
+  if (reqName && Array.isArray(allUsers)) {
+    const matched = allUsers.find((u) => String(u.full_name || '').trim().toLowerCase() === reqName);
+    if (matched?.role) signals.push(matched.role);
+  }
+  return signals;
+}
 
 function renderAdminPipeline() {
   const Store = window.LeyecoRequisitionStore;
@@ -915,10 +1432,19 @@ function renderAdminPipeline() {
   const reqs = Store.getRequisitions();
   if (menuPipelineCount) menuPipelineCount.textContent = reqs.length;
 
+  renderOrgFilterBar(
+    'pipeline',
+    reqs,
+    (r) => r.department || '',
+    (r) => getRequisitionRoleSignals(r)
+  );
+
   if (!adminPipelineBody) return;
   const q = (pipelineSearch?.value || '').trim().toLowerCase();
-  const filteredReqs = reqs.filter(
-    (r) =>
+  const filteredReqs = reqs.filter((r) => {
+    if (!itemMatchesDept(r.department, orgFilterState.pipeline.dept)) return false;
+    if (!itemMatchesRole(getRequisitionRoleSignals(r), orgFilterState.pipeline.role)) return false;
+    return (
       !q ||
       (r.rf_control_no || '').toLowerCase().includes(q) ||
       (r.requestor || '').toLowerCase().includes(q) ||
@@ -926,7 +1452,8 @@ function renderAdminPipeline() {
       (r.purpose || '').toLowerCase().includes(q) ||
       (r.current_stage || '').toLowerCase().includes(q) ||
       (r.status || '').toLowerCase().includes(q)
-  );
+    );
+  });
 
   if (!filteredReqs.length) {
     adminPipelineBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No requisitions in the pipeline match your filter.</td></tr>`;
@@ -938,7 +1465,7 @@ function renderAdminPipeline() {
       const badgeClass =
         r.status === 'Approved' || r.status === 'Completed'
           ? 'status-active'
-          : r.status === 'Returned' || r.status === 'Disapproved'
+          : r.status === 'Returned' || r.status === 'Disapproved' || r.status === 'Cancelled'
             ? 'status-deactivated'
             : 'status-pending';
       return `
@@ -947,14 +1474,73 @@ function renderAdminPipeline() {
           <td class="user-meta"><strong>${escapeHtml(r.requestor)}</strong><small>${escapeHtml(formatAdminDisplayDepartment(r.department))}</small></td>
           <td>${escapeHtml(r.purpose)}</td>
           <td>${escapeHtml(formatAdminDisplayRole(r.current_stage))}</td>
-          <td><span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span></td>
+          <td>
+            <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+              <span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span>
+              <button type="button" class="action-btn btn-secondary" data-admin-open-fm-id="${r.id}" title="View Official FM-PUR-05" aria-label="View FM-PUR-05" style="padding:0.28rem 0.55rem;min-height:30px;font-size:0.78rem;">View Form</button>
+            </div>
+          </td>
         </tr>`;
     })
     .join('');
+
+  if (adminActiveFmReqId && adminFmFormModal && !adminFmFormModal.classList.contains('hidden')) {
+    openAdminFmModal(adminActiveFmReqId);
+  }
 }
 
+function openAdminFmModal(reqId) {
+  const Store = window.LeyecoRequisitionStore;
+  const renderForm = window.LeyecoFmPur05?.render;
+  if (!Store || !renderForm || !adminFmFormModal || !adminFmModalFormContainer) return;
+  const req = Store.getRequisitionById(reqId);
+  if (!req) return;
+  adminActiveFmReqId = req.id;
+  renderForm(adminFmModalFormContainer, req);
+  adminFmFormModal.classList.remove('hidden');
+}
+
+adminPipelineBody?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-admin-open-fm-id]');
+  if (!btn) return;
+  openAdminFmModal(Number(btn.dataset.adminOpenFmId));
+});
+
+adminCloseFmModalBtn?.addEventListener('click', () => {
+  adminFmFormModal?.classList.add('hidden');
+  adminActiveFmReqId = null;
+});
+
+adminFmFormModal?.addEventListener('click', (e) => {
+  if (e.target === adminFmFormModal) {
+    adminFmFormModal.classList.add('hidden');
+    adminActiveFmReqId = null;
+  }
+});
+
+adminPrintFmBtn?.addEventListener('click', () => window.print());
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && adminFmFormModal && !adminFmFormModal.classList.contains('hidden')) {
+    adminFmFormModal.classList.add('hidden');
+    adminActiveFmReqId = null;
+  }
+});
+
 function switchAdminView(viewKey) {
-  const resolvedView = ADMIN_VIEWS[viewKey] ? viewKey : lastAdminWorkspaceView || 'approvals';
+  let targetHistoryTab = null;
+  let normalizedKey = viewKey;
+  if (viewKey === 'login-history') {
+    normalizedKey = 'history';
+    targetHistoryTab = 'login';
+  } else if (viewKey === 'sig-history' || viewKey === 'sig-specimens') {
+    normalizedKey = 'history';
+    targetHistoryTab = 'signature';
+  } else if (viewKey === 'history') {
+    targetHistoryTab = 'login';
+  }
+
+  const resolvedView = ADMIN_VIEWS[normalizedKey] ? normalizedKey : lastAdminWorkspaceView || 'approvals';
   lastAdminWorkspaceView = resolvedView;
   currentAdminView = resolvedView;
 
@@ -973,9 +1559,11 @@ function switchAdminView(viewKey) {
 
   if (resolvedView === 'requisitions') {
     renderAdminPipeline();
-  } else if (resolvedView === 'login-history') {
+  } else if (resolvedView === 'history') {
+    switchHistorySubTab(targetHistoryTab || currentHistorySubTab || 'login');
+    renderSignatureRegistry();
     loadLoginHistory();
-  } else if (resolvedView === 'sig-requests' || resolvedView === 'sig-specimens' || resolvedView === 'sig-history') {
+  } else if (resolvedView === 'sig-requests') {
     renderSignatureRegistry();
   } else {
     renderTables();
@@ -999,7 +1587,7 @@ document.addEventListener('click', (e) => {
 
 function applyAdminNotificationRoute(route) {
   if (!route || !route.view) return;
-  if (ADMIN_VIEWS[route.view]) {
+  if (route.view === 'login-history' || route.view === 'sig-history' || route.view === 'sig-specimens' || ADMIN_VIEWS[route.view]) {
     switchAdminView(route.view);
   }
 }
@@ -1121,43 +1709,122 @@ window.addEventListener('leyeco:sse-workflow-changed', (ev) => {
 });
 
 const syncedCloudSigKeys = new Set();
+const reconciledActiveHistKeys = new Set();
 
 function syncPendingCloudSigReviews() {
   const sdk = window.LeyecoFirebaseSDK;
   const Store = window.LeyecoSignatureStore;
-  if (!sdk || !sdk.isSignedIn?.() || !Store) return;
+  if (!Store) return;
   const requests = Store.getChangeRequests?.() || [];
   const userMap = Store.getUserSignatures?.() || {};
   const profiles = Store.getProfiles?.() || {};
   const history = Store.getSigHistory?.() || [];
+  const usersArr = Array.isArray(allUsers) ? allUsers : [];
+  const isCloudReady = Boolean(sdk && sdk.isSignedIn?.());
+  let localHistoryChanged = false;
 
+  const findMatchedUser = ({ uid = '', email = '', name = '' }) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim().toLowerCase();
+    return (
+      usersArr.find(
+        (u) =>
+          (uid && u.uid && String(u.uid) === String(uid)) ||
+          (cleanEmail && String(u.email || '').trim().toLowerCase() === cleanEmail) ||
+          (cleanName && String(u.full_name || '').trim().toLowerCase() === cleanName)
+      ) || null
+    );
+  };
+
+  // 1. Reconcile approved/rejected signature change requests (including email approvals & missing history rows)
   requests.forEach((cr) => {
-    if (!cr?.needsCloudSync || (cr.status !== 'approved' && cr.status !== 'rejected')) return;
-    const key = `${cr.id}|${cr.status}|${cr.reviewedAt || ''}`;
+    if (!cr || (cr.status !== 'approved' && cr.status !== 'rejected')) return;
+    const crEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
+    const matchedU = findMatchedUser({ uid: cr.ownerUid, email: crEmail, name: cr.approverName });
+    const resolvedEmail = crEmail || String(matchedU?.email || '').trim().toLowerCase();
+    const targetUid = cr.ownerUid || matchedU?.uid || (resolvedEmail && userMap[resolvedEmail]?.uid) || '';
+    const hasMatchingHist =
+      cr.status !== 'approved' ||
+      !cr.proposedSignature ||
+      history.some((h) => h && h.signatureDataUrl === cr.proposedSignature);
+
+    if (!cr.needsCloudSync && hasMatchingHist) return;
+
+    const key = `${cr.id}|${cr.status}|${cr.reviewedAt || ''}|${hasMatchingHist ? '1' : '0'}`;
     if (syncedCloudSigKeys.has(key)) return;
     syncedCloudSigKeys.add(key);
 
-    const tasks = [];
-    if (typeof sdk.reviewSignatureChangeRequest === 'function') {
-      tasks.push(sdk.reviewSignatureChangeRequest(cr.id, cr.status, cr.reviewedAt || ''));
+    let createdOrMatchedHist = null;
+    if (cr.status === 'approved' && cr.proposedSignature) {
+      createdOrMatchedHist = history.find((h) => h && h.signatureDataUrl === cr.proposedSignature) || null;
+      if (!createdOrMatchedHist) {
+        const nextName = cr.proposedName || cr.approverName || matchedU?.full_name || cr.roleKey || 'Staff User';
+        history.forEach((h) => {
+          if (!h || h.status !== 'Active') return;
+          const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+          const sameUser =
+            (targetUid && h.ownerUid && String(h.ownerUid) === String(targetUid)) ||
+            (resolvedEmail && hEmail && hEmail === resolvedEmail) ||
+            (!hEmail && h.roleKey === cr.roleKey);
+          if (sameUser) h.status = 'Archived';
+        });
+        createdOrMatchedHist = {
+          id: (Number(cr.id) || Date.now()) + 1,
+          ownerUid: targetUid || undefined,
+          email: resolvedEmail || undefined,
+          ownerEmail: resolvedEmail || undefined,
+          roleKey: cr.roleKey || matchedU?.role || 'Staff',
+          approverName: nextName,
+          role: cr.role || matchedU?.role || cr.roleKey || 'Staff',
+          department: cr.department || matchedU?.department || 'LEYECO III',
+          previousSignature: cr.currentSignature || null,
+          signatureDataUrl: cr.proposedSignature,
+          status: 'Active',
+          reason: `Admin Approved Change Request: ${cr.reason || 'Signature updated'}`,
+          timestamp: cr.reviewedAt || cr.submittedAt || Store.formatNow?.() || new Date().toLocaleString(),
+        };
+        history.unshift(createdOrMatchedHist);
+        localHistoryChanged = true;
+      }
     }
-    if (cr.status === 'approved') {
-      const crEmail = String(cr.ownerEmail || cr.email || '').trim().toLowerCase();
-      const matchedU = (Array.isArray(allUsers) ? allUsers : []).find(
-        (u) => (cr.ownerUid && u.uid === cr.ownerUid) || (crEmail && String(u.email || '').toLowerCase() === crEmail)
-      );
-      const userRec = crEmail ? userMap[crEmail] : null;
-      const targetUid = cr.ownerUid || matchedU?.uid || userRec?.uid || '';
-      if (userRec && targetUid && typeof sdk.saveUserSignature === 'function') {
-        tasks.push(sdk.saveUserSignature(userRec, { targetUid }));
+
+    const tasks = [];
+    if (isCloudReady) {
+      if (cr.needsCloudSync && typeof sdk.reviewSignatureChangeRequest === 'function') {
+        tasks.push(sdk.reviewSignatureChangeRequest(cr.id, cr.status, cr.reviewedAt || ''));
       }
-      const roleKeyLower = String(cr.roleKey || '').trim().toLowerCase();
-      if (cr.roleKey && roleKeyLower !== 'requestor' && roleKeyLower !== 'requester' && profiles[cr.roleKey] && typeof sdk.upsertApproverProfile === 'function') {
-        tasks.push(sdk.upsertApproverProfile(cr.roleKey, Object.assign({ __actorRole: 'Admin' }, profiles[cr.roleKey])));
-      }
-      const latestHist = history.find((h) => h && h.status === 'Active' && ((crEmail && String(h.ownerEmail || h.email || '').toLowerCase() === crEmail) || h.roleKey === cr.roleKey));
-      if (latestHist && typeof sdk.createSignatureHistory === 'function') {
-        tasks.push(sdk.createSignatureHistory(latestHist));
+      if (cr.status === 'approved') {
+        const userRec = (resolvedEmail && userMap[resolvedEmail]) || {
+          uid: targetUid,
+          email: resolvedEmail,
+          fullName: cr.proposedName || cr.approverName || matchedU?.full_name || 'LEYECO Staff',
+          role: cr.role || matchedU?.role || cr.roleKey || 'Staff',
+          roleKey: cr.roleKey || cr.role || matchedU?.role || 'Staff',
+          department: cr.department || matchedU?.department || 'LEYECO III',
+          specimenSignature: cr.proposedSignature,
+          registeredAt: cr.reviewedAt || Store.formatNow?.() || '',
+        };
+        if (userRec?.specimenSignature && targetUid && typeof sdk.saveUserSignature === 'function') {
+          tasks.push(sdk.saveUserSignature(userRec, { targetUid }));
+        }
+        const roleKeyLower = String(cr.roleKey || '').trim().toLowerCase();
+        if (cr.roleKey && roleKeyLower !== 'requestor' && roleKeyLower !== 'requester' && profiles[cr.roleKey] && typeof sdk.upsertApproverProfile === 'function') {
+          tasks.push(sdk.upsertApproverProfile(cr.roleKey, Object.assign({ __actorRole: 'Admin' }, profiles[cr.roleKey])));
+        }
+        if (createdOrMatchedHist) {
+          if (typeof sdk.archiveUserSignatureHistory === 'function') {
+            tasks.push(
+              sdk.archiveUserSignatureHistory({
+                ownerUid: targetUid,
+                roleKey: cr.roleKey,
+                keepNumericId: createdOrMatchedHist.id,
+              })
+            );
+          }
+          if (typeof sdk.createSignatureHistory === 'function') {
+            tasks.push(sdk.createSignatureHistory(createdOrMatchedHist));
+          }
+        }
       }
     }
 
@@ -1170,6 +1837,7 @@ function syncPendingCloudSigReviews() {
           body: JSON.stringify({
             action: 'sig_cloud_synced',
             changeRequest: Object.assign({}, cr, { needsCloudSync: false }),
+            sigHistoryEntry: createdOrMatchedHist || null,
           }),
         }).catch(() => {});
       })
@@ -1177,6 +1845,92 @@ function syncPendingCloudSigReviews() {
         syncedCloudSigKeys.delete(key);
       });
   });
+
+  // 2. Reconcile any active registered signature that is missing from Approver Signature History
+  const allActiveProfiles = (
+    Store.getAllRegisteredUserSignatures ? Store.getAllRegisteredUserSignatures() : Object.values(profiles)
+  ).filter((p) => p && p.specimenSignature && !p.simulateFirstLogin);
+
+  allActiveProfiles.forEach((p, idx) => {
+    const sigUrl = String(p.specimenSignature || '').trim();
+    if (!sigUrl) return;
+    const pEmail = String(p.email || '').trim().toLowerCase();
+    const matchedU = findMatchedUser({ uid: p.uid, email: pEmail, name: p.fullName });
+    const resolvedUid = p.uid || matchedU?.uid || '';
+    const resolvedEmail = pEmail || String(matchedU?.email || '').trim().toLowerCase();
+    const roleKey = p.roleKey || p.key || p.role || matchedU?.role || 'Staff';
+
+    const alreadyInHistory = history.some(
+      (h) => h && String(h.signatureDataUrl || '').trim() === sigUrl
+    );
+    if (alreadyInHistory) return;
+
+    const sigFingerprint = `${resolvedUid || resolvedEmail || roleKey}|${sigUrl.length}|${sigUrl.slice(-24)}`;
+    if (reconciledActiveHistKeys.has(sigFingerprint)) return;
+    reconciledActiveHistKeys.add(sigFingerprint);
+
+    // Archive any older Active history entry for the same user/role
+    history.forEach((h) => {
+      if (!h || h.status !== 'Active') return;
+      const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+      const sameUser =
+        (resolvedUid && h.ownerUid && String(h.ownerUid) === String(resolvedUid)) ||
+        (resolvedEmail && hEmail && hEmail === resolvedEmail) ||
+        (!hEmail && !resolvedUid && String(h.roleKey || '').toLowerCase() === String(roleKey).toLowerCase());
+      if (sameUser) h.status = 'Archived';
+    });
+
+    const syncedEntry = {
+      id: Date.now() + 10 + idx,
+      ownerUid: resolvedUid || undefined,
+      email: resolvedEmail || undefined,
+      ownerEmail: resolvedEmail || undefined,
+      roleKey,
+      approverName: p.fullName || matchedU?.full_name || roleKey,
+      role: p.role || matchedU?.role || roleKey,
+      department: p.department || matchedU?.department || 'LEYECO III',
+      signatureDataUrl: sigUrl,
+      status: 'Active',
+      reason: 'Active Registered Official Signature',
+      timestamp: p.registeredAt || Store.formatNow?.() || new Date().toLocaleString(),
+    };
+    history.unshift(syncedEntry);
+    localHistoryChanged = true;
+
+    if (isCloudReady) {
+      if (typeof sdk.archiveUserSignatureHistory === 'function') {
+        sdk.archiveUserSignatureHistory({
+          ownerUid: resolvedUid,
+          roleKey,
+          keepNumericId: syncedEntry.id,
+        }).catch(() => {});
+      }
+      if (typeof sdk.createSignatureHistory === 'function') {
+        sdk.createSignatureHistory(syncedEntry).catch(() => {});
+      }
+    }
+    fetch('/api/db/workflow/sync', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+      body: JSON.stringify({
+        action: 'signature_history_reconciled',
+        sigHistoryEntry: syncedEntry,
+      }),
+    }).catch(() => {});
+  });
+
+  if (localHistoryChanged) {
+    try {
+      localStorage.setItem('leyeco_sig_history_v1', JSON.stringify(history));
+    } catch (_e) {
+      // ignore storage quota errors
+    }
+    updateSignatureRegistryStats();
+    if (currentAdminView === 'sig-requests' || currentAdminView === 'sig-specimens' || currentAdminView === 'sig-history') {
+      renderSignatureRegistry();
+    }
+  }
 }
 
 function connectAdminLiveEvents() {
@@ -1221,6 +1975,28 @@ window.addEventListener('leyeco:users-live-changed', () => {
   scheduleLiveUsersReload('');
 });
 
+window.addEventListener('leyeco:login-history-live-changed', (ev) => {
+  const incomingList = Array.isArray(ev?.detail?.history) ? ev.detail.history : [];
+  if (!incomingList.length) return;
+  const merged = [];
+  const seen = new Set();
+  const pushUnique = (lh) => {
+    if (!lh || (!lh.email && !lh.full_name)) return;
+    const k = `${String(lh.email || '').trim().toLowerCase()}|${String(lh.timestamp || '').trim()}|${String(lh.method || '').trim()}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    merged.push(lh);
+  };
+  incomingList.forEach(pushUnique);
+  (Array.isArray(allLoginHistory) ? allLoginHistory : []).forEach(pushUnique);
+  merged.sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+  allLoginHistory = merged.slice(0, 300);
+  renderLoginHistory();
+  if (currentAdminView === 'history') {
+    renderSignatureRegistry();
+  }
+});
+
 async function silentRefreshUsers() {
   if (document.hidden) return;
   const active = document.activeElement;
@@ -1242,7 +2018,7 @@ async function silentRefreshUsers() {
     syncPendingCloudUsers(allUsers);
     if (currentAdminView === 'approvals' || currentAdminView === 'active-users') {
       renderTables();
-    } else if (currentAdminView === 'login-history') {
+    } else if (currentAdminView === 'history') {
       await loadLoginHistory();
     } else {
       renderStats(allUsers);
@@ -1265,6 +2041,8 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 updateSignatureRegistryStats();
+loadLoginHistory();
+syncPendingCloudSigReviews();
 renderAdminPipeline();
 switchAdminView('approvals');
 const pendingAdminNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
@@ -1275,7 +2053,7 @@ if (window.LeyecoRequisitionStore?.subscribeToStorage) {
     updateSignatureRegistryStats();
     renderAdminPipeline();
     syncPendingCloudSigReviews();
-    if (currentAdminView === 'sig-requests' || currentAdminView === 'sig-specimens' || currentAdminView === 'sig-history') {
+    if (currentAdminView === 'sig-requests' || currentAdminView === 'history') {
       renderSignatureRegistry();
     }
   });

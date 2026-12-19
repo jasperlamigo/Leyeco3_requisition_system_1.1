@@ -97,6 +97,8 @@
   let liveSignPad = null;
   let poInlineSignPad = null;
   let approverReqSigPad = null;
+  let isSigningPo = false;
+  let pendingCancelReqId = null;
 
   function escapeHtml(value) {
     return String(value ?? '')
@@ -143,15 +145,27 @@
   }
 
   function resolveCurrentSignerName() {
-    try {
-      const u = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-      if (u && (u.full_name || u.name)) {
-        return String(u.full_name || u.name).trim();
-      }
-    } catch (e) {
-      // ignore storage errors
-    }
-    return document.body?.dataset?.userName || document.body?.dataset?.userRole || 'BAC Secretary';
+    const u = resolveCurrentUserObj();
+    const sigState = Store.getCurrentUserSignatureState?.();
+    const candidate = String(
+      sigState?.fullName ||
+        u.full_name ||
+        u.name ||
+        document.body?.dataset?.userName ||
+        document.body?.dataset?.userRole ||
+        'BAC Secretary'
+    ).trim();
+    return candidate || 'BAC Secretary';
+  }
+
+  function resolveCurrentSignerRoleLabel() {
+    const u = resolveCurrentUserObj();
+    const primary = String(u.role || '').trim();
+    const secondary = String(u.secondary_role || u.secondaryRole || '').trim();
+    const isBac = (r) => /bac|canvas/i.test(r);
+    if (isBac(primary)) return primary;
+    if (isBac(secondary)) return secondary;
+    return primary || document.body?.dataset?.userRole || 'BAC Secretary';
   }
 
   function isPoInlineFocused() {
@@ -173,15 +187,15 @@
 
   function updateCanvassBadgesAndHistory(reqs) {
     const list = Array.isArray(reqs) ? reqs : Store.getRequisitions();
-    const pos = Store.getPurchaseOrders();
     let pendingCount = 0;
     const signedRows = [];
 
     list.forEach((r) => {
-      const po = pos[r.rf_control_no];
-      if (po && po.preparedBySignature) {
-        signedRows.push({ req: r, po });
-      } else {
+      const po = Store.buildMergedCanvassPo(r);
+      const prep = po?.poSignatories?.prepared_by;
+      if (po && prep?.signature_data_url) {
+        signedRows.push({ req: r, po, prep });
+      } else if (r.status !== 'Cancelled') {
         pendingCount += 1;
       }
     });
@@ -195,13 +209,13 @@
           '<tr><td colspan="7" class="muted-text" style="text-align:center;padding:18px;">No signed Purchase Orders yet.</td></tr>';
       } else {
         canvassHistoryTableBody.innerHTML = signedRows
-          .map(({ req, po }) => {
-            const poNo = escapeHtml(po.poNumber || '—');
+          .map(({ req, po, prep }) => {
+            const poNo = escapeHtml(po.poNo || '—');
             const rfNo = escapeHtml(req.rf_control_no);
             const reqBy = `${escapeHtml(req.requestor || '—')} <span class="muted-text">(${escapeHtml(req.department || '')})</span>`;
             const supplier = escapeHtml(po.supplier || '—');
             const total = formatPeso(po.grandTotal || 0);
-            const signedBy = `${escapeHtml(po.preparedByName || 'BAC Secretary')}${po.preparedBySignedAt ? `<br><span class="muted-text" style="font-size:0.78rem;">${escapeHtml(po.preparedBySignedAt)}</span>` : ''}`;
+            const signedBy = `${escapeHtml(prep?.name || 'BAC Secretary')}${prep?.signed_at ? `<br><span class="muted-text" style="font-size:0.78rem;">${escapeHtml(prep.signed_at)}</span>` : ''}`;
             return `<tr>
               <td><strong>${poNo}</strong></td>
               <td>${rfNo}</td>
@@ -216,7 +230,7 @@
         canvassHistoryTableBody.querySelectorAll('.open-canvass-history-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
             selectedReqNo = btn.dataset.rf || null;
-            renderAll();
+            renderWorkspace();
             switchView('form');
           });
         });
@@ -365,11 +379,25 @@
   }
 
   function resolveCurrentUserObj() {
+    let primary = null;
+    let fbSession = null;
     try {
-      const u = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-      if (u && typeof u === 'object') return u;
+      primary = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
     } catch (e) {
-      // ignore
+      primary = null;
+    }
+    try {
+      fbSession = JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
+    } catch (e) {
+      fbSession = null;
+    }
+    const merged = Object.assign(
+      {},
+      fbSession && typeof fbSession === 'object' ? fbSession : {},
+      primary && typeof primary === 'object' ? primary : {}
+    );
+    if (merged.full_name || merged.name || merged.email || merged.uid || merged.role) {
+      return merged;
     }
     return {
       full_name: document.body?.dataset?.userName || '',
@@ -387,6 +415,36 @@
     return primary;
   }
 
+  function selectDepartmentOption(selectEl, deptValue) {
+    if (!selectEl) return;
+    const dept = String(deptValue || '').trim();
+    if (!dept) {
+      selectEl.value = '';
+      return;
+    }
+    const options = Array.from(selectEl.options || []);
+    const lowerDept = dept.toLowerCase();
+    const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
+    let match =
+      options.find((o) => o.value === dept) ||
+      options.find((o) => o.value.toLowerCase() === lowerDept) ||
+      options.find((o) => o.value.toLowerCase().startsWith(lowerDept)) ||
+      (deptCode
+        ? options.find((o) => {
+            const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
+            return optCode && optCode === deptCode;
+          })
+        : null);
+    if (!match) {
+      const opt = document.createElement('option');
+      opt.value = dept;
+      opt.textContent = dept;
+      selectEl.appendChild(opt);
+      match = opt;
+    }
+    selectEl.value = match.value;
+  }
+
   function loadCreateIdentityFields(forceUpdate = false) {
     const u = resolveCurrentUserObj();
     const fullName = String(u.full_name || u.name || 'Canvasing Staff').trim();
@@ -399,26 +457,7 @@
       approverReqRole.value = roleLabel;
     }
     if (approverReqDept && (forceUpdate || !approverReqDept.value) && dept) {
-      const options = Array.from(approverReqDept.options || []);
-      const lowerDept = dept.toLowerCase();
-      const deptCode = dept.split(/[\s(]/)[0].trim().toLowerCase();
-      let match =
-        options.find((o) => o.value === dept) ||
-        options.find((o) => o.value.toLowerCase() === lowerDept) ||
-        (deptCode
-          ? options.find((o) => {
-              const optCode = o.value.split(/[\s(]/)[0].trim().toLowerCase();
-              return optCode && optCode === deptCode;
-            })
-          : null);
-      if (!match) {
-        const opt = document.createElement('option');
-        opt.value = dept;
-        opt.textContent = dept;
-        approverReqDept.appendChild(opt);
-        match = opt;
-      }
-      approverReqDept.value = match.value;
+      selectDepartmentOption(approverReqDept, dept);
     }
     updateCreateLiveSigPreview();
   }
@@ -482,7 +521,7 @@
         ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'touchend'].forEach((evt) => {
           approverReqSigCanvas.addEventListener(evt, schedule, { passive: true });
         });
-      } else {
+      } else if (approverReqSigPad.isEmpty() || approverReqSigCanvas.width === 0) {
         approverReqSigPad.resize();
       }
       updateCreateLiveSigPreview();
@@ -516,6 +555,18 @@
   function isOwnSubmission(req) {
     if (!req) return false;
     const u = resolveCurrentUserObj();
+    const authUid = String(window.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || u.uid || '').trim();
+    const reqOwnerUid = String(req.ownerUid || '').trim();
+    if (authUid && reqOwnerUid) return authUid === reqOwnerUid;
+
+    const myEmail = String(u.email || '').trim().toLowerCase();
+    const reqEmail = String(req.requestor_email || '').trim().toLowerCase();
+    if (myEmail && reqEmail) return myEmail === reqEmail;
+
+    if (u.id != null && req.created_by_id != null && String(u.id) === String(req.created_by_id)) {
+      return true;
+    }
+
     const myName = String(u.full_name || u.name || '').trim().toLowerCase();
     const myRole = String(u.role || 'Canvasing').trim().toLowerCase();
     const subRole = String(req.submitted_by_role || '').trim().toLowerCase();
@@ -539,7 +590,7 @@
 
   function startOwnEditReq(reqId) {
     const req = Store.getRequisitionById(reqId);
-    if (!req) return;
+    if (!req || (req.status !== 'Returned' && req.status !== 'Disapproved')) return;
     editingOwnReqId = req.id;
     switchView('create');
 
@@ -547,7 +598,7 @@
     if (approverReqRole) {
       approverReqRole.value = req.requestor_role || req.submitted_by_role || formatCanvassRoleSummary(resolveCurrentUserObj());
     }
-    if (approverReqDept) approverReqDept.value = req.department || '';
+    selectDepartmentOption(approverReqDept, req.department || '');
     if (approverReqPurpose) approverReqPurpose.value = req.purpose || '';
 
     if (approverItemsBody) {
@@ -629,7 +680,7 @@
         const sigs = Object.values(req.signatories || {}).filter((s) => s && s.signature_data_url).length;
         const bucket = classifyOwnBucket(req);
         const badgeCls = bucket === 'approved' ? 'success' : bucket === 'returned' ? 'danger' : 'warn';
-        const canResubmit = req.status === 'Returned' || req.status === 'Disapproved' || req.status === 'Cancelled';
+        const canResubmit = req.status === 'Returned' || req.status === 'Disapproved';
         const canCancel = req.status === 'Pending Approval' || req.status === 'Returned' || req.status === 'Disapproved';
 
         return `
@@ -1091,21 +1142,65 @@
 
     const cancelBtn = e.target.closest('[data-cancel-own-req-id]');
     if (cancelBtn) {
-      const targetId = Number(cancelBtn.getAttribute('data-cancel-own-req-id'));
+      openBacCancelModal(Number(cancelBtn.getAttribute('data-cancel-own-req-id')));
+    }
+  });
+
+  function ensureBacCancelModal() {
+    let modal = document.getElementById('bacCancelReqModal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'bacCancelReqModal';
+    modal.className = 'modal-backdrop hidden';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:440px;">
+        <div class="modal-head">
+          <h3 style="margin:0;">Withdraw Requisition</h3>
+        </div>
+        <div class="modal-body" style="padding:1rem 1.25rem;">
+          <p id="bacCancelReqText" style="margin:0 0 1rem;line-height:1.5;">Are you sure you want to withdraw this requisition? Cancelled requisitions cannot be resubmitted.</p>
+          <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+            <button type="button" id="bacCancelReqDismissBtn" class="btn btn-outline">Keep Request</button>
+            <button type="button" id="bacCancelReqConfirmBtn" class="btn btn-danger">Confirm Withdraw</button>
+          </div>
+        </div>
+      </div>`;
+    document.body.appendChild(modal);
+    const close = () => closeBacCancelModal();
+    modal.querySelector('#bacCancelReqDismissBtn')?.addEventListener('click', close);
+    bindSafeBackdropClose(modal, close);
+    modal.querySelector('#bacCancelReqConfirmBtn')?.addEventListener('click', () => {
+      if (!pendingCancelReqId) return;
+      const targetId = pendingCancelReqId;
+      closeBacCancelModal();
       const cancelled = Store.cancelRequisition?.({
         reqId: targetId,
         remarks: 'Withdrawn / cancelled by requestor via Canvasing Portal.',
       });
       if (cancelled) {
         renderWorkspace();
+        showBanner(canvassMessage, `${cancelled.rf_control_no} has been withdrawn and cancelled.`);
       }
-    }
-  });
+    });
+    return modal;
+  }
 
-  window.addEventListener('leyeco:user-updated', () => {
-    loadCreateIdentityFields();
-    renderOwnRequisitionTracker();
-  });
+  function openBacCancelModal(reqId) {
+    const req = Store.getRequisitionById(reqId);
+    if (!req) return;
+    pendingCancelReqId = req.id;
+    const modal = ensureBacCancelModal();
+    const textEl = modal.querySelector('#bacCancelReqText');
+    if (textEl) {
+      textEl.textContent = `Withdraw ${req.rf_control_no}? This marks the requisition as Cancelled and removes it from the approval queue.`;
+    }
+    modal.classList.remove('hidden');
+  }
+
+  function closeBacCancelModal() {
+    pendingCancelReqId = null;
+    document.getElementById('bacCancelReqModal')?.classList.add('hidden');
+  }
 
   // Inspect FM-PUR-05 Modal
   function closeFmModal() {
@@ -1195,39 +1290,47 @@
   bindSafeBackdropClose(liveSignModal, closeLiveSigModal);
 
   confirmLiveSigBtn?.addEventListener('click', async () => {
+    if (isSigningPo) return;
     if (!selectedReqNo) return;
     if (!liveSignPad || liveSignPad.isEmpty()) {
       showBanner(liveSignMessage, 'Please draw your signature before confirming.', true);
       return;
     }
 
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(liveSignPad, {
-        lockKey: 'canvass_modal_sign',
-        buttonEl: confirmLiveSigBtn,
-        onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
-      }))
-    ) {
-      return;
+    isSigningPo = true;
+    confirmLiveSigBtn.disabled = true;
+    try {
+      if (
+        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+        !(await Store.verifyPadSignatureMatch(liveSignPad, {
+          lockKey: 'canvass_modal_sign',
+          buttonEl: confirmLiveSigBtn,
+          onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
+        }))
+      ) {
+        return;
+      }
+      const signerName = resolveCurrentSignerName();
+      const signatureDataUrl = liveSignPad.toDataURL();
+      const signedAt = Store.formatNow();
+      Store.saveCanvassPoDraft(selectedReqNo, {
+        preparedByName: signerName,
+        preparedBySignature: signatureDataUrl,
+        preparedBySignedAt: signedAt,
+      });
+      Store.notifyRequestorBacSigned?.({
+        rfControlNo: selectedReqNo,
+        signerName,
+        signerRole: resolveCurrentSignerRoleLabel(),
+        formLabel: 'Purchase Order (Canvassing)',
+      });
+      closeLiveSigModal();
+      renderWorkspace();
+      flashPoSavedIndicator();
+    } finally {
+      isSigningPo = false;
+      confirmLiveSigBtn.disabled = false;
     }
-    const signerName = resolveCurrentSignerName();
-    const signatureDataUrl = liveSignPad.toDataURL();
-    const signedAt = Store.formatNow();
-    Store.saveCanvassPoDraft(selectedReqNo, {
-      preparedByName: signerName,
-      preparedBySignature: signatureDataUrl,
-      preparedBySignedAt: signedAt,
-    });
-    Store.notifyRequestorBacSigned?.({
-      rfControlNo: selectedReqNo,
-      signerName,
-      signerRole: resolveCurrentSignerRoleLabel(),
-      formLabel: 'Purchase Order (Canvassing)',
-    });
-    closeLiveSigModal();
-    renderWorkspace();
-    flashPoSavedIndicator();
   });
 
   function updatePoInlineSigPreview() {
@@ -1261,14 +1364,26 @@
       ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'touchend'].forEach((evt) => {
         poInlineSignCanvas.addEventListener(evt, schedule, { passive: true });
       });
-    } else {
+    } else if (poInlineSignPad.isEmpty() || poInlineSignCanvas.width === 0) {
       poInlineSignPad.resize();
     }
     updatePoInlineSigPreview();
   }
 
   window.addEventListener('resize', () => {
-    poInlineSignPad?.resize();
+    if (poInlineSignPad?.isEmpty()) poInlineSignPad.resize();
+    if (approverReqSigPad?.isEmpty()) approverReqSigPad.resize();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!document.getElementById('bacCancelReqModal')?.classList.contains('hidden')) {
+      closeBacCancelModal();
+    } else if (liveSignModal && !liveSignModal.classList.contains('hidden')) {
+      closeLiveSigModal();
+    } else if (fmPreviewModal && !fmPreviewModal.classList.contains('hidden')) {
+      closeFmModal();
+    }
   });
 
   clearPoInlineSignBtn?.addEventListener('click', () => {
@@ -1278,6 +1393,7 @@
   });
 
   submitPoInlineSignBtn?.addEventListener('click', async () => {
+    if (isSigningPo) return;
     hideBanner(poInlineSigBanner);
     if (
       window.LeyecoUserPopover?.requireSignatureSecurity &&
@@ -1291,34 +1407,41 @@
       return;
     }
 
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(poInlineSignPad, {
-        lockKey: 'canvass_inline_sign',
-        buttonEl: submitPoInlineSignBtn,
-        onMismatch: (msg) => showBanner(poInlineSigBanner, msg, true),
-      }))
-    ) {
-      return;
+    isSigningPo = true;
+    submitPoInlineSignBtn.disabled = true;
+    try {
+      if (
+        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
+        !(await Store.verifyPadSignatureMatch(poInlineSignPad, {
+          lockKey: 'canvass_inline_sign',
+          buttonEl: submitPoInlineSignBtn,
+          onMismatch: (msg) => showBanner(poInlineSigBanner, msg, true),
+        }))
+      ) {
+        return;
+      }
+      const signerName = resolveCurrentSignerName();
+      const signatureDataUrl = poInlineSignPad.toDataURL();
+      const signedAt = Store.formatNow();
+      Store.saveCanvassPoDraft(selectedReqNo, {
+        preparedByName: signerName,
+        preparedBySignature: signatureDataUrl,
+        preparedBySignedAt: signedAt,
+      });
+      Store.notifyRequestorBacSigned?.({
+        rfControlNo: selectedReqNo,
+        signerName,
+        signerRole: resolveCurrentSignerRoleLabel(),
+        formLabel: 'Purchase Order (Canvassing)',
+      });
+      poInlineSignPad.clear();
+      renderWorkspace();
+      flashPoSavedIndicator();
+      showBanner(poInlineSigBanner, `Signature submitted for ${signerName}.`);
+    } finally {
+      isSigningPo = false;
+      submitPoInlineSignBtn.disabled = false;
     }
-    const signerName = resolveCurrentSignerName();
-    const signatureDataUrl = poInlineSignPad.toDataURL();
-    const signedAt = Store.formatNow();
-    Store.saveCanvassPoDraft(selectedReqNo, {
-      preparedByName: signerName,
-      preparedBySignature: signatureDataUrl,
-      preparedBySignedAt: signedAt,
-    });
-    Store.notifyRequestorBacSigned?.({
-      rfControlNo: selectedReqNo,
-      signerName,
-      signerRole: resolveCurrentSignerRoleLabel(),
-      formLabel: 'Purchase Order (Canvassing)',
-    });
-    poInlineSignPad.clear();
-    renderWorkspace();
-    flashPoSavedIndicator();
-    showBanner(poInlineSigBanner, `Signature submitted for ${signerName}.`);
   });
 
   // Initial URL query handling (?view=...&ref=...)

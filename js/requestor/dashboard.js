@@ -282,9 +282,14 @@
     });
   }
 
+  let activeSubmittedReqId = null;
+  let activeSubmittedControlNo = null;
+
   function showSubmittedFormView(req, bannerMsg = '') {
     if (!req || !submittedFormSection || !submittedFormContainer) return;
     activeView = 'form';
+    activeSubmittedReqId = req.id;
+    activeSubmittedControlNo = req.rf_control_no || null;
     createRequisitionSection?.classList.add('hidden');
     trackerSection?.classList.add('hidden');
     liveTrackerSection?.classList.add('hidden');
@@ -305,8 +310,16 @@
   }
 
   printSubmittedFormBtn?.addEventListener('click', () => window.print());
-  newReqFromFormBtn?.addEventListener('click', () => setActiveView('create'));
-  backToTrackerBtn?.addEventListener('click', () => setActiveView('pending'));
+  newReqFromFormBtn?.addEventListener('click', () => {
+    activeSubmittedReqId = null;
+    activeSubmittedControlNo = null;
+    setActiveView('create');
+  });
+  backToTrackerBtn?.addEventListener('click', () => {
+    activeSubmittedReqId = null;
+    activeSubmittedControlNo = null;
+    setActiveView('pending');
+  });
 
   function setActiveView(view) {
     activeView = VIEW_META[view] && view !== 'menu' ? view : lastNonMenuView || 'create';
@@ -445,6 +458,10 @@
   function startEditReturnedRequisition(reqId) {
     const req = Store.getRequisitionById(reqId);
     if (!req) return;
+    if (!['Returned', 'Disapproved'].includes(req.status)) {
+      showBanner(reqBanner, `Requisition ${req.rf_control_no} (${req.status}) can no longer be edited or resubmitted.`, true);
+      return;
+    }
 
     editingReqId = req.id;
     setActiveView('create');
@@ -457,7 +474,7 @@
         formatAccountRolesSummary(readSessionUserForForm(), document.body.dataset.userRole || 'Requestor');
     }
     const deptEl = document.getElementById('reqDepartment');
-    if (deptEl) deptEl.value = req.department || '';
+    if (deptEl) applyDepartmentSelectMatch(deptEl, req.department || '', true);
     const purpEl = document.getElementById('reqPurpose');
     if (purpEl) purpEl.value = req.purpose || '';
 
@@ -601,7 +618,7 @@
         const bucketKey = classifyStatus(r.status);
         const pillClass = bucketKey === 'approved' ? 'approved' : bucketKey === 'returned' ? 'returned' : '';
 
-        const canResubmit = r.status === 'Returned' || r.status === 'Disapproved' || r.status === 'Cancelled';
+        const canResubmit = r.status === 'Returned' || r.status === 'Disapproved';
         const canCancel = r.status === 'Pending Approval' || r.status === 'Returned' || r.status === 'Disapproved';
 
         return `
@@ -663,6 +680,57 @@
     fmFormModal?.classList.remove('hidden');
   }
 
+  const cancelReqModal = document.getElementById('cancelReqModal');
+  const cancelReqModalTitle = document.getElementById('cancelReqModalTitle');
+  const cancelReqModalDesc = document.getElementById('cancelReqModalDesc');
+  const cancelReqReasonInput = document.getElementById('cancelReqReasonInput');
+  const closeCancelReqModalBtn = document.getElementById('closeCancelReqModalBtn');
+  const keepReqModalBtn = document.getElementById('keepReqModalBtn');
+  const confirmCancelReqBtn = document.getElementById('confirmCancelReqBtn');
+  let pendingCancelReqId = null;
+
+  function openCancelReqModal(req) {
+    if (!req || !cancelReqModal) return;
+    pendingCancelReqId = req.id;
+    if (cancelReqModalTitle) {
+      cancelReqModalTitle.textContent = `Cancel ${req.rf_control_no}?`;
+    }
+    if (cancelReqModalDesc) {
+      cancelReqModalDesc.textContent = `Cancel requisition ${req.rf_control_no} (${req.purpose || 'Requisition'})? Once cancelled, it is permanently withdrawn and cannot be resubmitted.`;
+    }
+    if (cancelReqReasonInput) {
+      cancelReqReasonInput.value = '';
+    }
+    cancelReqModal.classList.remove('hidden');
+    cancelReqReasonInput?.focus();
+  }
+
+  function closeCancelReqModal() {
+    pendingCancelReqId = null;
+    cancelReqModal?.classList.add('hidden');
+  }
+
+  closeCancelReqModalBtn?.addEventListener('click', closeCancelReqModal);
+  keepReqModalBtn?.addEventListener('click', closeCancelReqModal);
+  cancelReqModal?.addEventListener('click', (e) => {
+    if (e.target === cancelReqModal) closeCancelReqModal();
+  });
+
+  confirmCancelReqBtn?.addEventListener('click', () => {
+    if (!pendingCancelReqId) return;
+    const targetId = pendingCancelReqId;
+    const customRemarks = (cancelReqReasonInput?.value || '').trim();
+    closeCancelReqModal();
+    const cancelled = Store.cancelRequisition({
+      reqId: targetId,
+      remarks: customRemarks || 'Withdrawn / cancelled by requestor via Requestor Portal.',
+    });
+    if (cancelled) {
+      renderRequisitionsTable();
+      showBanner(reqBanner, `Requisition ${cancelled.rf_control_no} has been cancelled and withdrawn.`);
+    }
+  });
+
   document.addEventListener('click', (e) => {
     const editBtn = e.target.closest('[data-edit-req-id]');
     if (editBtn) {
@@ -675,14 +743,7 @@
       const targetId = Number(cancelBtn.dataset.cancelReqId);
       const targetReq = Store.getRequisitionById(targetId);
       if (!targetReq) return;
-      const cancelled = Store.cancelRequisition({
-        reqId: targetId,
-        remarks: 'Withdrawn / cancelled by requestor via Requestor Portal.',
-      });
-      if (cancelled) {
-        renderRequisitionsTable();
-        showBanner(reqBanner, `Requisition ${cancelled.rf_control_no} has been cancelled and withdrawn.`);
-      }
+      openCancelReqModal(targetReq);
       return;
     }
 
@@ -709,9 +770,15 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && fmFormModal && !fmFormModal.classList.contains('hidden')) {
-      fmFormModal.classList.add('hidden');
-      activeModalReqId = null;
+    if (e.key === 'Escape') {
+      if (cancelReqModal && !cancelReqModal.classList.contains('hidden')) {
+        closeCancelReqModal();
+        return;
+      }
+      if (fmFormModal && !fmFormModal.classList.contains('hidden')) {
+        fmFormModal.classList.add('hidden');
+        activeModalReqId = null;
+      }
     }
   });
 
@@ -828,6 +895,15 @@
     renderRequisitionsTable();
     if (activeModalReqId && fmFormModal && !fmFormModal.classList.contains('hidden')) {
       openFmModal(activeModalReqId);
+    }
+    if (activeView === 'form' && (activeSubmittedReqId || activeSubmittedControlNo) && submittedFormContainer && renderForm) {
+      const liveReq =
+        (activeSubmittedReqId && Store.getRequisitionById(activeSubmittedReqId)) ||
+        (activeSubmittedControlNo && Store.getRequisitions().find((r) => r.rf_control_no === activeSubmittedControlNo)) ||
+        null;
+      if (liveReq) {
+        renderForm(submittedFormContainer, liveReq);
+      }
     }
   });
 

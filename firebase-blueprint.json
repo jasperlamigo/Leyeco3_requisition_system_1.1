@@ -83,6 +83,15 @@
             "Auditor",
             "Internal Auditor",
             "General Manager",
+            "Canvasing",
+            "Canvassing",
+            "Canvasser",
+            "BAC Member",
+            "BAC Member 2",
+            "BAC Vice-Chairperson",
+            "BAC Vice -Chairperson",
+            "BAC Chairperson",
+            "BAC Secretary",
             "Admin"
           ],
           "maxLength": 60,
@@ -149,7 +158,11 @@
             "Warehouse Section Head",
             "Budget Officer",
             "Auditor",
-            "General Manager"
+            "General Manager",
+            "BAC Member",
+            "BAC Vice-Chairperson",
+            "BAC Chairperson",
+            "BAC Secretary"
           ],
           "maxLength": 60,
           "description": "Canonical approver stage key."
@@ -649,6 +662,89 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LoginHistoryEvent": {
+      "title": "LoginHistoryEvent",
+      "description": "Immutable cross-device login and signature verification audit event synced online.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric event timestamp identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the signed-in user."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the signed-in user."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified email address of the signed-in user (PII)."
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Primary role label at login time."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Department label at login time."
+        },
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Authentication or verification method label."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Success", "Verified", "Pending"],
+          "maxLength": 24,
+          "description": "Login event outcome status."
+        },
+        "timestamp": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted display timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of login event."
+        }
+      },
+      "required": [
+        "eventId",
+        "numericId",
+        "ownerUid",
+        "fullName",
+        "email",
+        "role",
+        "department",
+        "method",
+        "status",
+        "timestamp",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -679,6 +775,10 @@
     "/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/NotificationItem" },
       "description": "Role- and user-scoped system notifications."
+    },
+    "/login_history/{eventId}": {
+      "schema": { "$ref": "#/entities/LoginHistoryEvent" },
+      "description": "Immutable online login and signature verification audit history restricted to owner or Admin."
     }
   }
 }
