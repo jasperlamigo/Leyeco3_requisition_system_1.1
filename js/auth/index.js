@@ -51,7 +51,19 @@ function syncAuthChristmasDecorations(enabled) {
     }
     document.body.appendChild(snowLayer);
   }
-  if (existingLights) existingLights.remove();
+  const topbar = document.querySelector("header.topbar");
+  if (!existingLights && topbar) {
+    const lightsBar = document.createElement("div");
+    lightsBar.id = "leyecoChristmasLights";
+    lightsBar.className = "christmas-lights-bar no-print";
+    lightsBar.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 18; i++) {
+      const bulb = document.createElement("span");
+      bulb.className = "xmas-bulb";
+      lightsBar.appendChild(bulb);
+    }
+    topbar.appendChild(lightsBar);
+  }
 }
 
 function applyTheme(theme) {
@@ -492,6 +504,13 @@ if (loginForm) {
   });
 }
 
+if (window.location.protocol === "file:") {
+  showAuthMessage(
+    "This app cannot run directly from a local file. Please open the live web link in Chrome/Edge or run the server (http://localhost:3000).",
+    true
+  );
+}
+
 let googleTokenClient = null;
 let activeGoogleBtn = null;
 
@@ -504,86 +523,118 @@ function setGoogleButtonBusy(btn, busy) {
   }
 }
 
+async function waitForFirebaseSdk(timeoutMs = 6000) {
+  if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function") {
+    return window.LeyecoFirebaseSDK;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function") {
+      return window.LeyecoFirebaseSDK;
+    }
+  }
+  return window.LeyecoFirebaseSDK || null;
+}
+
+function handleGoogleSignInOutcome(res) {
+  if (res && res.ok && res.user) {
+    completeLogin(
+      Object.assign({}, res.user, {
+        provider: "Google",
+        authSource: "firebase",
+        redirect: res.redirect,
+      })
+    );
+    return;
+  }
+  if (res?.redirecting) {
+    return;
+  }
+  if (res?.notRegistered) {
+    showAuthMessage(
+      res.error || "Di ka pa nakapag-create ng account. Please register in Create Account first before signing in with Google.",
+      true
+    );
+    const regNameEl = document.getElementById("regName");
+    const regEmailEl = document.getElementById("regEmail");
+    if (regNameEl && res.displayName && !regNameEl.value.trim()) {
+      regNameEl.value = res.displayName;
+      regNameEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (regEmailEl && res.email) {
+      regEmailEl.value = res.email;
+      regEmailEl.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (authDualCard) {
+      authDualCard.classList.add("mobile-show-register");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    setTimeout(() => {
+      const focusEl =
+        regNameEl && !regNameEl.value.trim()
+          ? regNameEl
+          : document.getElementById("regDepartment") || regEmailEl;
+      focusEl?.focus?.();
+    }, 120);
+    return;
+  }
+  if (res?.isNewPending && res?.error) {
+    showAuthMessage(res.error, false);
+    return;
+  }
+  if (res?.cancelled) {
+    hideAuthMessage();
+    return;
+  }
+  if (res?.error) {
+    showAuthMessage(res.error, true);
+    return;
+  }
+  hideAuthMessage();
+}
+
 const googleSignInBtn = document.getElementById("googleSignInBtn");
 if (googleSignInBtn) {
   googleSignInBtn.addEventListener("click", async () => {
     hideAuthMessage();
-    const sdk = window.LeyecoFirebaseSDK;
-    if (!sdk || typeof sdk.signInWithGoogle !== "function") {
-      showAuthMessage(
-        "Google Sign-In is still loading or cannot reach Firebase. Please refresh the page and check your internet connection.",
-        true
-      );
-      return;
-    }
     setGoogleButtonBusy(googleSignInBtn, true);
     try {
+      const sdk = await waitForFirebaseSdk(6000);
+      if (!sdk || typeof sdk.signInWithGoogle !== "function") {
+        showAuthMessage(
+          window.location.protocol === "file:"
+            ? "Google Sign-In requires opening the app through its web link (not a local HTML file)."
+            : "Google Sign-In service is still loading or blocked by your browser. Please check your internet connection, disable strict tracker blockers, or sign in with your email and password.",
+          true
+        );
+        return;
+      }
       const res = await sdk.signInWithGoogle();
-      if (res && res.ok && res.user) {
-        completeLogin(
-          Object.assign({}, res.user, {
-            provider: "Google",
-            authSource: "firebase",
-            redirect: res.redirect,
-          })
-        );
-      } else if (res?.notRegistered) {
-        showAuthMessage(
-          res.error || "Di ka pa nakapag-create ng account. Please register in Create Account first before signing in with Google.",
-          true
-        );
-        const regNameEl = document.getElementById("regName");
-        const regEmailEl = document.getElementById("regEmail");
-        if (regNameEl && res.displayName && !regNameEl.value.trim()) {
-          regNameEl.value = res.displayName;
-          regNameEl.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-        if (regEmailEl && res.email) {
-          regEmailEl.value = res.email;
-          regEmailEl.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-        if (authDualCard && window.innerWidth <= 900) {
-          authDualCard.classList.add("mobile-show-register");
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
-        setTimeout(() => {
-          const focusEl =
-            regNameEl && !regNameEl.value.trim()
-              ? regNameEl
-              : document.getElementById("regDepartment") || regEmailEl;
-          focusEl?.focus?.();
-        }, 120);
-      } else if (res?.isNewPending && res?.error) {
-        showAuthMessage(res.error, false);
-      } else if (res?.error) {
-        showAuthMessage(res.error, true);
-      } else {
-        hideAuthMessage();
-      }
+      handleGoogleSignInOutcome(res);
     } catch (err) {
-      const code = String(err?.code || "");
-      if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
-        hideAuthMessage();
-      } else if (code === "auth/unauthorized-domain") {
-        showAuthMessage(
-          `Domain "${window.location.hostname}" is not authorized in Firebase Authentication. Add "${window.location.hostname}" in Firebase Console → Authentication → Settings → Authorized domains.`,
-          true
-        );
-      } else if (code === "auth/popup-blocked") {
-        showAuthMessage(
-          "Google Sign-In popup was blocked by your browser. Please allow popups for localhost and try again.",
-          true
-        );
-      } else {
-        showAuthMessage(
-          err?.message || "Google Sign-In failed. Check your browser console or Firebase Console settings.",
-          true
-        );
-      }
+      showAuthMessage(
+        err?.message || "Unable to complete Google Sign-In. Please allow popups or sign in with your email and password.",
+        true
+      );
     } finally {
       setGoogleButtonBusy(googleSignInBtn, false);
     }
   });
+
+  // Complete Google redirect flow if popup was blocked on desktop/laptop and redirected
+  (async () => {
+    try {
+      const sdk = await waitForFirebaseSdk(6000);
+      if (!sdk || typeof sdk.consumeGoogleRedirectResult !== "function") return;
+      const redirectRes = await sdk.consumeGoogleRedirectResult();
+      if (redirectRes) {
+        handleGoogleSignInOutcome(redirectRes);
+      }
+    } catch (err) {
+      // Ignore redirect probe errors on normal loads
+    }
+  })();
 }
 
 document.querySelectorAll('.social-btn[data-provider="Google"]').forEach((btn) => {

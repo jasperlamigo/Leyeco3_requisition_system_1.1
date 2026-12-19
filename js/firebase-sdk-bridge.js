@@ -9,6 +9,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   reauthenticateWithPopup,
   deleteUser,
   signOut,
@@ -450,13 +452,95 @@ async function seedDefaultApproverProfilesIfEmpty() {
   return;
 }
 
+function mapGoogleAuthError(err) {
+  const code = String(err?.code || '').trim();
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return { ok: false, cancelled: true };
+  }
+  if (code === 'auth/popup-blocked') {
+    return {
+      ok: false,
+      error: 'Google Sign-In popup was blocked by your browser. Please allow popups for this site or sign in using your email and password.',
+    };
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = window.location.hostname || 'this address';
+    return {
+      ok: false,
+      error: `Google Sign-In is not authorized for "${host}". Please open the official app web link or sign in with your email and password.`,
+    };
+  }
+  if (code === 'auth/network-request-failed') {
+    return {
+      ok: false,
+      error: 'Network error while connecting to Google. Please check your internet connection and try again.',
+    };
+  }
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      ok: false,
+      error: 'Google Sign-In is not supported in this browser mode (e.g. strict privacy/file mode). Please open the web link in Chrome or Edge.',
+    };
+  }
+  return {
+    ok: false,
+    error: err?.message ? `Google Sign-In failed: ${err.message}` : 'Unable to complete Google Sign-In. Please try again.',
+  };
+}
+
 async function signInWithGoogle() {
   await readyPromise;
+  if (!auth || !db) {
+    return {
+      ok: false,
+      error: 'Firebase authentication failed to initialize. Please refresh the page or check your internet connection.',
+    };
+  }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  const result = await signInWithPopup(auth, provider);
-  const fbUser = result.user;
+  let result = null;
+  try {
+    result = await signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = String(err?.code || '').trim();
+    const isTopWindow = (() => {
+      try {
+        return window.self === window.top;
+      } catch {
+        return false;
+      }
+    })();
+    if (
+      isTopWindow &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return { ok: false, redirecting: true };
+      } catch (redirErr) {
+        return mapGoogleAuthError(redirErr);
+      }
+    }
+    return mapGoogleAuthError(err);
+  }
+
+  return await finalizeGoogleSignIn(result?.user);
+}
+
+async function consumeGoogleRedirectResult() {
+  await readyPromise;
+  if (!auth || !db) return null;
+  try {
+    const result = await getRedirectResult(auth);
+    if (!result || !result.user) return null;
+    return await finalizeGoogleSignIn(result.user);
+  } catch (err) {
+    return mapGoogleAuthError(err);
+  }
+}
+
+async function finalizeGoogleSignIn(fbUser) {
   if (!fbUser || !fbUser.email) {
     return { ok: false, error: 'Google account did not return an email address.' };
   }
@@ -2240,6 +2324,7 @@ window.LeyecoFirebaseSDK = {
   isSignedIn: isSignedInVerified,
   getAuthUser: () => currentAuthUser,
   signInWithGoogle,
+  consumeGoogleRedirectResult,
   signOutFirebase,
   fetchCurrentUserProfile,
   fetchAllUsers,

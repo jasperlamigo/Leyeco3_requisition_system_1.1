@@ -130,7 +130,10 @@ function extractForwardedHosts(req) {
   const hosts = new Set();
   const addHost = (raw) => {
     const cleaned = String(raw || '').trim().replace(/^["']|["']$/g, '').toLowerCase();
-    if (cleaned) hosts.add(cleaned);
+    if (!cleaned) return;
+    hosts.add(cleaned);
+    if (cleaned.endsWith(':443')) hosts.add(cleaned.slice(0, -4));
+    if (cleaned.endsWith(':80')) hosts.add(cleaned.slice(0, -3));
   };
   String(req.headers['x-forwarded-host'] || '')
     .split(',')
