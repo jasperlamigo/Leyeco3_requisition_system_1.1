@@ -888,6 +888,57 @@ body::before {
   display: none;
 }
 
+.history-pane-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+button.history-eye-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.34));
+  background: var(--surface-muted, rgba(148, 163, 184, 0.1));
+  color: var(--text-muted, #64748b);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+button.history-eye-toggle-btn:hover {
+  color: var(--text-main, #0f172a);
+  border-color: var(--primary, #0284c7);
+}
+
+button.history-eye-toggle-btn.is-showing {
+  background: rgba(2, 132, 199, 0.14);
+  border-color: rgba(2, 132, 199, 0.42);
+  color: #0284c7;
+}
+
+[data-theme="dark"] button.history-eye-toggle-btn {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(148, 163, 184, 0.25);
+  color: #94a3b8;
+}
+
+[data-theme="dark"] button.history-eye-toggle-btn:hover {
+  color: #f8fafc;
+  border-color: #38bdf8;
+}
+
+[data-theme="dark"] button.history-eye-toggle-btn.is-showing {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
 .sig-status-stack {
   display: inline-flex;
   flex-direction: column;

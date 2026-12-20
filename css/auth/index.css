@@ -1274,11 +1274,11 @@ body {
 
 .auth-theme-fab {
   position: fixed;
-  top: 0.9rem;
-  right: 0.9rem;
+  top: calc(env(safe-area-inset-top, 0px) + 0.9rem);
+  right: calc(env(safe-area-inset-right, 0px) + 0.9rem);
   z-index: 40;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -1301,18 +1301,20 @@ body {
 }
 
 .auth-form-area button.reg-google-verify-btn {
-  width: 100%;
-  min-height: 36px !important;
-  height: 36px;
-  padding: 0 0.85rem;
+  width: 100% !important;
+  min-height: 38px !important;
+  height: 38px !important;
+  padding: 0 0.85rem !important;
   margin: 0 !important;
-  border-radius: 10px;
-  font-size: 0.8rem;
+  border-radius: 10px !important;
+  font-size: 0.82rem !important;
   font-weight: 700;
+  line-height: 1.25;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
+  box-sizing: border-box;
 }
 
 .auth-form-area button.reg-google-verify-btn.is-verified {
@@ -1328,16 +1330,202 @@ body {
 
 @media (max-width: 600px) {
   .auth-theme-fab {
-    top: 0.65rem;
-    right: 0.65rem;
-    width: 34px;
-    height: 34px;
+    top: calc(env(safe-area-inset-top, 0px) + 0.65rem);
+    right: calc(env(safe-area-inset-right, 0px) + 0.65rem);
+    width: 44px;
+    height: 44px;
   }
 
   .auth-form-area button.reg-google-verify-btn {
     min-height: 32px !important;
-    height: 32px;
-    font-size: 0.74rem;
-    border-radius: 9px;
+    height: 32px !important;
+    padding: 0 0.72rem !important;
+    font-size: 0.76rem !important;
+    border-radius: 9px !important;
   }
+}
+
+/* Optional Password Indicator for Google-Verified Registration */
+.reg-pass-opt-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #059669;
+  margin-left: 0.25rem;
+}
+
+[data-theme="dark"] .reg-pass-opt-tag {
+  color: #34d399;
+}
+
+.reg-pass-opt-hint {
+  display: block;
+  margin-top: -0.35rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  color: #047857;
+  background: rgba(16, 185, 129, 0.09);
+  border: 1px solid rgba(16, 185, 129, 0.25);
+  border-radius: 10px;
+  padding: 0.45rem 0.65rem;
+}
+
+[data-theme="dark"] .reg-pass-opt-hint {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+/* Dedicated Pending Admin Approval Notice Screen */
+.auth-card.show-pending-approval {
+  grid-template-columns: 1fr !important;
+  max-width: 520px;
+  margin: 0 auto;
+  border-top-color: #d97706 !important;
+  border-bottom-color: #fcd34d !important;
+}
+
+[data-theme="dark"] .auth-card.show-pending-approval {
+  border-top-color: #f59e0b !important;
+  border-bottom-color: #92400e !important;
+}
+
+.auth-card.show-pending-approval > .auth-form-area:not(.pending-approval-panel) {
+  display: none !important;
+}
+
+.pending-approval-panel {
+  align-items: center;
+  text-align: center;
+  gap: 0.85rem;
+  padding: 2.2rem 2rem;
+}
+
+.pending-approval-emblem {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(217, 119, 6, 0.28));
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  box-shadow: 0 10px 22px rgba(217, 119, 6, 0.18);
+}
+
+[data-theme="dark"] .pending-approval-emblem {
+  color: #fbbf24;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(180, 83, 9, 0.32));
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.pending-approval-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(217, 119, 6, 0.32);
+}
+
+[data-theme="dark"] .pending-approval-badge {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.pending-approval-title {
+  margin: 0;
+  font-size: 1.38rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.pending-approval-subtitle {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+  max-width: 420px;
+}
+
+.pending-approval-details {
+  width: 100%;
+  background: var(--surface-solid);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  text-align: left;
+}
+
+.pending-detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+  padding-bottom: 0.42rem;
+  border-bottom: 1px dashed var(--border);
+}
+
+.pending-detail-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.pending-detail-label {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.pending-detail-row strong {
+  color: var(--text);
+  font-weight: 700;
+  text-align: right;
+  word-break: break-word;
+}
+
+.pending-status-text {
+  color: #d97706 !important;
+}
+
+[data-theme="dark"] .pending-status-text {
+  color: #fbbf24 !important;
+}
+
+.pending-approval-note {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.pending-approval-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+}
+
+.pending-recheck-btn,
+.pending-back-btn {
+  width: 100%;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 0.88rem;
 }

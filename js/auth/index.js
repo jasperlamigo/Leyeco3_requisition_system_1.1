@@ -128,13 +128,81 @@ document.querySelectorAll(".toggle-pass").forEach((btn) => {
 // Mobile Sign In <-> Create Account switcher
 const authDualCard = document.getElementById("authDualCard");
 document.getElementById("mobileShowRegisterBtn")?.addEventListener("click", () => {
+  window.LeyecoPendingApprovalScreen?.hide?.();
   authDualCard?.classList.add("mobile-show-register");
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
 document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () => {
+  window.LeyecoPendingApprovalScreen?.hide?.();
   authDualCard?.classList.remove("mobile-show-register");
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
+
+// Dedicated Pending Admin Approval Notice Screen Controller
+(function initPendingApprovalScreen() {
+  const cardEl = document.getElementById("authDualCard") || document.querySelector(".auth-card");
+  const panelEl = document.getElementById("pendingApprovalPanel");
+  const nameEl = document.getElementById("pendingDetailName");
+  const emailEl = document.getElementById("pendingDetailEmail");
+  const deptEl = document.getElementById("pendingDetailDept");
+  const roleEl = document.getElementById("pendingDetailRole");
+  const statusEl = document.getElementById("pendingDetailStatus");
+  const subtitleEl = document.getElementById("pendingApprovalSubtitle");
+  const backBtn = document.getElementById("pendingBackToLoginBtn");
+  const recheckBtn = document.getElementById("pendingRecheckGoogleBtn");
+
+  function show(info = {}) {
+    if (!panelEl || !cardEl) return false;
+    const fullName = String(info.fullName || info.full_name || "Registered User").trim() || "Registered User";
+    const email = String(info.email || "").trim() || "—";
+    const dept = String(info.department || "").trim() || "Pending Assignment";
+    const primaryRole = String(info.role || "").trim();
+    const secRole = String(info.secondaryRole || info.secondary_role || "").trim();
+    const roleText = primaryRole
+      ? `${primaryRole}${secRole ? " / " + secRole : ""}`
+      : "Pending Admin Assignment";
+    const statusText = String(info.status || "Pending Approval").trim() || "Pending Approval";
+
+    if (nameEl) nameEl.textContent = fullName;
+    if (emailEl) emailEl.textContent = email;
+    if (deptEl) deptEl.textContent = dept;
+    if (roleEl) roleEl.textContent = roleText;
+    if (statusEl) statusEl.textContent = statusText;
+    if (subtitleEl) {
+      subtitleEl.textContent = info.customSubtitle ||
+        "Your account is registered and currently waiting for the System Administrator to review and activate your access.";
+    }
+
+    cardEl.classList.remove("mobile-show-register");
+    cardEl.classList.add("show-pending-approval");
+    panelEl.classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return true;
+  }
+
+  function hide() {
+    if (!panelEl || !cardEl) return;
+    cardEl.classList.remove("show-pending-approval");
+    panelEl.classList.add("hidden");
+  }
+
+  if (backBtn && backBtn.tagName === "BUTTON") {
+    backBtn.addEventListener("click", () => {
+      hide();
+      cardEl?.classList.remove("mobile-show-register");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
+
+  if (recheckBtn) {
+    recheckBtn.addEventListener("click", () => {
+      const gBtn = document.getElementById("googleSignInBtn");
+      if (gBtn) gBtn.click();
+    });
+  }
+
+  window.LeyecoPendingApprovalScreen = { show, hide };
+})();
 
 const authMessage = document.getElementById("authMessage");
 
@@ -310,34 +378,32 @@ function completeLogin(user) {
   try {
     sessionStorage.removeItem("leyeco_sig_verified_session");
     sessionStorage.removeItem("leyeco_session_login_sig_v1");
+    sessionStorage.setItem("leyeco_login_session_id", loginSessionId);
     sessionStorage.setItem("leyeco_sig_gate_pending", loginSessionId);
   } catch (e) {
     // ignore
   }
   try {
-    const avMap = JSON.parse(localStorage.getItem("leyeco_avatars_v1") || "{}");
-    const emailKey = sessionUser.email ? `email:${sessionUser.email.toLowerCase()}` : null;
-    if (sessionUser.avatarDataUrl) {
-      if (emailKey) {
-        avMap[emailKey] = sessionUser.avatarDataUrl;
-      } else if (sessionUser.role) {
-        avMap[`role:${sessionUser.role.toLowerCase()}`] = sessionUser.avatarDataUrl;
-      }
-      localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
-    } else if (sessionUser.avatarDataUrl === null && emailKey && avMap[emailKey]) {
-      delete avMap[emailKey];
-      localStorage.setItem("leyeco_avatars_v1", JSON.stringify(avMap));
-    }
+    localStorage.removeItem("leyeco_avatars_v1");
+    localStorage.removeItem("leyeco_current_user");
+    localStorage.removeItem("leyeco_firebase_session_v1");
   } catch (e) {
     // ignore
   }
   const greetingMode = sessionUser.loginGreetingMode || "none";
-  const persistedSessionUser = Object.assign({}, sessionUser);
-  delete persistedSessionUser.loginGreetingMode;
-  localStorage.setItem("leyeco_current_user", JSON.stringify(persistedSessionUser));
-  localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(persistedSessionUser));
   const displayName = sessionUser.full_name || sessionUser.name || sessionUser.email;
   let targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
+  const primaryRoleNorm = String(sessionUser.role || "").trim().toLowerCase();
+  const secondaryRoleRaw = String(sessionUser.secondary_role || sessionUser.secondaryRole || "").trim();
+  const secondaryRoleNorm = secondaryRoleRaw.toLowerCase();
+  if (
+    (primaryRoleNorm === "requestor" || primaryRoleNorm === "requester") &&
+    secondaryRoleRaw &&
+    secondaryRoleNorm !== "requestor" &&
+    secondaryRoleNorm !== "requester"
+  ) {
+    targetRedirect = getRedirectForRole(secondaryRoleRaw);
+  }
   try {
     const nextRaw = new URLSearchParams(window.location.search || "").get("next") || "";
     const roleLower = String(sessionUser.role || "").trim().toLowerCase();
@@ -459,6 +525,15 @@ if (loginForm) {
           );
           return;
         }
+        if (data?.pendingApproval) {
+          const shown = window.LeyecoPendingApprovalScreen?.show?.(
+            Object.assign({ email }, data.pendingUser || {}, { status: "Pending Approval" })
+          );
+          if (!shown) {
+            showAuthMessage(data.error || "Account status: Pending Approval.", true);
+          }
+          return;
+        }
         showAuthMessage(data.error || "Invalid email or password.", true);
         return;
       }
@@ -522,7 +597,26 @@ function handleGoogleSignInOutcome(res) {
   if (res?.redirecting) {
     return;
   }
+  if (res?.pendingApproval || res?.alreadyPending) {
+    hideAuthMessage();
+    const shown = window.LeyecoPendingApprovalScreen?.show?.({
+      fullName: res.fullName || res.displayName || "",
+      email: res.email || "",
+      department: res.department || "",
+      role: res.role || "",
+      secondaryRole: res.secondaryRole || "",
+      status: res.status || "Pending Approval",
+    });
+    if (!shown) {
+      showAuthMessage(
+        res.error || "Account status: Pending Approval. Please wait for the Administrator to activate your account.",
+        false
+      );
+    }
+    return;
+  }
   if (res?.notRegistered) {
+    window.LeyecoPendingApprovalScreen?.hide?.();
     showAuthMessage(
       res.error || "Complete your Department, Gender, and Role in Create Account, then click Register.",
       !res.googleVerified

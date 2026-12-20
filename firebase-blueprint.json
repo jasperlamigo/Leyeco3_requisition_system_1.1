@@ -31,6 +31,35 @@
       },
       "required": ["uid", "email", "grantedBy", "createdAt"]
     },
+    "AdminBootstrapLock": {
+      "title": "AdminBootstrapLock",
+      "description": "PII-free atomic lock document (system/admin_bootstrap) preventing concurrent first-Admin bootstrap races.",
+      "type": "object",
+      "properties": {
+        "adminExists": {
+          "type": "boolean",
+          "description": "Always true once the first Administrator has claimed the lock."
+        },
+        "claimedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the first Administrator who claimed the lock."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the bootstrap lock was claimed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of lock creation."
+        }
+      },
+      "required": ["adminExists", "claimedByUid", "createdAt", "updatedAt"]
+    },
     "UserAccount": {
       "title": "UserAccount",
       "description": "Staff user profile, role assignment, and account status keyed by Firebase Auth UID.",
@@ -745,12 +774,487 @@
         "timestamp",
         "createdAt"
       ]
+    },
+    "RequisitionDraft": {
+      "title": "RequisitionDraft",
+      "description": "In-progress FM-PUR-05 requisition draft saved by a staff member before signing and submitting.",
+      "type": "object",
+      "properties": {
+        "draftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the draft owner."
+        },
+        "requestorName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Saved requestor printed name."
+        },
+        "requestorRole": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Saved requestor role label."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Saved department selection."
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Saved requisition purpose text."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 50 draft line items."
+        },
+        "savedAtLabel": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted display timestamp when draft was saved."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of draft creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last draft save."
+        }
+      },
+      "required": [
+        "draftId",
+        "ownerUid",
+        "requestorName",
+        "requestorRole",
+        "department",
+        "purpose",
+        "items",
+        "savedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminStatusMeta": {
+      "title": "AdminStatusMeta",
+      "description": "Non-PII legacy bootstrap status indicator (system_meta/admin_status) checked before account registration.",
+      "type": "object",
+      "properties": {
+        "adminExists": {
+          "type": "boolean",
+          "description": "True once at least one Administrator account exists."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last status sync."
+        }
+      },
+      "required": ["adminExists", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "BAC Canvassing and Purchase Order record linked to an approved requisition.",
+      "type": "object",
+      "properties": {
+        "poId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric PO identifier."
+        },
+        "reqNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Linked requisition RF control number."
+        },
+        "reqId": {
+          "type": "number",
+          "description": "Linked numeric requisition identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the PO document creator."
+        },
+        "reqOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional Firebase Auth UID of the original requisition owner (used for anti-self-approval checks)."
+        },
+        "poNo": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Assigned PO control number."
+        },
+        "poAutoAssigned": {
+          "type": "boolean",
+          "description": "Whether the PO number was automatically assigned."
+        },
+        "isCanvassDraft": {
+          "type": "boolean",
+          "description": "Whether the record is still in canvassing draft state."
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Selected winning supplier name."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Formatted PO date."
+        },
+        "sourceOfFund": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Source of fund label."
+        },
+        "conforme": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Supplier conforme name."
+        },
+        "deliveryPlace": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Place of delivery."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Requesting department."
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Requisition/PO purpose."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Canvassing Draft",
+            "Canvassing Ready",
+            "Ready for PO",
+            "PO Issued",
+            "Partially Delivered",
+            "Delivered",
+            "Completed"
+          ],
+          "maxLength": 40,
+          "description": "PO and delivery status."
+        },
+        "itemOverrides": {
+          "type": "object",
+          "description": "Bounded map (max 50) of inline unit price, brand, and supplier overrides keyed by item index."
+        },
+        "extraItems": {
+          "type": "array",
+          "description": "Bounded list (max 50) of additional PO line items."
+        },
+        "preparedByName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Printed name of BAC Secretary who prepared the PO."
+        },
+        "preparedBySignature": {
+          "type": "string",
+          "maxLength": 250000,
+          "description": "Signature PNG data URL or empty string."
+        },
+        "preparedBySignedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted signature timestamp or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "poId",
+        "numericId",
+        "reqNo",
+        "reqId",
+        "ownerUid",
+        "reqOwnerUid",
+        "poNo",
+        "poAutoAssigned",
+        "isCanvassDraft",
+        "supplier",
+        "date",
+        "sourceOfFund",
+        "conforme",
+        "deliveryPlace",
+        "department",
+        "purpose",
+        "status",
+        "itemOverrides",
+        "extraItems",
+        "preparedByName",
+        "preparedBySignature",
+        "preparedBySignedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BacAbstract": {
+      "title": "BacAbstract",
+      "description": "BAC Abstract of Quotations / Bids (AOC) record with supplier matrix and 6 signatory slots.",
+      "type": "object",
+      "properties": {
+        "abstractId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric abstract identifier."
+        },
+        "reqNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Linked requisition RF control number."
+        },
+        "reqId": {
+          "type": "number",
+          "description": "Linked numeric requisition identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the abstract document creator."
+        },
+        "reqOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional Firebase Auth UID of the original requisition owner (used for anti-self-approval checks)."
+        },
+        "abstractNo": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Abstract control number."
+        },
+        "canvassProposalNo": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Canvass proposal control number."
+        },
+        "rfDate": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Requisition date."
+        },
+        "venue": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Bid opening venue."
+        },
+        "dateOpening": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Date of opening."
+        },
+        "fundSource": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Source of funds."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Requesting department."
+        },
+        "purpose": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Requisition purpose."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Abstract Draft", "In Canvassing", "Awarded", "Completed"],
+          "maxLength": 40,
+          "description": "Abstract workflow status."
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "BAC remarks."
+        },
+        "abstractSuppliers": {
+          "type": "array",
+          "description": "Bounded list (max 6) of bidding suppliers."
+        },
+        "quoteMatrix": {
+          "type": "object",
+          "description": "Bounded map (max 60 rows) of unit prices, brands, and winner flags."
+        },
+        "abstractSignatories": {
+          "type": "object",
+          "description": "Map limited strictly to the 6 BAC signatory slots."
+        },
+        "quotations": {
+          "type": "array",
+          "description": "Bounded list (max 20) of quotation summaries."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "abstractId",
+        "numericId",
+        "reqNo",
+        "reqId",
+        "ownerUid",
+        "reqOwnerUid",
+        "abstractNo",
+        "canvassProposalNo",
+        "rfDate",
+        "venue",
+        "dateOpening",
+        "fundSource",
+        "department",
+        "purpose",
+        "status",
+        "remarks",
+        "abstractSuppliers",
+        "quoteMatrix",
+        "abstractSignatories",
+        "quotations",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSignature": {
+      "title": "UserSignature",
+      "description": "Per-user registered official specimen signature registry (contains email PII; owner or Admin only).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID matching path variable."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified user email address (PII)."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Staff full name."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Primary role title."
+        },
+        "roleKey": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Canonical role key."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Department label."
+        },
+        "specimenSignature": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250000,
+          "description": "Registered PNG data URL of official specimen signature."
+        },
+        "registeredAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted signature registration timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "fullName",
+        "role",
+        "roleKey",
+        "department",
+        "specimenSignature",
+        "registeredAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Trusted administrator UIDs used for server-enforced RBAC."
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/AdminBootstrapLock" },
+      "description": "PII-free singleton bootstrap lock (system/admin_bootstrap) for atomic first-Admin registration."
+    },
+    "/system_meta/{docId}": {
+      "schema": { "$ref": "#/entities/AdminStatusMeta" },
+      "description": "PII-free public single-doc status flag (system_meta/admin_status) checked prior to registration."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserAccount" },
@@ -776,9 +1280,25 @@
       "schema": { "$ref": "#/entities/NotificationItem" },
       "description": "Role- and user-scoped system notifications."
     },
+    "/purchase_orders/{poId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "BAC Canvassing and Purchase Orders with terminal-state and anti-self-approval protections."
+    },
+    "/bac_abstracts/{abstractId}": {
+      "schema": { "$ref": "#/entities/BacAbstract" },
+      "description": "BAC Abstract of Quotations / Bids (AOC) with 6 signatory slots and anti-self-approval protections."
+    },
+    "/user_signatures/{uid}": {
+      "schema": { "$ref": "#/entities/UserSignature" },
+      "description": "Per-user registered specimen signature registry containing PII; strictly owner or Admin."
+    },
     "/login_history/{eventId}": {
       "schema": { "$ref": "#/entities/LoginHistoryEvent" },
       "description": "Immutable online login and signature verification audit history restricted to owner or Admin."
+    },
+    "/drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/RequisitionDraft" },
+      "description": "Owner-scoped saved FM-PUR-05 requisition drafts persisted before signing and submission."
     }
   }
 }

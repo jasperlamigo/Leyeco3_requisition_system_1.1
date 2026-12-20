@@ -272,6 +272,94 @@
       const g = Number(mergedPo.grandTotal || 0);
       grandCell.textContent = g > 0 ? formatPeso(g) : '₱0.00';
     }
+    const wordsCell = poFormPreviewContainer.querySelector('[data-po-amount-words]');
+    if (wordsCell && Store.amountToPhilippinePesoWords) {
+      const words = Store.amountToPhilippinePesoWords(Number(mergedPo.grandTotal || 0));
+      wordsCell.innerHTML = `<span class="amount-words-lbl">AMOUNT IN WORDS:</span><span class="amount-words-val">${escapeHtml(words)}</span>`;
+    }
+    syncAbstractDriftIndicatorsInDom(mergedPo);
+  }
+
+  function syncAbstractDriftIndicatorsInDom(mergedPo) {
+    if (!poFormPreviewContainer || !mergedPo) return;
+    const sync = mergedPo.abstractSync || {};
+    const existingBar = poFormPreviewContainer.querySelector('[data-po-abstract-sync-bar]');
+    if (typeof window.PoCanvassFormComponent?.buildAbstractSyncBannerHtml === 'function') {
+      const html = window.PoCanvassFormComponent.buildAbstractSyncBannerHtml(mergedPo, true);
+      if (html) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = html.trim();
+        const nextBar = tmp.firstElementChild;
+        if (nextBar) {
+          if (existingBar) existingBar.replaceWith(nextBar);
+          else poFormPreviewContainer.prepend(nextBar);
+        }
+      } else if (existingBar) {
+        existingBar.remove();
+      }
+    }
+
+    const supInput = poFormPreviewContainer.querySelector('input[data-po-header="supplier"]');
+    if (supInput) {
+      supInput.classList.toggle('po-abstract-drifted', Boolean(sync.supplierModifiedFromAbstract));
+      supInput.classList.toggle(
+        'po-abstract-synced',
+        Boolean(sync.supplierFromAbstract && !sync.supplierModifiedFromAbstract)
+      );
+    }
+    const supTag = poFormPreviewContainer.querySelector('[data-po-supplier-tag]');
+    if (supTag) {
+      supTag.classList.toggle('is-modified', Boolean(sync.supplierModifiedFromAbstract));
+      supTag.textContent = sync.supplierModifiedFromAbstract ? 'Modified from Abstract' : 'From BAC Abstract';
+    }
+
+    (mergedPo.items || []).forEach((it) => {
+      if (!it || it.isExtra) return;
+      const idx = it.reqItemIdx;
+      const priceInp = poFormPreviewContainer.querySelector(
+        `input[data-po-item-idx="${idx}"][data-po-item-field="unitPrice"]`
+      );
+      if (priceInp) {
+        priceInp.classList.toggle('po-abstract-drifted', Boolean(it.priceModifiedFromAbstract));
+        priceInp.classList.toggle(
+          'po-abstract-synced',
+          Boolean(it.fromAbstract && Number(it.abstractUnitPrice || 0) > 0 && !it.priceModifiedFromAbstract)
+        );
+      }
+      const brandInp = poFormPreviewContainer.querySelector(
+        `input[data-po-item-idx="${idx}"][data-po-item-field="brand"]`
+      );
+      if (brandInp) {
+        brandInp.classList.toggle('po-abstract-drifted', Boolean(it.brandModifiedFromAbstract));
+        brandInp.classList.toggle(
+          'po-abstract-synced',
+          Boolean(it.fromAbstract && it.abstractBrand && !it.brandModifiedFromAbstract)
+        );
+      }
+    });
+  }
+
+  function updatePoSelfApprovalUiState(req) {
+    const blocked = Boolean(req && Store.isSelfApprovalBlocked?.(req));
+    if (submitPoInlineSignBtn) submitPoInlineSignBtn.disabled = blocked;
+    if (openPreparedSignBtn) openPreparedSignBtn.disabled = blocked;
+    if (poBottomSigSection) {
+      let notice = poBottomSigSection.querySelector('#poSelfApprovalNotice');
+      if (!notice) {
+        notice = document.createElement('div');
+        notice.id = 'poSelfApprovalNotice';
+        notice.className = 'alert-banner is-error hidden no-print';
+        notice.style.marginBottom = '0.75rem';
+        poBottomSigSection.prepend(notice);
+      }
+      if (blocked) {
+        notice.innerHTML = `<strong>Self-Approval Disabled:</strong> You submitted <strong>${escapeHtml(req.rf_control_no)}</strong>. Another authorized BAC signatory or Admin must sign this Purchase Order.`;
+        notice.classList.remove('hidden');
+      } else {
+        notice.classList.add('hidden');
+      }
+    }
+    return blocked;
   }
 
   function renderRequisitionsTable(reqs) {
@@ -286,8 +374,22 @@
       return haystack.includes(q);
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      canvassReqTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      canvassReqTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No matching requisitions found.</td></tr>`;
+      canvassReqTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching Purchase Orders' : 'All caught up!',
+            subtitle: q
+              ? 'Try another search keyword or RF/PO number.'
+              : 'Requisitions ready for Canvassing & Purchase Order preparation will appear here.',
+            icon: q ? 'search' : 'check',
+          })
+        : `<tr><td colspan="6" class="empty-cell">No matching requisitions found.</td></tr>`;
       return;
     }
 
@@ -320,6 +422,11 @@
             <td>
               <strong>${poDisplay}</strong>
               <div><small style="color:var(--text-muted);">${supDisplay}</small></div>
+              ${
+                mergedPo?.abstractSync?.isDrifted
+                  ? `<div><small style="color:#d97706;font-weight:700;">Modified from Abstract</small></div>`
+                  : ''
+              }
             </td>
             <td><strong>${escapeHtml(formatPeso(mergedPo?.grandTotal || 0))}</strong></td>
             <td>
@@ -343,6 +450,134 @@
       .join('');
   }
 
+  function renderBacCanvassSmartCards(reqs) {
+    if (!canvassFormView || !canvassFormView.parentElement) return;
+    let container = document.getElementById('bacCanvassSmartCards');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'bacCanvassSmartCards';
+      container.className = 'smart-action-cards-grid no-print';
+      canvassFormView.parentElement.insertBefore(container, canvassFormView);
+    }
+    container.classList.toggle('hidden', activeView === 'create');
+
+    const activeReqs = (Array.isArray(reqs) ? reqs : []).filter(
+      (r) => r && !['Cancelled', 'Returned', 'Disapproved'].includes(r.status)
+    );
+
+    const needsMySig = [];
+    const driftedReqs = [];
+    let signedTodayCount = 0;
+
+    activeReqs.forEach((r) => {
+      const merged = Store.buildMergedCanvassPo?.(r);
+      const prepSlot = merged?.poSignatories?.prepared_by || {};
+      if (prepSlot.signature_data_url) {
+        if (Store.isTimestampToday?.(prepSlot.signed_at)) {
+          signedTodayCount += 1;
+        }
+      } else if (!Store.isSelfApprovalBlocked?.(r)) {
+        needsMySig.push(r);
+      }
+      if (merged?.abstractSync?.isDrifted) {
+        driftedReqs.push(r);
+      }
+    });
+
+    const ownList = (Array.isArray(reqs) ? reqs : []).filter(isOwnSubmission);
+    const ownReturned = ownList.filter((r) => classifyOwnBucket(r) === 'returned');
+
+    const arrowSvg =
+      '<svg class="smart-action-card-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+    const driftedCardHtml = driftedReqs.length
+      ? `
+      <button type="button" class="smart-action-card is-info" data-canvass-jump="drifted">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Modified from Abstract</span>
+          <span class="smart-action-card-sub">Review & re-sync ${escapeHtml(driftedReqs[0].rf_control_no)}</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${driftedReqs.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+    `
+      : '';
+
+    container.innerHTML = `
+      <button type="button" class="smart-action-card is-urgent" data-canvass-jump="needs-sig">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Needs Your Signature</span>
+          <span class="smart-action-card-sub">${
+            needsMySig.length
+              ? `Next PO: ${escapeHtml(needsMySig[0].rf_control_no)}`
+              : 'All POs signed for Prepared By'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${needsMySig.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-danger" data-canvass-jump="returned">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Returned to You</span>
+          <span class="smart-action-card-sub">${
+            ownReturned.length ? 'Click to revise & resubmit' : 'No returned requests'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${ownReturned.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-success" data-canvass-jump="signed-today">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Signed Today</span>
+          <span class="smart-action-card-sub">${
+            signedTodayCount ? 'Open PO Canvassing history' : 'No PO signatures recorded today'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${signedTodayCount}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      ${driftedCardHtml}
+    `;
+
+    container.querySelector('[data-canvass-jump="needs-sig"]')?.addEventListener('click', () => {
+      if (needsMySig.length) {
+        selectedReqNo = needsMySig[0].rf_control_no;
+        switchView('form');
+        renderWorkspace();
+      } else {
+        switchView('list');
+      }
+    });
+
+    container.querySelector('[data-canvass-jump="returned"]')?.addEventListener('click', () => {
+      if (ownList.length > 0) {
+        switchView('my-returned');
+      } else {
+        showBanner(canvassMessage, 'You have no returned requisitions right now.', false);
+      }
+    });
+
+    container.querySelector('[data-canvass-jump="signed-today"]')?.addEventListener('click', () => {
+      switchView('canvass-history');
+    });
+
+    container.querySelector('[data-canvass-jump="drifted"]')?.addEventListener('click', () => {
+      if (driftedReqs.length) {
+        selectedReqNo = driftedReqs[0].rf_control_no;
+        switchView('form');
+        renderWorkspace();
+      }
+    });
+  }
+
   function renderWorkspace({ checkNewArrival = false, preserveInlineFocus = false } = {}) {
     const reqs = Store.getRequisitions();
     const maxId = reqs.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0);
@@ -358,6 +593,7 @@
     const req = getSelectedRequisition(reqs);
     const mergedPo = req ? Store.buildMergedCanvassPo(req) : null;
 
+    renderBacCanvassSmartCards(reqs);
     renderRequisitionSelector(reqs);
     if (preserveInlineFocus && isPoInlineFocused()) {
       updateInlineTotalsInDom(mergedPo);
@@ -370,6 +606,7 @@
     }
     renderRequisitionsTable(reqs);
     ensurePoInlineSignPad();
+    updatePoSelfApprovalUiState(req);
     renderOwnRequisitionTracker(reqs);
 
     if (!fmPreviewModal?.classList.contains('hidden') && renderFmForm) {
@@ -379,25 +616,26 @@
   }
 
   function resolveCurrentUserObj() {
-    let primary = null;
-    let fbSession = null;
-    try {
-      primary = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-    } catch (e) {
-      primary = null;
+    const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const popUser =
+      typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+        ? window.LeyecoUserPopover.getCurrentUser()
+        : null;
+    if (popUser && typeof popUser === 'object') {
+      return Object.assign({}, popUser, {
+        uid: fbUser?.uid || popUser.uid || '',
+        email: fbUser?.email || popUser.email || '',
+        full_name: popUser.full_name || popUser.name || fbUser?.displayName || '',
+      });
     }
-    try {
-      fbSession = JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
-    } catch (e) {
-      fbSession = null;
-    }
-    const merged = Object.assign(
-      {},
-      fbSession && typeof fbSession === 'object' ? fbSession : {},
-      primary && typeof primary === 'object' ? primary : {}
-    );
-    if (merged.full_name || merged.name || merged.email || merged.uid || merged.role) {
-      return merged;
+    if (fbUser && (fbUser.uid || fbUser.email || fbUser.displayName)) {
+      return {
+        uid: fbUser.uid || '',
+        email: fbUser.email || '',
+        full_name: fbUser.displayName || document.body?.dataset?.userName || '',
+        role: document.body?.dataset?.userRole || 'BAC Secretary',
+        department: document.body?.dataset?.userDept || 'BAC',
+      };
     }
     return {
       full_name: document.body?.dataset?.userName || '',
@@ -534,8 +772,11 @@
     recalcApproverTotals
   );
 
+  let canvassDraftControls = null;
+
   function resetApproverReqForm() {
     editingOwnReqId = null;
+    canvassDraftControls?.clearActiveDraft?.();
     if (approverReqForm) approverReqForm.reset();
     loadCreateIdentityFields(true);
     if (approverItemsBody) {
@@ -670,8 +911,22 @@
         .includes(q);
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      reqHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      reqHistoryTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No submitted requisitions found under this view.</td></tr>`;
+      reqHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching requisitions' : 'No requisitions in this view',
+            subtitle: q
+              ? 'Try clearing or adjusting your search query.'
+              : 'Your submitted requisitions will appear here automatically.',
+            icon: q ? 'search' : 'inbox',
+          })
+        : `<tr><td colspan="6" class="empty-cell">No submitted requisitions found under this view.</td></tr>`;
       return;
     }
 
@@ -759,6 +1014,8 @@
     viewCreateRequisition?.classList.toggle('hidden', normalized !== 'create');
     viewMyTracker?.classList.toggle('hidden', !isTracker);
     viewLiveTracker?.classList.toggle('hidden', normalized !== 'live-tracker');
+    const smartCardsEl = document.getElementById('bacCanvassSmartCards');
+    if (smartCardsEl) smartCardsEl.classList.toggle('hidden', normalized === 'create');
 
     document.querySelectorAll('.req-top-tab[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === normalized);
@@ -924,7 +1181,8 @@
       }
       const patch = { [fieldKey]: val };
       if (fieldKey === 'poNo') patch.poAutoAssigned = true;
-      Store.saveCanvassPoDraft(selectedReqNo, patch);
+      const mergedPo = Store.saveCanvassPoDraft(selectedReqNo, patch);
+      if (mergedPo) syncAbstractDriftIndicatorsInDom(mergedPo);
       flashPoSavedIndicator();
       return;
     }
@@ -967,6 +1225,21 @@
       });
       if (mergedPo) updateInlineTotalsInDom(mergedPo);
       flashPoSavedIndicator();
+    }
+  });
+
+  poFormPreviewContainer?.addEventListener('click', (e) => {
+    const resyncBtn = e.target.closest('[data-po-resync-abstract]');
+    if (!resyncBtn || !selectedReqNo) return;
+    const syncedPo = Store.resyncCanvassPoFromAbstract?.(selectedReqNo);
+    if (syncedPo) {
+      renderPoForm(poFormPreviewContainer, syncedPo, { editable: true });
+      renderRequisitionsTable(Store.getRequisitions());
+      flashPoSavedIndicator();
+      showBanner(
+        canvassMessage,
+        `Purchase Order for ${selectedReqNo} re-synced with BAC Abstract (Winning Supplier, Unit Prices, and Brands restored).`
+      );
     }
   });
 
@@ -1016,6 +1289,47 @@
   approverResetFormBtn?.addEventListener('click', () => {
     hideBanner(approverReqBanner);
     resetApproverReqForm();
+  });
+
+  canvassDraftControls = Store.mountRequisitionDraftControls?.({
+    formEl: approverReqForm,
+    getDraftData: () => {
+      const items = Array.from(approverItemsBody?.querySelectorAll('.item-row') || [])
+        .map((row) => ({
+          description: (row.querySelector('.item-desc')?.value || '').trim(),
+          unit: (row.querySelector('.item-unit')?.value || '').trim(),
+          qty: Number(row.querySelector('.item-qty')?.value || 1),
+          est_unit_cost: Number(row.querySelector('.item-cost')?.value || 0),
+          remarks: (row.querySelector('.item-remarks')?.value || '').trim(),
+        }))
+        .filter((it) => it.description || it.unit || it.est_unit_cost > 0 || it.remarks);
+      return {
+        requestorName: (approverReqName?.value || '').trim(),
+        requestorRole: (approverReqRole?.value || '').trim(),
+        department: (approverReqDept?.value || '').trim(),
+        purpose: (approverReqPurpose?.value || '').trim(),
+        items,
+      };
+    },
+    applyDraftData: (draft) => {
+      if (!draft) return;
+      editingOwnReqId = null;
+      if (approverReqName && draft.requestorName) approverReqName.value = draft.requestorName;
+      if (approverReqRole && draft.requestorRole) approverReqRole.value = draft.requestorRole;
+      if (approverReqDept && draft.department) selectDepartmentOption(approverReqDept, draft.department);
+      if (approverReqPurpose) approverReqPurpose.value = draft.purpose || '';
+      if (approverItemsBody) {
+        approverItemsBody.innerHTML = '';
+        const src = Array.isArray(draft.items) && draft.items.length ? draft.items : [null];
+        src.forEach((it) => approverItemsBody.appendChild(createApproverItemRow(it)));
+        approverAutoItemRows?.syncRowRequiredAttrs();
+      }
+      recalcApproverTotals();
+      updateCreateLiveSigPreview();
+    },
+    onStatus: (msg, type) => {
+      showBanner(approverReqBanner, msg, type === 'error');
+    },
   });
 
   approverReqForm?.addEventListener('submit', async (e) => {
@@ -1072,18 +1386,34 @@
       return;
     }
 
-    if (editingOwnReqId && Store.resubmitRequisition) {
-      const updated = Store.resubmitRequisition({
-        reqId: editingOwnReqId,
-        requestorName,
-        requestorRole,
-        department,
-        purpose,
-        items,
-        signatureDataUrl: approverReqSigPad.toDataURL(),
-      });
-      resetApproverReqForm();
-      if (updated) {
+    const submitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      if (editingOwnReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
+        const updated = await (Store.resubmitRequisitionAsync
+          ? Store.resubmitRequisitionAsync({
+              reqId: editingOwnReqId,
+              requestorName,
+              requestorRole,
+              department,
+              purpose,
+              items,
+              signatureDataUrl: approverReqSigPad.toDataURL(),
+            })
+          : Store.resubmitRequisition({
+              reqId: editingOwnReqId,
+              requestorName,
+              requestorRole,
+              department,
+              purpose,
+              items,
+              signatureDataUrl: approverReqSigPad.toDataURL(),
+            }));
+        if (!updated) {
+          showBanner(approverReqBanner, 'Could not update requisition in Cloud Firestore. Please try again.', true);
+          return;
+        }
+        resetApproverReqForm();
         selectedReqNo = updated.rf_control_no;
         activeFmReqId = updated.id;
         renderWorkspace();
@@ -1092,22 +1422,35 @@
           fmPreviewModal?.classList.remove('hidden');
         }
         showBanner(approverReqBanner, `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`);
+        return;
       }
-      return;
-    }
 
-    const created = Store.createRequisition({
-      requestorName,
-      requestorRole,
-      department,
-      purpose,
-      items,
-      signatureDataUrl: approverReqSigPad.toDataURL(),
-      submittedByRole: u.role || 'Canvasing',
-    });
+      const created = await (Store.createRequisitionAsync
+        ? Store.createRequisitionAsync({
+            requestorName,
+            requestorRole,
+            department,
+            purpose,
+            items,
+            signatureDataUrl: approverReqSigPad.toDataURL(),
+            submittedByRole: u.role || 'Canvasing',
+          })
+        : Store.createRequisition({
+            requestorName,
+            requestorRole,
+            department,
+            purpose,
+            items,
+            signatureDataUrl: approverReqSigPad.toDataURL(),
+            submittedByRole: u.role || 'Canvasing',
+          }));
 
-    resetApproverReqForm();
-    if (created) {
+      if (!created) {
+        showBanner(approverReqBanner, 'Could not save requisition to Cloud Firestore. Please try again.', true);
+        return;
+      }
+      canvassDraftControls?.clearActiveDraftOnSubmit?.();
+      resetApproverReqForm();
       selectedReqNo = created.rf_control_no;
       activeFmReqId = created.id;
       renderWorkspace();
@@ -1116,6 +1459,10 @@
         fmPreviewModal?.classList.remove('hidden');
       }
       showBanner(approverReqBanner, `${created.rf_control_no} submitted! It is now auto-filled in Canvasing and tracked in Requisition History.`);
+    } catch (err) {
+      showBanner(approverReqBanner, err?.message || 'Failed to save requisition to Cloud Firestore. Please try again.', true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -1169,17 +1516,31 @@
     const close = () => closeBacCancelModal();
     modal.querySelector('#bacCancelReqDismissBtn')?.addEventListener('click', close);
     bindSafeBackdropClose(modal, close);
-    modal.querySelector('#bacCancelReqConfirmBtn')?.addEventListener('click', () => {
-      if (!pendingCancelReqId) return;
+    const confirmBtn = modal.querySelector('#bacCancelReqConfirmBtn');
+    confirmBtn?.addEventListener('click', async () => {
+      if (!pendingCancelReqId || confirmBtn.disabled) return;
       const targetId = pendingCancelReqId;
-      closeBacCancelModal();
-      const cancelled = Store.cancelRequisition?.({
-        reqId: targetId,
-        remarks: 'Withdrawn / cancelled by requestor via Canvasing Portal.',
-      });
-      if (cancelled) {
+      const prevText = confirmBtn.textContent;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Withdrawing...';
+      try {
+        const cancelFn = Store.cancelRequisitionAsync || Store.cancelRequisition;
+        const cancelled = await cancelFn?.({
+          reqId: targetId,
+          remarks: 'Withdrawn / cancelled by requestor via Canvasing Portal.',
+        });
+        if (!cancelled) {
+          showBanner(canvassMessage, 'Unable to cancel this requisition.', true);
+          return;
+        }
+        closeBacCancelModal();
         renderWorkspace();
         showBanner(canvassMessage, `${cancelled.rf_control_no} has been withdrawn and cancelled.`);
+      } catch (err) {
+        showBanner(canvassMessage, err?.message || 'Failed to cancel requisition in Cloud Firestore. Please try again.', true);
+      } finally {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = prevText;
       }
     });
     return modal;
@@ -1188,6 +1549,10 @@
   function openBacCancelModal(reqId) {
     const req = Store.getRequisitionById(reqId);
     if (!req) return;
+    if (!isOwnSubmission(req)) {
+      showBanner(canvassMessage, 'You do not have permission to cancel this requisition.', true);
+      return;
+    }
     pendingCancelReqId = req.id;
     const modal = ensureBacCancelModal();
     const textEl = modal.querySelector('#bacCancelReqText');
@@ -1262,6 +1627,15 @@
       return;
     }
     if (!selectedReqNo) return;
+    const activeReq = getSelectedRequisition();
+    if (activeReq && Store.isSelfApprovalBlocked?.(activeReq)) {
+      showBanner(
+        canvassMessage,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Purchase Order.',
+        true
+      );
+      return;
+    }
     hideBanner(liveSignMessage);
     liveSignModal?.classList.remove('hidden');
     requestAnimationFrame(() => {
@@ -1313,7 +1687,8 @@
       const signerName = resolveCurrentSignerName();
       const signatureDataUrl = liveSignPad.toDataURL();
       const signedAt = Store.formatNow();
-      Store.saveCanvassPoDraft(selectedReqNo, {
+      const savePoFn = Store.saveCanvassPoDraftAsync || Store.saveCanvassPoDraft;
+      await savePoFn(selectedReqNo, {
         preparedByName: signerName,
         preparedBySignature: signatureDataUrl,
         preparedBySignedAt: signedAt,
@@ -1327,6 +1702,8 @@
       closeLiveSigModal();
       renderWorkspace();
       flashPoSavedIndicator();
+    } catch (err) {
+      showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
     } finally {
       isSigningPo = false;
       confirmLiveSigBtn.disabled = false;
@@ -1402,6 +1779,15 @@
       return;
     }
     if (!selectedReqNo) return;
+    const activeReq = getSelectedRequisition();
+    if (activeReq && Store.isSelfApprovalBlocked?.(activeReq)) {
+      showBanner(
+        poInlineSigBanner,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Purchase Order.',
+        true
+      );
+      return;
+    }
     if (!poInlineSignPad || poInlineSignPad.isEmpty()) {
       showBanner(poInlineSigBanner, 'Please draw your signature first before submitting.', true);
       return;
@@ -1423,7 +1809,8 @@
       const signerName = resolveCurrentSignerName();
       const signatureDataUrl = poInlineSignPad.toDataURL();
       const signedAt = Store.formatNow();
-      Store.saveCanvassPoDraft(selectedReqNo, {
+      const savePoFn = Store.saveCanvassPoDraftAsync || Store.saveCanvassPoDraft;
+      await savePoFn(selectedReqNo, {
         preparedByName: signerName,
         preparedBySignature: signatureDataUrl,
         preparedBySignedAt: signedAt,
@@ -1438,9 +1825,124 @@
       renderWorkspace();
       flashPoSavedIndicator();
       showBanner(poInlineSigBanner, `Signature submitted for ${signerName}.`);
+    } catch (err) {
+      showBanner(poInlineSigBanner, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
     } finally {
       isSigningPo = false;
       submitPoInlineSignBtn.disabled = false;
+    }
+  });
+
+  // Issue PO & Dispatch PO Email (Cloud Firestore-authoritative + SMTP dispatch)
+  const issuePoBtn = document.getElementById('issuePoBtn');
+  const dispatchPoEmailBtn = document.getElementById('dispatchPoEmailBtn');
+  const dispatchPoEmailModal = document.getElementById('dispatchPoEmailModal');
+  const dispatchPoEmailBanner = document.getElementById('dispatchPoEmailBanner');
+  const dispatchPoEmailSummary = document.getElementById('dispatchPoEmailSummary');
+  const dispatchPoSupplierEmail = document.getElementById('dispatchPoSupplierEmail');
+  const closeDispatchPoEmailModalBtn = document.getElementById('closeDispatchPoEmailModalBtn');
+  const cancelDispatchPoEmailBtn = document.getElementById('cancelDispatchPoEmailBtn');
+  const confirmDispatchPoEmailBtn = document.getElementById('confirmDispatchPoEmailBtn');
+
+  const closeDispatchPoModal = () => {
+    dispatchPoEmailModal?.classList.add('hidden');
+  };
+  closeDispatchPoEmailModalBtn?.addEventListener('click', closeDispatchPoModal);
+  cancelDispatchPoEmailBtn?.addEventListener('click', closeDispatchPoModal);
+
+  issuePoBtn?.addEventListener('click', async () => {
+    if (!selectedReqNo) {
+      showBanner(poInlineSigBanner, 'Please select a requisition first before issuing a Purchase Order.', true);
+      return;
+    }
+    const pos = Store.getPurchaseOrders();
+    const targetPo = pos.find((p) => p.reqNo === selectedReqNo);
+    if (!targetPo) {
+      showBanner(poInlineSigBanner, 'No Purchase Order record found for this requisition yet. Fill in supplier details first.', true);
+      return;
+    }
+    if (!String(targetPo.supplier || '').trim()) {
+      showBanner(poInlineSigBanner, 'Please enter a Supplier name on the Purchase Order before issuing.', true);
+      return;
+    }
+    if (issuePoBtn.disabled) return;
+    issuePoBtn.disabled = true;
+    try {
+      const issued = await (Store.generatePurchaseOrderAsync
+        ? Store.generatePurchaseOrderAsync(targetPo.id, {})
+        : Store.generatePurchaseOrder(targetPo.id, {}));
+      if (!issued) {
+        showBanner(poInlineSigBanner, 'Could not issue Purchase Order in Cloud Firestore.', true);
+        return;
+      }
+      renderWorkspace();
+      flashPoSavedIndicator();
+      showBanner(poInlineSigBanner, `${issued.poNo || targetPo.reqNo} issued and saved to Cloud Firestore! Warehouse Receiving has been notified.`);
+    } catch (err) {
+      showBanner(poInlineSigBanner, err?.message || 'Failed to issue Purchase Order in Cloud Firestore.', true);
+    } finally {
+      issuePoBtn.disabled = false;
+    }
+  });
+
+  dispatchPoEmailBtn?.addEventListener('click', () => {
+    if (!selectedReqNo) {
+      showBanner(poInlineSigBanner, 'Please select a requisition first before emailing a Purchase Order.', true);
+      return;
+    }
+    const pos = Store.getPurchaseOrders();
+    const targetPo = pos.find((p) => p.reqNo === selectedReqNo);
+    if (!targetPo) {
+      showBanner(poInlineSigBanner, 'No Purchase Order record found for this requisition yet.', true);
+      return;
+    }
+    dispatchPoEmailBanner?.classList.add('hidden');
+    if (dispatchPoEmailSummary) {
+      dispatchPoEmailSummary.textContent = `${targetPo.poNo || targetPo.reqNo} — Supplier: ${targetPo.supplier || 'Unspecified'} (${targetPo.status || 'Canvassing Draft'})`;
+    }
+    if (dispatchPoSupplierEmail) {
+      dispatchPoSupplierEmail.value = targetPo.supplierEmail || '';
+    }
+    dispatchPoEmailModal?.classList.remove('hidden');
+    dispatchPoSupplierEmail?.focus();
+  });
+
+  confirmDispatchPoEmailBtn?.addEventListener('click', async () => {
+    const email = String(dispatchPoSupplierEmail?.value || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showBanner(dispatchPoEmailBanner, 'Please enter a valid supplier email address.', true);
+      return;
+    }
+    const pos = Store.getPurchaseOrders();
+    const targetPo = pos.find((p) => p.reqNo === selectedReqNo);
+    if (!targetPo) {
+      showBanner(dispatchPoEmailBanner, 'Purchase Order record not found.', true);
+      return;
+    }
+    confirmDispatchPoEmailBtn.disabled = true;
+    try {
+      const result = await Store.dispatchPurchaseOrderEmail(targetPo.id, {
+        supplierEmail: email,
+        poNo: targetPo.poNo,
+        reqNo: targetPo.reqNo,
+        supplier: targetPo.supplier,
+        deliveryPlace: targetPo.deliveryPlace,
+      });
+      if (result?.success) {
+        showBanner(dispatchPoEmailBanner, result.message || `Purchase Order emailed to ${email}.`);
+        showBanner(poInlineSigBanner, result.message || `Purchase Order emailed to ${email}.`);
+        setTimeout(closeDispatchPoModal, 1200);
+      } else {
+        showBanner(
+          dispatchPoEmailBanner,
+          result?.message || result?.error || 'Could not dispatch Purchase Order email.',
+          true
+        );
+      }
+    } catch (err) {
+      showBanner(dispatchPoEmailBanner, err?.message || 'Failed to dispatch Purchase Order email.', true);
+    } finally {
+      confirmDispatchPoEmailBtn.disabled = false;
     }
   });
 
@@ -1472,6 +1974,7 @@
   Store.ensureAllCanvassPoNumbers?.();
   renderWorkspace();
   Store.subscribeToStorage(() => {
+    canvassDraftControls?.refresh?.();
     renderWorkspace({ checkNewArrival: true, preserveInlineFocus: true });
   });
 })();

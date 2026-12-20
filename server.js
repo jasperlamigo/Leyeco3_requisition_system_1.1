@@ -62,6 +62,18 @@ app.get('/sw.js', (_req, res) => {
   res.sendFile(path.join(__dirname, 'sw.js'));
 });
 
+app.get('/js/vendor/exceljs.min.js', (_req, res) => {
+  res.type('application/javascript');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'node_modules', 'exceljs', 'dist', 'exceljs.min.js'));
+});
+
+app.get('/js/vendor/docx.min.js', (_req, res) => {
+  res.type('application/javascript');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(path.join(__dirname, 'node_modules', 'docx', 'dist', 'index.iife.js'));
+});
+
 app.get('/firebase-applet-config.json', (_req, res) => {
   const configPath = path.join(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(configPath)) {
@@ -431,6 +443,69 @@ app.post('/api/notifications/email', async (req, res) => {
   } catch (err) {
     console.error('SMTP email send failed:', err && err.message ? err.message : err);
     return res.status(502).json({ success: false, configured: true, error: 'Failed to deliver notification email.' });
+  }
+});
+
+app.post('/api/procurement/dispatch-po-email', async (req, res) => {
+  if (req.headers['x-requested-with'] !== 'LeyecoApp' || !isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const clientIp = String(req.ip || req.socket?.remoteAddress || 'unknown');
+  if (!checkEmailRateLimit(clientIp)) {
+    return res.status(429).json({ success: false, error: 'Too many PO emails sent. Please wait a moment.' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const rawEmail = String(body.supplierEmail || body.to || '').trim().toLowerCase();
+  if (!rawEmail || rawEmail.length > 200 || /[\r\n,;]/.test(rawEmail) || !EMAIL_RE.test(rawEmail)) {
+    return res.status(400).json({ success: false, error: 'Please provide a valid supplier email address.' });
+  }
+  const poNo = sanitizeHeaderText(body.poNo || 'PO', 60);
+  const reqNo = sanitizeHeaderText(body.reqNo || '', 60);
+  const supplier = sanitizeHeaderText(body.supplier || 'Valued Supplier', 180);
+  const deliveryPlace = sanitizeHeaderText(
+    body.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+    240
+  );
+  const amountNum = Number(body.amount || 0);
+  const amountText = Number.isFinite(amountNum) && amountNum > 0
+    ? `PHP ${amountNum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : '';
+  const title = `Purchase Order Issued: ${poNo}${reqNo ? ` (${reqNo})` : ''}`;
+  const messageLines = [
+    `Dear ${supplier},`,
+    `LEYECO III has issued Purchase Order ${poNo}${reqNo ? ` for Requisition ${reqNo}` : ''}.`,
+    amountText ? `Total Amount: ${amountText}.` : '',
+    `Delivery Location: ${deliveryPlace}.`,
+    'Please acknowledge receipt and confirm your delivery schedule.',
+  ].filter(Boolean);
+
+  const transporter = getSmtpTransporter();
+  if (!transporter) {
+    return res.status(200).json({
+      success: false,
+      configured: false,
+      message: 'SMTP email settings are not configured yet on the server.',
+    });
+  }
+  try {
+    await deliverEmailBatch(transporter, {
+      recipients: [rawEmail],
+      title,
+      message: messageLines.join('\n'),
+      ref: poNo,
+      stage: 'PO Issued',
+      actions: [],
+    });
+    return res.status(200).json({
+      success: true,
+      configured: true,
+      sentTo: rawEmail,
+      poNo,
+      message: `Purchase Order ${poNo} emailed to ${rawEmail}.`,
+    });
+  } catch (err) {
+    console.error('PO SMTP email send failed:', err && err.message ? err.message : err);
+    return res.status(502).json({ success: false, configured: true, error: 'Failed to dispatch Purchase Order email.' });
   }
 });
 
@@ -1403,13 +1478,21 @@ async function verifyFirebaseIdToken(idToken) {
   }
 }
 
+let adminBootstrapLockInProgress = false;
+
+function isServerAdminBootstrapLocked(db) {
+  return Boolean(db?.admin_bootstrap?.locked) || getActiveDbAdmins(db).length > 0;
+}
+
 app.get('/api/db/auth/admin-status', (_req, res) => {
   const db = loadAccountsDb();
   const activeAdmins = getActiveDbAdmins(db);
+  const locked = Boolean(db?.admin_bootstrap?.locked) || activeAdmins.length > 0;
   res.status(200).json({
     success: true,
-    hasDatabaseAdmin: activeAdmins.length > 0,
+    hasDatabaseAdmin: locked,
     adminCount: activeAdmins.length,
+    bootstrapLocked: Boolean(db?.admin_bootstrap?.locked),
     dbConnected: true,
   });
 });
@@ -1843,50 +1926,93 @@ app.post('/api/db/auth/register', async (req, res) => {
     db.users.splice(existingIdx, 1);
   }
 
-  const adminExists = hasDatabaseAdmin(db);
   const requestedAdmin =
     rawRole.toLowerCase() === 'admin' ||
     rawRole.toLowerCase() === 'super_admin' ||
     rawSecRole.toLowerCase() === 'admin' ||
     rawSecRole.toLowerCase() === 'super_admin';
+  const requestedAdminSecondary =
+    rawSecRole.toLowerCase() === 'admin' ||
+    rawSecRole.toLowerCase() === 'super_admin';
 
-  if (requestedAdmin && adminExists) {
+  if (requestedAdminSecondary) {
     return res.status(403).json({
       success: false,
+      error: 'Admin cannot be assigned as a Secondary Role.',
+    });
+  }
+
+  const adminExists = isServerAdminBootstrapLocked(db);
+
+  if (requestedAdmin && (adminExists || adminBootstrapLockInProgress)) {
+    return res.status(403).json({
+      success: false,
+      adminAlreadyExists: true,
       hasDatabaseAdmin: true,
       error: 'An Administrator account already exists in the database. Admin registration is disabled.',
     });
   }
 
   const isBootstrapAdmin = requestedAdmin && !adminExists;
-  const safeRole = isBootstrapAdmin
-    ? 'Admin'
-    : ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
-      ? rawRole
-      : 'Requestor';
-  const safeSecRole =
-    !isBootstrapAdmin && ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole !== safeRole ? rawSecRole : '';
+  if (isBootstrapAdmin) {
+    adminBootstrapLockInProgress = true;
+  }
 
-  const newUser = {
-    id: Date.now() + Math.floor(Math.random() * 1000),
-    uid: null,
-    full_name: fullName,
-    email,
-    email_verified: true,
-    email_verified_at: dbNowIso(),
-    password_hash: hashDbPassword(password),
-    department,
-    gender,
-    role: safeRole,
-    secondary_role: safeSecRole,
-    status: isBootstrapAdmin ? 'active' : 'pending',
-    avatar_url: null,
-    created_at: dbNowIso(),
-    last_login_at: null,
-  };
-  regVerifiedTokenMap.delete(tokenHash);
-  db.users.push(newUser);
-  saveAccountsDb(db);
+  let newUser = null;
+  try {
+    // Re-verify synchronously inside the lock before writing
+    if (isBootstrapAdmin && isServerAdminBootstrapLocked(db)) {
+      return res.status(403).json({
+        success: false,
+        adminAlreadyExists: true,
+        hasDatabaseAdmin: true,
+        error: 'An Administrator account already exists in the database. Admin registration is disabled.',
+      });
+    }
+
+    const safeRole = isBootstrapAdmin
+      ? 'Admin'
+      : ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
+        ? rawRole
+        : 'Requestor';
+    const safeSecRole =
+      !isBootstrapAdmin && ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole !== safeRole ? rawSecRole : '';
+
+    newUser = {
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      uid: null,
+      full_name: fullName,
+      email,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: hashDbPassword(password),
+      department,
+      gender,
+      role: safeRole,
+      secondary_role: safeSecRole,
+      status: isBootstrapAdmin ? 'active' : 'pending',
+      avatar_url: null,
+      created_at: dbNowIso(),
+      last_login_at: null,
+    };
+    regVerifiedTokenMap.delete(tokenHash);
+    db.users.push(newUser);
+    if (isBootstrapAdmin) {
+      db.admin_bootstrap = {
+        locked: true,
+        claimedByEmail: email,
+        claimedAt: dbNowIso(),
+      };
+    }
+    saveAccountsDb(db);
+  } finally {
+    if (isBootstrapAdmin) {
+      adminBootstrapLockInProgress = false;
+    }
+  }
+
+  const safeRole = newUser.role;
+  const safeSecRole = newUser.secondary_role;
 
   if (isBootstrapAdmin) {
     await sendServerNotificationEmail(req, {
@@ -1978,20 +2104,82 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
   const department = String(body.department || 'OGM (OFFICE OF THE GENERAL MANAGER)').trim().slice(0, 120);
   const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
   const rawRole = String(body.role || 'Requestor').trim();
-  const role =
-    ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
+  const db = loadAccountsDb();
+  const requestedBootstrapAdmin =
+    Boolean(body.isBootstrapAdmin) &&
+    rawRole.toLowerCase() === 'admin' &&
+    !isServerAdminBootstrapLocked(db) &&
+    !adminBootstrapLockInProgress;
+
+  const role = requestedBootstrapAdmin
+    ? 'Admin'
+    : ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
       ? rawRole
       : 'Requestor';
   const rawSecRole = String(body.secondary_role || '').trim();
   const secondaryRole =
-    ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole.toLowerCase() !== 'admin' && rawSecRole !== role
+    !requestedBootstrapAdmin && ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole.toLowerCase() !== 'admin' && rawSecRole !== role
       ? rawSecRole
       : '';
-  const rawPassword = typeof body.password === 'string' ? body.password : '';
-  const passwordHash = rawPassword.length >= 6 ? hashDbPassword(rawPassword) : '';
+  const passwordHash = '';
 
-  const db = loadAccountsDb();
   let existing = db.users.find((u) => String(u?.email || '').toLowerCase() === email);
+  if (requestedBootstrapAdmin) {
+    adminBootstrapLockInProgress = true;
+    try {
+      if (!isServerAdminBootstrapLocked(db)) {
+        if (existing) {
+          existing.uid = verified.uid || existing.uid || null;
+          existing.full_name = fullName;
+          existing.department = department;
+          existing.gender = gender;
+          existing.role = 'Admin';
+          existing.secondary_role = '';
+          existing.status = 'active';
+          existing.updated_at = dbNowIso();
+        } else {
+          existing = {
+            id: Number(body.numericId) || Date.now() + Math.floor(Math.random() * 1000),
+            uid: verified.uid || null,
+            full_name: fullName,
+            email,
+            email_verified: true,
+            email_verified_at: dbNowIso(),
+            password_hash: passwordHash,
+            department,
+            gender,
+            role: 'Admin',
+            secondary_role: '',
+            status: 'active',
+            avatar_url: verified.photoUrl ? String(verified.photoUrl).slice(0, 150000) : null,
+            created_at: dbNowIso(),
+            updated_at: dbNowIso(),
+            last_login_at: null,
+          };
+          db.users.push(existing);
+        }
+        db.admin_bootstrap = {
+          locked: true,
+          claimedByEmail: email,
+          claimedAt: dbNowIso(),
+        };
+        saveAccountsDb(db);
+        broadcastAdminEvent('users_changed', {
+          reason: 'admin_bootstrapped',
+          user: sanitizeDbUser(existing),
+        });
+      }
+    } finally {
+      adminBootstrapLockInProgress = false;
+    }
+    return res.status(200).json({
+      success: true,
+      adminCreated: true,
+      hasDatabaseAdmin: true,
+      user: existing ? sanitizeDbUser(existing) : null,
+    });
+  }
+
   if (existing && String(existing.status || '').toLowerCase() === 'rejected') {
     existing.uid = verified.uid || existing.uid || null;
     existing.full_name = fullName;
@@ -2123,10 +2311,25 @@ app.post('/api/db/auth/firebase-session', async (req, res) => {
   }
 
   if (!user || String(user.status || '').toLowerCase() !== 'active' || !String(user.role || '').trim()) {
+    const statusStr = user ? String(user.status || 'pending').toLowerCase() : null;
+    const isPending = Boolean(
+      user && (statusStr === 'pending' || statusStr === 'deactivated' || (statusStr === 'active' && !String(user.role || '').trim()))
+    );
     return res.status(200).json({
       success: true,
       sessionIssued: false,
       status: user ? String(user.status || 'pending') : null,
+      pendingApproval: isPending,
+      pendingUser: isPending
+        ? {
+            full_name: user.full_name || '',
+            email: user.email || '',
+            department: user.department || '',
+            role: user.role || '',
+            secondary_role: user.secondary_role || '',
+            status: user.status || 'pending',
+          }
+        : null,
     });
   }
 
@@ -2160,6 +2363,15 @@ app.post('/api/db/auth/login', (req, res) => {
   if (user.status === 'pending' || user.status === 'deactivated') {
     return res.status(403).json({
       success: false,
+      pendingApproval: true,
+      pendingUser: {
+        full_name: user.full_name || '',
+        email: user.email || '',
+        department: user.department || '',
+        role: user.role || '',
+        secondary_role: user.secondary_role || '',
+        status: user.status || 'pending',
+      },
       error: 'Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.',
     });
   }
@@ -2169,6 +2381,15 @@ app.post('/api/db/auth/login', (req, res) => {
   if (!String(user.role || '').trim()) {
     return res.status(403).json({
       success: false,
+      pendingApproval: true,
+      pendingUser: {
+        full_name: user.full_name || '',
+        email: user.email || '',
+        department: user.department || '',
+        role: '',
+        secondary_role: '',
+        status: 'pending',
+      },
       error: 'Account status: Pending Approval (No role assigned yet by the Administrator).',
     });
   }
@@ -2272,10 +2493,9 @@ app.post('/api/db/auth/forgot-password', async (req, res) => {
     success: true,
     mail_sent: mailResult.sent,
     emailConfigured: mailResult.configured,
-    dev_reset_code: mailResult.configured ? undefined : code,
     message: mailResult.sent
       ? `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
-      : 'Password reset code generated (preview mode — configure SMTP to deliver via Gmail).',
+      : 'Email delivery is not configured on this server. Please use Firebase password reset or contact your Administrator.',
   });
 });
 

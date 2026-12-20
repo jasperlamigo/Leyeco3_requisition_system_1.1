@@ -5,7 +5,10 @@
 
 .bac-form-scroll {
   width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   padding: 0.35rem 0;
   margin: 0 auto;
   box-sizing: border-box;

@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -178,7 +178,7 @@
                   <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
                   <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
                 </svg>
-                <span>Verify with Google (Online)</span>
+                <span>Verify with Google</span>
               </button>
             </div>
             <div id="regEmailVerifyBox" class="reg-verify-box hidden">
@@ -200,7 +200,7 @@
 
           <div class="input-row">
             <div class="input-group">
-              <label for="regPassword">Password</label>
+              <label for="regPassword">Password <span id="regPasswordOptTag" class="reg-pass-opt-tag hidden">(Optional: Link Password)</span></label>
               <div class="password-box">
                 <input type="password" id="regPassword" name="new-password" autocomplete="new-password" placeholder="Create password" required />
                 <button type="button" class="toggle-pass" data-target="regPassword" aria-label="Show password">
@@ -213,7 +213,7 @@
             </div>
 
             <div class="input-group">
-              <label for="regConfirmPassword">Confirm Password</label>
+              <label for="regConfirmPassword">Confirm Password <span id="regConfirmPassOptTag" class="reg-pass-opt-tag hidden">(Optional)</span></label>
               <div class="password-box">
                 <input type="password" id="regConfirmPassword" name="confirm-password" autocomplete="new-password" placeholder="Confirm password" required />
                 <button type="button" class="toggle-pass" data-target="regConfirmPassword" aria-label="Show password">
@@ -225,6 +225,9 @@
               </div>
             </div>
           </div>
+          <small id="regPasswordOptionalHint" class="reg-pass-opt-hint hidden">
+            Google account verified — Password is optional. Leave blank to sign in with Google, or enter one to also link email/password sign-in.
+          </small>
 
           <button type="submit" class="primary-btn auth-lightning-btn"><span class="auth-btn-label">Register</span></button>
 
@@ -232,6 +235,57 @@
             <button type="button" id="mobileBackToLoginBtn" class="mobile-switch-btn">Back to Sign In</button>
           </div>
         </form>
+      </div>
+
+      <!-- Dedicated Pending Admin Approval Notice Screen (Replaces Auth Panels when Pending) -->
+      <div id="pendingApprovalPanel" class="auth-form-area pending-approval-panel hidden" role="region" aria-labelledby="pendingApprovalTitle">
+        <div class="pending-approval-emblem" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+        </div>
+        <div class="pending-approval-badge">Pending Admin Approval</div>
+        <h2 id="pendingApprovalTitle" class="pending-approval-title">Account Awaiting Approval</h2>
+        <p id="pendingApprovalSubtitle" class="pending-approval-subtitle">
+          Your account is already registered and is waiting for the System Administrator to verify and activate your access.
+        </p>
+
+        <div class="pending-approval-details" id="pendingApprovalDetails">
+          <div class="pending-detail-row">
+            <span class="pending-detail-label">Account Name</span>
+            <strong id="pendingDetailName">—</strong>
+          </div>
+          <div class="pending-detail-row">
+            <span class="pending-detail-label">Email</span>
+            <strong id="pendingDetailEmail">—</strong>
+          </div>
+          <div class="pending-detail-row">
+            <span class="pending-detail-label">Department</span>
+            <strong id="pendingDetailDept">—</strong>
+          </div>
+          <div class="pending-detail-row">
+            <span class="pending-detail-label">Requested Role</span>
+            <strong id="pendingDetailRole">—</strong>
+          </div>
+          <div class="pending-detail-row">
+            <span class="pending-detail-label">Status</span>
+            <strong id="pendingDetailStatus" class="pending-status-text">Pending Approval</strong>
+          </div>
+        </div>
+
+        <p class="pending-approval-note">
+          Once the Administrator activates your account, simply return to Sign In and use <strong>Continue with Google</strong> or your linked credentials.
+        </p>
+
+        <div class="pending-approval-actions">
+          <button type="button" id="pendingRecheckGoogleBtn" class="primary-btn pending-recheck-btn">
+            <span>Check Status with Google</span>
+          </button>
+          <button type="button" id="pendingBackToLoginBtn" class="ghost-3d-btn pending-back-btn">
+            Back to Sign In
+          </button>
+        </div>
       </div>
     </section>
   </main>

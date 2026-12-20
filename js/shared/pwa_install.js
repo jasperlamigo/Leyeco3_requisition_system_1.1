@@ -193,9 +193,83 @@
     return false;
   }
 
+  function detectIOSSafari() {
+    if (!detectIOS()) return false;
+    if (detectInAppBrowser()) return false;
+    const ua = String(global.navigator.userAgent || '');
+    // Exclude non-Safari iOS browsers (Chrome, Firefox, Edge, Opera)
+    if (/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua)) return false;
+    return /Safari/i.test(ua);
+  }
+
+  function removeIosBanner() {
+    const existing = document.getElementById('leyecoIosInstallBanner');
+    if (!existing) return;
+    if (existing.classList.contains('leaving')) return;
+    existing.classList.add('leaving');
+    setTimeout(() => existing.remove(), 220);
+  }
+
+  function showIosInstallBanner(force = false) {
+    if (detectStandalone()) return;
+    if (!detectIOS()) return;
+    if (!force && !detectIOSSafari()) return;
+    if (!force && isDismissedThisSession()) return;
+    if (document.getElementById('leyecoIosInstallBanner')) return;
+
+    const banner = document.createElement('div');
+    banner.id = 'leyecoIosInstallBanner';
+    banner.className = 'leyeco-ios-banner no-print';
+    banner.setAttribute('role', 'region');
+    banner.setAttribute('aria-label', 'Install on iPhone');
+    banner.innerHTML = `
+      <img src="/assets/apple-touch-icon.png" alt="LEYECO III" class="leyeco-ios-banner-icon" />
+      <div class="leyeco-ios-banner-body">
+        <div class="leyeco-ios-banner-title">Install on iPhone</div>
+        <div class="leyeco-ios-banner-sub">
+          Tap
+          <span class="leyeco-ios-share-chip" aria-label="Share">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/>
+              <path d="m7 8 5-5 5 5"/>
+              <path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/>
+            </svg>
+            Share
+          </span>
+          then <strong>Add to Home Screen</strong>
+        </div>
+      </div>
+      <button type="button" class="leyeco-ios-banner-btn" id="leyecoIosHowToBtn">Steps</button>
+      <button type="button" class="leyeco-ios-banner-close" id="leyecoIosCloseBtn" aria-label="Dismiss Install on iPhone banner" title="Close">&#10005;</button>
+    `;
+
+    const dismiss = (e) => {
+      if (e) e.stopPropagation();
+      markDismissedThisSession();
+      removeIosBanner();
+    };
+
+    banner.querySelector('#leyecoIosCloseBtn')?.addEventListener('click', dismiss);
+    banner.querySelector('#leyecoIosHowToBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openGuideModal();
+    });
+    banner.addEventListener('click', () => openGuideModal());
+
+    document.body.appendChild(banner);
+  }
+
   function showInstallPopup(force = false) {
     if (detectStandalone()) return;
     if (!force && isDismissedThisSession()) return;
+
+    // On iOS Safari (where beforeinstallprompt is unsupported), show the dedicated non-intrusive bottom banner
+    if (detectIOSSafari()) {
+      removeInstallPopup();
+      showIosInstallBanner(force);
+      return;
+    }
+
     if (document.getElementById('leyecoInstallHeadsUp')) return;
 
     const stack = ensureHeadsUpStack();
@@ -206,8 +280,10 @@
     card.setAttribute('aria-label', 'Install LEYECO III App');
 
     const subtitle = detectIOS()
-      ? 'Tap to add to your Home Screen like Messenger'
-      : 'Tap here to download & open as an app';
+      ? 'Open in Safari, then tap Share → Add to Home Screen'
+      : deferredPrompt
+        ? 'Install directly for fullscreen native-like access'
+        : 'Tap to add to your Home Screen as an app';
 
     card.innerHTML = `
       <div class="leyeco-headsup-icon leyeco-install-popup-icon">
@@ -216,12 +292,12 @@
       <div class="leyeco-headsup-body">
         <div class="leyeco-headsup-meta">
           <span>LEYECO III · APP</span>
-          <span>Install</span>
+          <span>${deferredPrompt ? 'Ready' : 'Install'}</span>
         </div>
-        <div class="leyeco-headsup-title">Download LEYECO III App</div>
+        <div class="leyeco-headsup-title">Install LEYECO III App</div>
         <div class="leyeco-headsup-msg">${subtitle}</div>
       </div>
-      <span class="leyeco-install-popup-pill">Install</span>
+      <button type="button" id="leyecoInstallActionBtn" class="leyeco-install-popup-pill">Install App</button>
       <button type="button" class="leyeco-headsup-close" aria-label="Dismiss install prompt" title="Close">&#10005;</button>
     `;
 
@@ -232,6 +308,10 @@
     };
 
     card.querySelector('.leyeco-headsup-close')?.addEventListener('click', dismiss);
+    card.querySelector('#leyecoInstallActionBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      promptInstall();
+    });
     card.addEventListener('click', () => {
       promptInstall();
     });
@@ -300,13 +380,22 @@
     deferredPrompt = e;
     if (!detectStandalone()) {
       clearTimeout(popupTimer);
-      showInstallPopup(false);
+      const existingCard = document.getElementById('leyecoInstallHeadsUp');
+      if (existingCard) {
+        const metaRight = existingCard.querySelector('.leyeco-headsup-meta span:last-child');
+        const msgEl = existingCard.querySelector('.leyeco-headsup-msg');
+        if (metaRight) metaRight.textContent = 'Ready';
+        if (msgEl) msgEl.textContent = 'Install directly for fullscreen native-like access';
+      } else {
+        showInstallPopup(false);
+      }
     }
   });
 
   global.addEventListener('appinstalled', () => {
     deferredPrompt = null;
     removeInstallPopup();
+    removeIosBanner();
     notifyTop('LEYECO III Installed', 'App added to your device! Open it anytime from your Home Screen.');
   });
 
@@ -323,9 +412,11 @@
     isStandalone: detectStandalone,
     isInstallable: () => Boolean(deferredPrompt),
     isIOS: detectIOS,
+    isIOSSafari: detectIOSSafari,
     isInAppBrowser: detectInAppBrowser,
     promptInstall,
     showInstallPopup,
+    showIosInstallBanner,
     openGuideModal,
   };
 })(window);

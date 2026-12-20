@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -55,6 +55,14 @@
             <strong>Approver History</strong>
           </span>
           <span class="pill-count" id="menuApproverHistoryCount">0</span>
+        </button>
+
+        <button type="button" class="menu-option-card req-top-tab" data-view="po-receiving">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+            <strong>PO Receiving</strong>
+          </span>
+          <span class="pill-count" id="menuPoReceivingCount">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="create">
@@ -142,7 +150,6 @@
         <div class="panel-head" style="justify-content: flex-end;">
           <div class="review-head-actions">
             <button type="button" id="printReviewFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
-            <button type="button" id="closeReviewBtn" class="primary-3d-btn" aria-label="Close" title="Close">&#10005;</button>
           </div>
         </div>
 
@@ -246,6 +253,35 @@
       </section>
 
       <!-- VIEW 2: CREATE REQUISITION (APPROVER OWN ACCOUNT) -->
+      <!-- VIEW: WAREHOUSE PO RECEIVING (PARTIAL & COMPLETE DELIVERY) -->
+      <section id="viewPoReceiving" class="panel-card view-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Purchase Order Receiving</h2>
+          </div>
+          <input
+            type="text"
+            id="poReceivingSearch"
+            class="mini-search"
+            placeholder="Search PO no., req no., supplier, or status..."
+          />
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>PO No. / RF No.</th>
+                <th>Supplier</th>
+                <th>Department</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="poReceivingTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section id="viewCreateRequisition" class="panel-card view-section hidden">
         <div class="panel-head">
           <div>
@@ -548,11 +584,36 @@
       <div class="fm-modal-toolbar" style="justify-content: flex-end;">
         <div class="fm-modal-actions">
           <button type="button" id="printFmPreviewBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
-          <button type="button" id="closeFmPreviewBtn" class="primary-3d-btn" aria-label="Close" title="Close">&#10005;</button>
         </div>
       </div>
 
       <div id="fmPreviewContainer"></div>
+    </div>
+  </div>
+
+<!-- MODAL 5: PO DELIVERY RECEIVING MODAL -->
+  <div id="poDeliveryModal" class="fm-modal-backdrop hidden">
+    <div class="fm-modal-dialog" style="max-width: 480px;">
+      <div class="fm-modal-toolbar">
+        <strong id="poDeliveryModalTitle">Log Delivery</strong>
+        <button type="button" id="closePoDeliveryModalBtn" class="ghost-btn" aria-label="Close">Close</button>
+      </div>
+      <div style="padding: 16px;">
+        <div id="poDeliveryBanner" class="alert-banner hidden"></div>
+        <p id="poDeliverySummary" style="margin: 0 0 12px; font-size: 0.9rem;"></p>
+        <label for="poDeliveryRemarks" style="display:block; font-weight:600; margin-bottom:6px;">Delivery Remarks</label>
+        <textarea
+          id="poDeliveryRemarks"
+          rows="3"
+          class="mini-search"
+          style="width:100%; margin-bottom:14px;"
+          placeholder="Condition of items, delivery receipt ref, or backorder notes..."
+        ></textarea>
+        <div style="display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" id="cancelPoDeliveryBtn" class="ghost-btn">Cancel</button>
+          <button type="button" id="confirmPoDeliveryBtn" class="primary-btn">Save to Cloud Firestore</button>
+        </div>
+      </div>
     </div>
   </div>
 

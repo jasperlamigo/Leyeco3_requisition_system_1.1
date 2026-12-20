@@ -12,16 +12,42 @@
   function formatAmount(val) {
     const n = Number(val || 0);
     if (!Number.isFinite(n) || n <= 0) return '-';
-    return n.toLocaleString('en-PH', {
+    return `₱${n.toLocaleString('en-PH', {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function computeAbstractSummaryTotal(abstractObj) {
+    if (!abstractObj) return { amount: 0, label: 'Awarded Total' };
+    let awarded = 0;
+    (abstractObj.items || []).forEach((it) => {
+      const winner = (it.quotes || []).find((q) => q && q.isWinner && Number(q.amount) > 0);
+      if (winner) awarded += Number(winner.amount || 0);
     });
+    if (awarded > 0) {
+      return { amount: Math.round(awarded * 100) / 100, label: 'Awarded Total' };
+    }
+    const positiveTotals = (abstractObj.grandTotals || [])
+      .map((t) => Number(t || 0))
+      .filter((t) => Number.isFinite(t) && t > 0);
+    if (positiveTotals.length) {
+      return { amount: Math.round(Math.min(...positiveTotals) * 100) / 100, label: 'Lowest Bid Total' };
+    }
+    return { amount: 0, label: 'Awarded Total' };
   }
 
   function renderBacAbstractForm(containerEl, abstractObj, options = {}) {
     if (!containerEl) return;
     if (!abstractObj) {
-      containerEl.innerHTML = `<div class="empty-cell">No requisition selected for BAC Abstract.</div>`;
+      const emptyHtml = global.LeyecoRequisitionStore?.buildFriendlyEmptyCardHtml
+        ? global.LeyecoRequisitionStore.buildFriendlyEmptyCardHtml({
+            title: 'No requisition selected for BAC Abstract',
+            subtitle: 'Once a requisition is submitted, it will automatically load here for supplier canvassing and bid evaluation.',
+            icon: 'document',
+          })
+        : `<div class="empty-cell">No requisition selected for BAC Abstract.</div>`;
+      containerEl.innerHTML = emptyHtml;
       return;
     }
 
@@ -212,8 +238,21 @@
 
     const compactCls = items.length >= 14 ? ' bac-dense-print' : items.length >= 10 ? ' bac-compact-print' : '';
     const totalTableCols = 4 + suppliers.length * 3;
+    const summaryInfo = computeAbstractSummaryTotal(abstractObj);
+    const amountWords = global.LeyecoRequisitionStore?.amountToPhilippinePesoWords
+      ? global.LeyecoRequisitionStore.amountToPhilippinePesoWords(summaryInfo.amount)
+      : '';
+    const summaryAmtFmt =
+      summaryInfo.amount > 0 ? formatAmount(summaryInfo.amount) : '₱0.00';
+    const printGuardHtml = global.LeyecoRequisitionStore?.buildPrintGuardBarHtml
+      ? global.LeyecoRequisitionStore.buildPrintGuardBarHtml({
+          orientation: 'landscape',
+          label: 'BAC Abstract Print Guard',
+        })
+      : '';
 
     containerEl.innerHTML = `
+      ${printGuardHtml}
       <div class="bac-form-scroll">
         <article class="bac-form-sheet${compactCls}" style="--bac-sup-count: ${supCount};" aria-label="Official LEYECO III BAC Abstract of Quotations">
           <table class="bac-items-table">
@@ -305,6 +344,13 @@
                 <td class="bac-gt-label">GRAND TOTAL</td>
                 ${grandTotalCells}
               </tr>
+              <tr class="bac-amount-words-row">
+                <td colspan="${totalTableCols}" data-bac-amount-words>
+                  <span class="amount-words-lbl">AMOUNT IN WORDS (${escapeHtml(summaryInfo.label)}):</span>
+                  <span class="amount-words-val">${escapeHtml(amountWords)}</span>
+                  <span class="amount-words-num">(${escapeHtml(summaryAmtFmt)})</span>
+                </td>
+              </tr>
             </tbody>
           </table>
 
@@ -333,6 +379,64 @@
       </div>
     `;
 
+    const buildExportAbstractSnapshot = () => {
+      const snap = {
+        ...abstractObj,
+        suppliers: Array.isArray(abstractObj.suppliers)
+          ? abstractObj.suppliers.map((s) => ({ ...s }))
+          : [],
+        items: Array.isArray(abstractObj.items)
+          ? abstractObj.items.map((it) => ({
+              ...it,
+              quotes: Array.isArray(it.quotes) ? it.quotes.map((q) => ({ ...q })) : [],
+            }))
+          : [],
+      };
+      if (editable) {
+        containerEl.querySelectorAll('[data-bac-meta]').forEach((el) => {
+          const k = el.getAttribute('data-bac-meta');
+          if (k) snap[k] = el.value;
+        });
+        containerEl.querySelectorAll('[data-bac-sup-idx][data-bac-sup-field]').forEach((el) => {
+          const sIdx = Number(el.getAttribute('data-bac-sup-idx'));
+          const field = el.getAttribute('data-bac-sup-field');
+          if (Number.isFinite(sIdx) && snap.suppliers[sIdx] && field) {
+            snap.suppliers[sIdx][field] = el.value;
+          }
+        });
+        containerEl.querySelectorAll('input[data-bac-quote-field]').forEach((el) => {
+          const iIdx = Number(el.getAttribute('data-bac-item-idx'));
+          const sIdx = Number(el.getAttribute('data-bac-sup-idx'));
+          const field = el.getAttribute('data-bac-quote-field');
+          const item = snap.items[iIdx];
+          if (!item || !Number.isFinite(sIdx) || !field) return;
+          if (!item.quotes[sIdx]) item.quotes[sIdx] = {};
+          if (field === 'unitPrice') {
+            const raw = String(el.value || '').trim();
+            const num = raw === '' ? '' : Number(raw);
+            item.quotes[sIdx].unitPrice = raw === '' || !Number.isFinite(num) ? '' : num;
+            const qty = Number(item.qty || 0);
+            item.quotes[sIdx].amount =
+              item.quotes[sIdx].unitPrice !== '' && Number(item.quotes[sIdx].unitPrice) > 0
+                ? Math.round(qty * Number(item.quotes[sIdx].unitPrice) * 100) / 100
+                : 0;
+          } else {
+            item.quotes[sIdx][field] = el.value;
+          }
+        });
+        snap.grandTotals = snap.suppliers.map((_, sIdx) => {
+          const sum = snap.items.reduce((acc, it) => acc + Number(it.quotes?.[sIdx]?.amount || 0), 0);
+          return Math.round(sum * 100) / 100;
+        });
+      }
+      return snap;
+    };
+
+    global.LeyecoRequisitionStore?.bindPrintGuardBar?.(containerEl, {
+      onExportDocx: (exporter) => exporter.exportBacAbstractWord(buildExportAbstractSnapshot()),
+      onExportXlsx: (exporter) => exporter.exportBacAbstractExcel(buildExportAbstractSnapshot()),
+    });
+
     if (editable && containerEl.dataset && !containerEl.dataset.bacPrintMirrorBound && typeof containerEl.addEventListener === 'function') {
       containerEl.dataset.bacPrintMirrorBound = '1';
       containerEl.addEventListener('input', (ev) => {
@@ -345,9 +449,65 @@
             : (inp.value || '');
         }
       });
+
+      // Keyboard Navigation (Tab / Enter / Shift+Enter / ArrowUp / ArrowDown) on inline price & brand inputs
+      containerEl.addEventListener('keydown', (ev) => {
+        const inp = ev.target?.closest?.('input[data-bac-quote-field]');
+        if (!inp) return;
+        const itemIdx = Number(inp.getAttribute('data-bac-item-idx'));
+        const supIdx = Number(inp.getAttribute('data-bac-sup-idx'));
+        const field = inp.getAttribute('data-bac-quote-field');
+        if (!Number.isFinite(itemIdx) || !Number.isFinite(supIdx)) return;
+
+        const focusTarget = (nextEl) => {
+          if (!nextEl) return false;
+          ev.preventDefault();
+          nextEl.focus();
+          if (typeof nextEl.select === 'function') nextEl.select();
+          return true;
+        };
+
+        if (ev.key === 'Enter' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          if (ev.key === 'ArrowUp' || (ev.key === 'Enter' && ev.shiftKey)) {
+            const prevRow = containerEl.querySelector(
+              `input[data-bac-item-idx="${itemIdx - 1}"][data-bac-sup-idx="${supIdx}"][data-bac-quote-field="${field}"]`
+            );
+            focusTarget(prevRow);
+            return;
+          }
+          const nextRow = containerEl.querySelector(
+            `input[data-bac-item-idx="${itemIdx + 1}"][data-bac-sup-idx="${supIdx}"][data-bac-quote-field="${field}"]`
+          );
+          if (nextRow) {
+            focusTarget(nextRow);
+            return;
+          }
+          if (ev.key === 'Enter') {
+            const nextSupTop = containerEl.querySelector(
+              `input[data-bac-item-idx="0"][data-bac-sup-idx="${supIdx + 1}"][data-bac-quote-field="${field}"]`
+            );
+            focusTarget(nextSupTop);
+          }
+          return;
+        }
+
+        if (ev.key === 'Tab') {
+          const allQuoteInputs = Array.from(containerEl.querySelectorAll('input[data-bac-quote-field]'));
+          const curPos = allQuoteInputs.indexOf(inp);
+          if (curPos >= 0) {
+            const nextPos = ev.shiftKey ? curPos - 1 : curPos + 1;
+            if (nextPos >= 0 && nextPos < allQuoteInputs.length) {
+              focusTarget(allQuoteInputs[nextPos]);
+            }
+          }
+        }
+      });
     }
   }
 
   global.renderBacAbstractForm = renderBacAbstractForm;
-  global.BacAbstractComponent = { render: renderBacAbstractForm };
+  global.BacAbstractComponent = {
+    render: renderBacAbstractForm,
+    computeAbstractSummaryTotal,
+  };
 })(window);

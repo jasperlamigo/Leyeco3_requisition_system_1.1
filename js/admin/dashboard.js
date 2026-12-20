@@ -349,8 +349,16 @@ function renderTables() {
     orgFilterState.managed.role
   );
 
+  const StoreHelper = window.LeyecoRequisitionStore;
   if (!pending.length) {
-    pendingUsersBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No pending accounts awaiting approval.</td></tr>`;
+    pendingUsersBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
+      ? StoreHelper.buildFriendlyEmptyRowHtml({
+          colSpan: 6,
+          title: 'All caught up!',
+          subtitle: 'No pending account registrations awaiting Admin approval right now.',
+          icon: 'check',
+        })
+      : `<tr><td colspan="6" class="empty-cell">No pending accounts awaiting approval.</td></tr>`;
   } else {
     pendingUsersBody.innerHTML = pending
       .map(
@@ -387,7 +395,14 @@ function renderTables() {
   }
 
   if (!managed.length) {
-    managedUsersBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No active or managed accounts found.</td></tr>`;
+    managedUsersBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
+      ? StoreHelper.buildFriendlyEmptyRowHtml({
+          colSpan: 5,
+          title: 'No matching accounts',
+          subtitle: 'Try clearing your department/role filter or search query.',
+          icon: 'search',
+        })
+      : `<tr><td colspan="5" class="empty-cell">No active or managed accounts found.</td></tr>`;
   } else {
     managedUsersBody.innerHTML = managed
       .map((u) => {
@@ -457,6 +472,10 @@ function syncPendingCloudUsers(users) {
 }
 
 async function loadUsers() {
+  if (!allUsers.length && window.LeyecoRequisitionStore?.buildSkeletonRowsHtml) {
+    if (pendingUsersBody) pendingUsersBody.innerHTML = window.LeyecoRequisitionStore.buildSkeletonRowsHtml(6, 3);
+    if (managedUsersBody) managedUsersBody.innerHTML = window.LeyecoRequisitionStore.buildSkeletonRowsHtml(5, 4);
+  }
   try {
     const res = await window.LeyecoData.fetch('admin/get_users', {
       method: 'GET',
@@ -765,9 +784,70 @@ const menuSigHistoryCount = document.getElementById('menuSigHistoryCount');
 
 let currentHistorySubTab = 'login';
 
+const toggleAdminLoginVisibilityBtn = document.getElementById('toggleAdminLoginVisibilityBtn');
+const HIDE_ADMIN_LOGINS_KEY = 'leyeco_admin_hide_own_logins_v1';
+let hideAdminOwnLogins = (() => {
+  try {
+    const saved = localStorage.getItem(HIDE_ADMIN_LOGINS_KEY);
+    return saved === null ? true : saved === '1';
+  } catch (_e) {
+    return true;
+  }
+})();
+
+const EYE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`;
+const EYE_OFF_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`;
+
+function isAdminOwnLoginEntry(item) {
+  if (!item) return false;
+  const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+  const popUser = typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+    ? window.LeyecoUserPopover.getCurrentUser()
+    : null;
+  const curEmail = String(fbUser?.email || popUser?.email || '').trim().toLowerCase();
+  const curName = String(fbUser?.displayName || popUser?.full_name || popUser?.fullName || popUser?.name || '').trim().toLowerCase();
+  const itemEmail = String(item.email || '').trim().toLowerCase();
+  const itemName = String(item.full_name || '').trim().toLowerCase();
+  const itemRole = String(item.role || '').trim().toLowerCase();
+  if (curEmail && itemEmail && itemEmail === curEmail) return true;
+  if (itemRole === 'admin' || itemRole === 'administrator' || itemRole === 'super admin') return true;
+  if (!itemEmail && curName && itemName && itemName === curName) return true;
+  return false;
+}
+
+function getVisibleLoginHistoryList() {
+  const list = Array.isArray(allLoginHistory) ? allLoginHistory : [];
+  if (!hideAdminOwnLogins) return list;
+  return list.filter((item) => !isAdminOwnLoginEntry(item));
+}
+
+function syncAdminLoginVisibilityBtn() {
+  if (!toggleAdminLoginVisibilityBtn) return;
+  const showing = !hideAdminOwnLogins;
+  toggleAdminLoginVisibilityBtn.classList.toggle('is-showing', showing);
+  toggleAdminLoginVisibilityBtn.setAttribute('aria-pressed', showing ? 'true' : 'false');
+  const label = showing ? 'Hide my Admin login history' : 'Show my Admin login history';
+  toggleAdminLoginVisibilityBtn.setAttribute('title', label);
+  toggleAdminLoginVisibilityBtn.setAttribute('aria-label', label);
+  toggleAdminLoginVisibilityBtn.innerHTML = showing ? EYE_ICON_SVG : EYE_OFF_ICON_SVG;
+}
+
+syncAdminLoginVisibilityBtn();
+
+toggleAdminLoginVisibilityBtn?.addEventListener('click', () => {
+  hideAdminOwnLogins = !hideAdminOwnLogins;
+  try {
+    localStorage.setItem(HIDE_ADMIN_LOGINS_KEY, hideAdminOwnLogins ? '1' : '0');
+  } catch (_e) {
+    // ignore storage errors
+  }
+  syncAdminLoginVisibilityBtn();
+  renderLoginHistory();
+});
+
 function updateHistoryTopBadgeCount() {
   if (!menuHistoryTotalCount) return;
-  const loginCount = Array.isArray(allLoginHistory) ? allLoginHistory.length : 0;
+  const loginCount = getVisibleLoginHistoryList().length;
   const sigCount = Number(menuSigHistoryCount?.textContent || 0) || 0;
   menuHistoryTotalCount.textContent = loginCount + sigCount;
 }
@@ -804,11 +884,15 @@ function buildGroupedSignatureRows(profiles, history) {
   const uidToCanon = new Map();
   const emailToCanon = new Map();
   const nameToCanon = new Map();
+  const uidToEmail = new Map();
+  const nameToEmail = new Map();
 
   const registerIdentity = ({ uid, email, name }) => {
     const cleanUid = String(uid || '').trim();
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanName = String(name || '').trim().toLowerCase();
+    if (cleanUid && cleanEmail && !uidToEmail.has(cleanUid)) uidToEmail.set(cleanUid, cleanEmail);
+    if (cleanName && cleanEmail && !nameToEmail.has(cleanName)) nameToEmail.set(cleanName, cleanEmail);
     const canon =
       (cleanEmail && emailToCanon.get(cleanEmail)) ||
       (cleanUid && uidToCanon.get(cleanUid)) ||
@@ -866,7 +950,16 @@ function buildGroupedSignatureRows(profiles, history) {
     const itemReason = String(item?.reason || '').trim();
     const isItemAuto = itemReason.toLowerCase() === 'active registered official signature';
     const itemIsActive = forceActive || item?.status === 'Active';
-    const itemEmail = String(item?.ownerEmail || item?.email || '').trim().toLowerCase();
+    const itemUid = String(item?.ownerUid || item?.uid || '').trim();
+    const itemNameLower = String(item?.approverName || item?.fullName || '').trim().toLowerCase();
+    const itemEmail =
+      String(item?.ownerEmail || item?.email || '').trim().toLowerCase() ||
+      (itemUid && uidToEmail.get(itemUid)) ||
+      (itemNameLower && nameToEmail.get(itemNameLower)) ||
+      '';
+    const defaultReason = itemIsActive
+      ? 'Registered Official Signature'
+      : 'Previous Official Signature';
 
     if (!existing) {
       group.sigsByUrl.set(cleanUrl, {
@@ -878,7 +971,7 @@ function buildGroupedSignatureRows(profiles, history) {
         department: item?.department || '',
         signatureDataUrl: cleanUrl,
         status: itemIsActive ? 'Active' : 'Archived',
-        reason: itemReason || 'Initial Account Security Signature Registration',
+        reason: itemReason || defaultReason,
         timestamp: item?.timestamp || item?.registeredAt || '',
       });
     } else {
@@ -886,7 +979,7 @@ function buildGroupedSignatureRows(profiles, history) {
       const nextReason =
         !isItemAuto && itemReason && (existingAuto || !existing.reason)
           ? itemReason
-          : (existing.reason || itemReason || 'Initial Account Security Signature Registration');
+          : (existing.reason || itemReason || defaultReason);
       group.sigsByUrl.set(cleanUrl, {
         ...existing,
         id: Math.max(Number(existing.id) || 0, Number(item?.id) || 0),
@@ -925,7 +1018,7 @@ function buildGroupedSignatureRows(profiles, history) {
         approverName: p.fullName || p.email || 'Staff User',
         role: p.role || p.roleKey || 'Staff',
         department: p.department || '',
-        reason: 'Initial Account Security Signature Registration',
+        reason: 'Registered Official Signature',
         timestamp: p.registeredAt || '',
       },
       activeUrl,
@@ -1315,19 +1408,14 @@ const ADMIN_VIEWS = {
 let allLoginHistory = [];
 
 function getFallbackLoginHistory() {
-  try {
-    const mirror = JSON.parse(localStorage.getItem('leyeco_firebase_mirror_v1') || 'null');
-    if (Array.isArray(mirror?.login_history) && mirror.login_history.length) {
-      return mirror.login_history;
-    }
-  } catch (e) {
-    // ignore
-  }
   return [];
 }
 
 function renderLoginHistory() {
-  const list = Array.isArray(allLoginHistory) ? allLoginHistory : [];
+  syncAdminLoginVisibilityBtn();
+  const fullList = Array.isArray(allLoginHistory) ? allLoginHistory : [];
+  const list = getVisibleLoginHistoryList();
+  const hiddenAdminCount = fullList.length - list.length;
   if (menuLoginHistoryCount) menuLoginHistoryCount.textContent = list.length;
   updateHistoryTopBadgeCount();
   renderOrgFilterBar(
@@ -1354,7 +1442,18 @@ function renderLoginHistory() {
   });
 
   if (!filtered.length) {
-    loginHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No login records found.</td></tr>`;
+    const emptySub =
+      hiddenAdminCount > 0 && hideAdminOwnLogins && !q
+        ? `Your own Admin logins (${hiddenAdminCount}) are hidden. Click the eye icon above to view them.`
+        : 'Staff sign-ins and signature verification logs will appear here.';
+    loginHistoryBody.innerHTML = window.LeyecoRequisitionStore?.buildFriendlyEmptyRowHtml
+      ? window.LeyecoRequisitionStore.buildFriendlyEmptyRowHtml({
+          colSpan: 5,
+          title: 'No login records found',
+          subtitle: emptySub,
+          icon: 'inbox',
+        })
+      : `<tr><td colspan="5" class="empty-cell">${escapeHtml(emptySub)}</td></tr>`;
     return;
   }
 
@@ -1455,8 +1554,22 @@ function renderAdminPipeline() {
     );
   });
 
+  if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+    adminPipelineBody.innerHTML = Store.buildSkeletonRowsHtml(5, 4);
+    return;
+  }
+
   if (!filteredReqs.length) {
-    adminPipelineBody.innerHTML = `<tr><td colspan="5" class="empty-cell">No requisitions in the pipeline match your filter.</td></tr>`;
+    adminPipelineBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+      ? Store.buildFriendlyEmptyRowHtml({
+          colSpan: 5,
+          title: q ? 'No matching requisitions' : 'Requisition pipeline is clear',
+          subtitle: q
+            ? 'No requisitions in the pipeline match your search or department/role filter.'
+            : 'Submitted requisitions across all departments will appear here live.',
+          icon: q ? 'search' : 'check',
+        })
+      : `<tr><td colspan="5" class="empty-cell">No requisitions in the pipeline match your filter.</td></tr>`;
     return;
   }
 
@@ -1475,9 +1588,9 @@ function renderAdminPipeline() {
           <td>${escapeHtml(r.purpose)}</td>
           <td>${escapeHtml(formatAdminDisplayRole(r.current_stage))}</td>
           <td>
-            <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:nowrap;">
               <span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span>
-              <button type="button" class="action-btn btn-secondary" data-admin-open-fm-id="${r.id}" title="View Official FM-PUR-05" aria-label="View FM-PUR-05" style="padding:0.28rem 0.55rem;min-height:30px;font-size:0.78rem;">View Form</button>
+              <button type="button" class="ghost-3d-btn btn-view-icon" data-admin-open-fm-id="${escapeHtml(r.id)}" title="View FM-PUR-05" aria-label="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
             </div>
           </td>
         </tr>`;
@@ -1491,9 +1604,12 @@ function renderAdminPipeline() {
 
 function openAdminFmModal(reqId) {
   const Store = window.LeyecoRequisitionStore;
-  const renderForm = window.LeyecoFmPur05?.render;
+  const renderForm = window.renderFmPur05Form || window.FmPur05Component?.render;
   if (!Store || !renderForm || !adminFmFormModal || !adminFmModalFormContainer) return;
-  const req = Store.getRequisitionById(reqId);
+  let req = Store.getRequisitionById(reqId);
+  if (!req && typeof Store.getRequisitions === 'function') {
+    req = Store.getRequisitions().find((r) => String(r?.id) === String(reqId)) || null;
+  }
   if (!req) return;
   adminActiveFmReqId = req.id;
   renderForm(adminFmModalFormContainer, req);
@@ -1503,7 +1619,9 @@ function openAdminFmModal(reqId) {
 adminPipelineBody?.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-admin-open-fm-id]');
   if (!btn) return;
-  openAdminFmModal(Number(btn.dataset.adminOpenFmId));
+  const rawId = btn.dataset.adminOpenFmId;
+  const numId = Number(rawId);
+  openAdminFmModal(Number.isFinite(numId) && String(numId) === String(rawId) ? numId : rawId);
 });
 
 adminCloseFmModalBtn?.addEventListener('click', () => {
@@ -1665,7 +1783,7 @@ function scheduleLiveUsersReload(toastMsg = '') {
   clearTimeout(liveReloadDebounceTimer);
   liveReloadDebounceTimer = setTimeout(async () => {
     await loadUsers();
-    if (currentAdminView === 'login-history') {
+    if (currentAdminView === 'history') {
       await loadLoginHistory();
     }
     window.LeyecoRequisitionStore?.syncFromServer?.();
@@ -1829,17 +1947,11 @@ function syncPendingCloudSigReviews() {
     }
 
     Promise.allSettled(tasks)
-      .then(() => {
-        fetch('/api/db/workflow/sync', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-          body: JSON.stringify({
-            action: 'sig_cloud_synced',
-            changeRequest: Object.assign({}, cr, { needsCloudSync: false }),
-            sigHistoryEntry: createdOrMatchedHist || null,
-          }),
-        }).catch(() => {});
+      .then((results) => {
+        const failed = results.some((r) => r.status === 'rejected');
+        if (failed) {
+          syncedCloudSigKeys.delete(key);
+        }
       })
       .catch(() => {
         syncedCloudSigKeys.delete(key);
@@ -1860,10 +1972,43 @@ function syncPendingCloudSigReviews() {
     const resolvedEmail = pEmail || String(matchedU?.email || '').trim().toLowerCase();
     const roleKey = p.roleKey || p.key || p.role || matchedU?.role || 'Staff';
 
-    const alreadyInHistory = history.some(
+    const matchingHistEntries = history.filter(
       (h) => h && String(h.signatureDataUrl || '').trim() === sigUrl
     );
-    if (alreadyInHistory) return;
+    const alreadyInHistory = matchingHistEntries.length > 0;
+
+    // Also clean up duplicate Active entries in Firestore for the same user when Admin views dashboard
+    if (alreadyInHistory) {
+      const activeForUser = history
+        .filter((h) => {
+          if (!h || h.status !== 'Active') return false;
+          const hEmail = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+          return (
+            (resolvedUid && h.ownerUid && String(h.ownerUid) === String(resolvedUid)) ||
+            (resolvedEmail && hEmail && hEmail === resolvedEmail)
+          );
+        })
+        .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+      if (activeForUser.length > 1) {
+        const keepEntry =
+          activeForUser.find((h) => String(h.signatureDataUrl || '').trim() === sigUrl) ||
+          activeForUser[0];
+        activeForUser.forEach((h) => {
+          if (h !== keepEntry) {
+            h.status = 'Archived';
+            localHistoryChanged = true;
+          }
+        });
+        if (isCloudReady && resolvedUid && typeof sdk.archiveUserSignatureHistory === 'function') {
+          sdk.archiveUserSignatureHistory({
+            ownerUid: resolvedUid,
+            roleKey,
+            keepNumericId: keepEntry.id,
+          }).catch(() => {});
+        }
+      }
+      return;
+    }
 
     const sigFingerprint = `${resolvedUid || resolvedEmail || roleKey}|${sigUrl.length}|${sigUrl.slice(-24)}`;
     if (reconciledActiveHistKeys.has(sigFingerprint)) return;
@@ -1891,13 +2036,14 @@ function syncPendingCloudSigReviews() {
       department: p.department || matchedU?.department || 'LEYECO III',
       signatureDataUrl: sigUrl,
       status: 'Active',
-      reason: 'Active Registered Official Signature',
+      reason: 'Registered Official Signature',
       timestamp: p.registeredAt || Store.formatNow?.() || new Date().toLocaleString(),
+      skipAdminUidFallback: true,
     };
     history.unshift(syncedEntry);
     localHistoryChanged = true;
 
-    if (isCloudReady) {
+    if (isCloudReady && resolvedUid) {
       if (typeof sdk.archiveUserSignatureHistory === 'function') {
         sdk.archiveUserSignatureHistory({
           ownerUid: resolvedUid,
@@ -1909,27 +2055,14 @@ function syncPendingCloudSigReviews() {
         sdk.createSignatureHistory(syncedEntry).catch(() => {});
       }
     }
-    fetch('/api/db/workflow/sync', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-      body: JSON.stringify({
-        action: 'signature_history_reconciled',
-        sigHistoryEntry: syncedEntry,
-      }),
-    }).catch(() => {});
   });
 
   if (localHistoryChanged) {
-    try {
-      localStorage.setItem('leyeco_sig_history_v1', JSON.stringify(history));
-    } catch (_e) {
-      // ignore storage quota errors
-    }
     updateSignatureRegistryStats();
-    if (currentAdminView === 'sig-requests' || currentAdminView === 'sig-specimens' || currentAdminView === 'sig-history') {
+    if (currentAdminView === 'sig-requests' || currentAdminView === 'history') {
       renderSignatureRegistry();
     }
+    window.LeyecoRequisitionStore?.syncFromServer?.();
   }
 }
 

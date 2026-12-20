@@ -244,7 +244,7 @@ function transitionToStep2(email, displayMessage) {
   fpCodeInput?.focus();
 }
 
-// Step 1: Request reset code
+// Step 1: Send Firebase Auth password reset link
 if (requestCodeForm) {
   requestCodeForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -257,9 +257,28 @@ if (requestCodeForm) {
       return;
     }
 
-    setButtonLoading(sendCodeBtn, true, 'Sending...', 'Send Reset Code');
+    setButtonLoading(sendCodeBtn, true, 'Sending...', 'Send Reset Link');
 
     try {
+      const deadline = Date.now() + 4000;
+      while (!window.LeyecoFirebaseSDK?.sendFirebasePasswordReset && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (window.LeyecoFirebaseSDK?.sendFirebasePasswordReset) {
+        const fbRes = await window.LeyecoFirebaseSDK.sendFirebasePasswordReset(email);
+        if (!fbRes?.ok) {
+          showMessage(fbRes?.error || 'Unable to send password reset email.', true);
+          return;
+        }
+        showMessage(
+          fbRes.message || `If a Firebase account exists for ${email}, a password reset link has been sent to your inbox.`
+        );
+        if (fpSubtitle) {
+          fpSubtitle.textContent = `Check your inbox (${email}) for the Firebase password reset link.`;
+        }
+        return;
+      }
+
       const res = await window.LeyecoData.fetch('auth/forgot_password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -271,22 +290,32 @@ if (requestCodeForm) {
         const data = await res.json();
 
         if (!res.ok || !data.success) {
-          showMessage(data.error || 'Unable to send password reset code.', true);
+          showMessage(data.error || 'Unable to send password reset email.', true);
+          return;
+        }
+
+        if (data.firebaseResetLinkSent) {
+          showMessage(
+            data.message || `If a Firebase account exists for ${email}, a password reset link has been sent to your inbox.`
+          );
+          if (fpSubtitle) {
+            fpSubtitle.textContent = `Check your inbox (${email}) for the Firebase password reset link.`;
+          }
           return;
         }
 
         transitionToStep2(
           email,
-          data.message || `A 6-digit password reset code has been sent to ${email} (expires in 15 minutes).`
+          data.message || `A password reset link has been sent to ${email}.`
         );
         return;
       }
 
-      showMessage('Password recovery server is unavailable. Please try again.', true);
+      showMessage('Password recovery service is unavailable. Please try again.', true);
     } catch (err) {
-      showMessage('Unable to connect to the password recovery server. Please try again.', true);
+      showMessage('Unable to connect to Firebase Authentication. Please try again.', true);
     } finally {
-      setButtonLoading(sendCodeBtn, false, 'Sending...', 'Send Reset Code');
+      setButtonLoading(sendCodeBtn, false, 'Sending...', 'Send Reset Link');
     }
   });
 }

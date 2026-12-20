@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
   <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -255,8 +255,23 @@
         <!-- LEFT TAB PANE: LOGIN -->
         <div id="historyLoginPane" class="history-tab-pane" role="tabpanel" aria-labelledby="historyTabLoginBtn">
           <div class="panel-head">
-            <div>
+            <div class="history-pane-title-row">
               <h2>Login</h2>
+              <button
+                type="button"
+                id="toggleAdminLoginVisibilityBtn"
+                class="history-eye-toggle-btn"
+                title="Show my Admin login history"
+                aria-label="Show my Admin login history"
+                aria-pressed="false"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
+                  <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>
+              </button>
             </div>
             <input
               type="text"
@@ -326,7 +341,6 @@
       <div class="fm-modal-toolbar" style="justify-content: flex-end;">
         <div class="fm-modal-actions">
           <button type="button" id="adminPrintFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
-          <button type="button" id="adminCloseFmModalBtn" class="primary-3d-btn" aria-label="Close" title="Close">&#10005;</button>
         </div>
       </div>
       <div id="adminFmModalFormContainer"></div>

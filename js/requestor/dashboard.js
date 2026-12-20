@@ -42,8 +42,6 @@
   const submittedFormBanner = document.getElementById('submittedFormBanner');
   const submittedFormContainer = document.getElementById('submittedFormContainer');
   const printSubmittedFormBtn = document.getElementById('printSubmittedFormBtn');
-  const newReqFromFormBtn = document.getElementById('newReqFromFormBtn');
-  const backToTrackerBtn = document.getElementById('backToTrackerBtn');
   const requestorSigPad = Store.createSignaturePad(requestorSigCanvas);
 
   // Live FM-PUR-05 Preview Modal
@@ -112,16 +110,35 @@
    * Identity Sync
    * ----------------------------------------------------------------------- */
   function readSessionUserForForm() {
-    const keys = ['leyeco_current_user', 'leyeco_firebase_session_v1'];
-    for (const key of keys) {
-      try {
-        const user = JSON.parse(localStorage.getItem(key) || 'null');
-        if (user && typeof user === 'object' && (user.full_name || user.name || user.department || user.email)) {
-          return user;
-        }
-      } catch (e) {
-        // ignore invalid JSON
-      }
+    const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const popUser =
+      typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+        ? window.LeyecoUserPopover.getCurrentUser()
+        : null;
+    if (popUser && typeof popUser === 'object') {
+      return Object.assign({}, popUser, {
+        uid: fbUser?.uid || popUser.uid || '',
+        email: fbUser?.email || popUser.email || '',
+        full_name: popUser.full_name || popUser.name || fbUser?.displayName || '',
+      });
+    }
+    if (fbUser && (fbUser.uid || fbUser.email || fbUser.displayName)) {
+      return {
+        uid: fbUser.uid || '',
+        email: fbUser.email || '',
+        full_name: fbUser.displayName || document.body.dataset.userName || '',
+        role: document.body.dataset.userRole || 'Requestor',
+        department: document.body.dataset.userDept || '',
+      };
+    }
+    const dsName = String(document.body.dataset.userName || '').trim();
+    const dsDept = String(document.body.dataset.userDept || '').trim();
+    if (dsName || dsDept) {
+      return {
+        full_name: dsName,
+        role: document.body.dataset.userRole || 'Requestor',
+        department: dsDept,
+      };
     }
     return null;
   }
@@ -170,7 +187,7 @@
   function loadCurrentRequestorIdentity(forceOverwrite = false) {
     const user = readSessionUserForForm();
     const defaultName =
-      String(user?.full_name || user?.name || document.body.dataset.userName || '').trim() || 'Juan Dela Cruz';
+      String(user?.full_name || user?.name || document.body.dataset.userName || '').trim();
     const defaultRole = formatAccountRolesSummary(user, document.body.dataset.userRole || 'Requestor');
     const defaultDept = String(user?.department || document.body.dataset.userDept || '').trim();
     const reqDepartmentSelect = document.getElementById('reqDepartment');
@@ -294,6 +311,9 @@
     trackerSection?.classList.add('hidden');
     liveTrackerSection?.classList.add('hidden');
     submittedFormSection.classList.remove('hidden');
+    document.querySelectorAll('.menu-option-card[data-view]').forEach((btn) => {
+      btn.classList.remove('active');
+    });
 
     if (submittedFormTitle) {
       submittedFormTitle.textContent = '';
@@ -310,16 +330,6 @@
   }
 
   printSubmittedFormBtn?.addEventListener('click', () => window.print());
-  newReqFromFormBtn?.addEventListener('click', () => {
-    activeSubmittedReqId = null;
-    activeSubmittedControlNo = null;
-    setActiveView('create');
-  });
-  backToTrackerBtn?.addEventListener('click', () => {
-    activeSubmittedReqId = null;
-    activeSubmittedControlNo = null;
-    setActiveView('pending');
-  });
 
   function setActiveView(view) {
     activeView = VIEW_META[view] && view !== 'menu' ? view : lastNonMenuView || 'create';
@@ -458,6 +468,10 @@
   function startEditReturnedRequisition(reqId) {
     const req = Store.getRequisitionById(reqId);
     if (!req) return;
+    if (!isMyRequisition(req)) {
+      showBanner(reqBanner, 'You do not have permission to edit or resubmit this requisition.', true);
+      return;
+    }
     if (!['Returned', 'Disapproved'].includes(req.status)) {
       showBanner(reqBanner, `Requisition ${req.rf_control_no} (${req.status}) can no longer be edited or resubmitted.`, true);
       return;
@@ -504,9 +518,12 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  let reqDraftControls = null;
+
   clearFormBtn?.addEventListener('click', () => {
     const wasEditing = Boolean(editingReqId);
     resetEditModeUI();
+    reqDraftControls?.clearActiveDraft?.();
     requisitionForm?.reset();
     loadCurrentRequestorIdentity(true);
     if (itemsTableBody) {
@@ -522,23 +539,64 @@
     }
   });
 
+  reqDraftControls = Store.mountRequisitionDraftControls?.({
+    formEl: requisitionForm,
+    getDraftData: () => {
+      const items = [];
+      itemsTableBody?.querySelectorAll('.item-row').forEach((row) => {
+        const description = row.querySelector('.item-desc')?.value.trim() || '';
+        const unit = row.querySelector('.item-unit')?.value.trim() || '';
+        const qty = parseFloat(row.querySelector('.item-qty')?.value || 1);
+        const est_unit_cost = parseFloat(row.querySelector('.item-cost')?.value || 0);
+        const remarks = row.querySelector('.item-remarks')?.value.trim() || '';
+        if (description || unit || est_unit_cost > 0 || remarks) {
+          items.push({ qty, unit, description, est_unit_cost, remarks });
+        }
+      });
+      return {
+        requestorName: (reqRequestorNameInput?.value || '').trim(),
+        requestorRole: (reqRequestorRoleInput?.value || '').trim(),
+        department: document.getElementById('reqDepartment')?.value || '',
+        purpose: (document.getElementById('reqPurpose')?.value || '').trim(),
+        items,
+      };
+    },
+    applyDraftData: (draft) => {
+      if (!draft) return;
+      resetEditModeUI();
+      if (reqRequestorNameInput && draft.requestorName) reqRequestorNameInput.value = draft.requestorName;
+      if (reqRequestorRoleInput && draft.requestorRole) reqRequestorRoleInput.value = draft.requestorRole;
+      const deptEl = document.getElementById('reqDepartment');
+      if (deptEl && draft.department) applyDepartmentSelectMatch(deptEl, draft.department, true);
+      const purpEl = document.getElementById('reqPurpose');
+      if (purpEl) purpEl.value = draft.purpose || '';
+      if (itemsTableBody) {
+        itemsTableBody.innerHTML = '';
+        const src = Array.isArray(draft.items) && draft.items.length ? draft.items : [null];
+        src.forEach((it) => itemsTableBody.appendChild(createItemRow(it)));
+        autoItemRowsHelper?.syncRowRequiredAttrs();
+      }
+      recalculateTotals();
+      updateLiveReqPreview();
+    },
+    onStatus: (msg, type) => {
+      showBanner(reqBanner, msg, type === 'error');
+    },
+  });
+
   /* --------------------------------------------------------------------------
    * Render Badges, Filtered Table & Live FM-PUR-05 Modal
    * ----------------------------------------------------------------------- */
   function getCurrentRequestorIdentity() {
-    let user = null;
-    try {
-      user = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-    } catch (e) {
-      user = null;
-    }
-    const name = String(user?.full_name || user?.name || document.body.dataset.userName || reqRequestorNameInput?.value || '')
+    const user = readSessionUserForForm();
+    const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const name = String(user?.full_name || user?.name || fbUser?.displayName || document.body.dataset.userName || '')
       .trim()
       .toLowerCase();
-    const email = String(user?.email || '').trim().toLowerCase();
+    const email = String(fbUser?.email || user?.email || '').trim().toLowerCase();
     const id = user?.id ? Number(user.id) : null;
-    const uid = String(user?.uid || window.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
-    const role = String(user?.role || '').trim().toLowerCase();
+    const uid = String(fbUser?.uid || user?.uid || '').trim();
+    const role = String(user?.role || document.body.dataset.userRole || '').trim().toLowerCase();
     return { name, email, id, uid, role };
   }
 
@@ -605,9 +663,23 @@
         (r.requestor || '').toLowerCase().includes(q)
     );
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      requisitionsBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
       const emptyMsg = VIEW_META[activeView]?.empty || 'No requisitions found.';
-      requisitionsBody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(emptyMsg)}</td></tr>`;
+      requisitionsBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching requisitions' : emptyMsg,
+            subtitle: q
+              ? 'Try clearing or adjusting your search keywords.'
+              : 'New or updated requisitions will appear here automatically.',
+            icon: q ? 'search' : activeView === 'returned' ? 'check' : 'inbox',
+          })
+        : `<tr><td colspan="6" class="empty-cell">${escapeHtml(emptyMsg)}</td></tr>`;
       return;
     }
 
@@ -691,6 +763,10 @@
 
   function openCancelReqModal(req) {
     if (!req || !cancelReqModal) return;
+    if (!isMyRequisition(req)) {
+      showBanner(reqBanner, 'You do not have permission to cancel this requisition.', true);
+      return;
+    }
     pendingCancelReqId = req.id;
     if (cancelReqModalTitle) {
       cancelReqModalTitle.textContent = `Cancel ${req.rf_control_no}?`;
@@ -716,18 +792,31 @@
     if (e.target === cancelReqModal) closeCancelReqModal();
   });
 
-  confirmCancelReqBtn?.addEventListener('click', () => {
-    if (!pendingCancelReqId) return;
+  confirmCancelReqBtn?.addEventListener('click', async () => {
+    if (!pendingCancelReqId || confirmCancelReqBtn.disabled) return;
     const targetId = pendingCancelReqId;
     const customRemarks = (cancelReqReasonInput?.value || '').trim();
-    closeCancelReqModal();
-    const cancelled = Store.cancelRequisition({
-      reqId: targetId,
-      remarks: customRemarks || 'Withdrawn / cancelled by requestor via Requestor Portal.',
-    });
-    if (cancelled) {
+    const prevText = confirmCancelReqBtn.textContent;
+    confirmCancelReqBtn.disabled = true;
+    confirmCancelReqBtn.textContent = 'Cancelling...';
+    try {
+      const cancelFn = Store.cancelRequisitionAsync || Store.cancelRequisition;
+      const cancelled = await cancelFn({
+        reqId: targetId,
+        remarks: customRemarks || 'Withdrawn / cancelled by requestor via Requestor Portal.',
+      });
+      if (!cancelled) {
+        showBanner(reqBanner, 'Unable to cancel this requisition. Please try again.', true);
+        return;
+      }
+      closeCancelReqModal();
       renderRequisitionsTable();
       showBanner(reqBanner, `Requisition ${cancelled.rf_control_no} has been cancelled and withdrawn.`);
+    } catch (err) {
+      showBanner(reqBanner, err?.message || 'Failed to cancel requisition in Cloud Firestore. Please try again.', true);
+    } finally {
+      confirmCancelReqBtn.disabled = false;
+      confirmCancelReqBtn.textContent = prevText;
     }
   });
 
@@ -847,9 +936,38 @@
       return;
     }
 
-    if (editingReqId && Store.resubmitRequisition) {
-      const updated = Store.resubmitRequisition({
-        reqId: editingReqId,
+    if (submitReqBtn?.disabled) return;
+    const prevSubmitDisabled = Boolean(submitReqBtn?.disabled);
+    if (submitReqBtn) submitReqBtn.disabled = true;
+
+    try {
+      if (editingReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
+        const resubmitFn = Store.resubmitRequisitionAsync || Store.resubmitRequisition;
+        const updated = await resubmitFn({
+          reqId: editingReqId,
+          requestorName,
+          requestorRole,
+          department,
+          purpose,
+          items,
+          signatureDataUrl: requestorSigPad.toDataURL(),
+        });
+        if (!updated) {
+          showBanner(reqBanner, 'Unable to resubmit this requisition. Please verify ownership and try again.', true);
+          return;
+        }
+        resetEditModeUI();
+        clearFormBtn?.click();
+        renderRequisitionsTable();
+        showSubmittedFormView(
+          updated,
+          `Requisition ${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
+        );
+        return;
+      }
+
+      const createFn = Store.createRequisitionAsync || Store.createRequisition;
+      const created = await createFn({
         requestorName,
         requestorRole,
         department,
@@ -857,41 +975,32 @@
         items,
         signatureDataUrl: requestorSigPad.toDataURL(),
       });
-      resetEditModeUI();
-      clearFormBtn?.click();
-      renderRequisitionsTable();
-      if (updated) {
-        showSubmittedFormView(
-          updated,
-          `Requisition ${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
-        );
+      if (!created || !created.rf_control_no) {
+        showBanner(reqBanner, 'Failed to save requisition in Cloud Firestore. Please try again.', true);
+        return;
       }
-      return;
+
+      reqDraftControls?.clearActiveDraftOnSubmit?.();
+      clearFormBtn?.click();
+      updateLiveReqPreview();
+      renderRequisitionsTable();
+
+      showSubmittedFormView(
+        created,
+        `Requisition ${created.rf_control_no} submitted! Your e-signature is placed directly above your name on FM-PUR-05.`
+      );
+    } catch (err) {
+      showBanner(reqBanner, err?.message || 'Could not save to Cloud Firestore. Your form was preserved — please try again.', true);
+    } finally {
+      if (submitReqBtn) submitReqBtn.disabled = prevSubmitDisabled;
     }
-
-    const created = Store.createRequisition({
-      requestorName,
-      requestorRole,
-      department,
-      purpose,
-      items,
-      signatureDataUrl: requestorSigPad.toDataURL(),
-    });
-
-    clearFormBtn?.click();
-    updateLiveReqPreview();
-    renderRequisitionsTable();
-
-    showSubmittedFormView(
-      created,
-      `Requisition ${created.rf_control_no} submitted! Your e-signature is placed directly above your name on FM-PUR-05.`
-    );
   });
 
   /* --------------------------------------------------------------------------
    * Live Cross-Tab Sync (`storage` event)
    * ----------------------------------------------------------------------- */
   Store.subscribeToStorage(() => {
+    reqDraftControls?.refresh?.();
     renderRequisitionsTable();
     if (activeModalReqId && fmFormModal && !fmFormModal.classList.contains('hidden')) {
       openFmModal(activeModalReqId);

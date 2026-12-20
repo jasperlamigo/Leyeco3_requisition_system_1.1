@@ -12,6 +12,7 @@
     PURCHASE_ORDERS: 'leyeco_pos_v1',
     ARCHIVE: 'leyeco_archive_v1',
     NOTIFICATIONS: 'leyeco_notifications_v1',
+    DRAFTS: 'leyeco_req_drafts_v1',
   };
 
   (function ensureCleanRealStorage() {
@@ -215,20 +216,133 @@
     return [];
   }
 
-  function readJson(key, fallbackFactory) {
+  const IN_MEMORY_DB_KEYS = new Set([
+    STORAGE_KEYS.REQUISITIONS,
+    STORAGE_KEYS.USERS_SIGNATURES,
+    STORAGE_KEYS.USER_SIGNATURES,
+    STORAGE_KEYS.CHANGE_REQUESTS,
+    STORAGE_KEYS.SIG_HISTORY,
+    STORAGE_KEYS.AOCS,
+    STORAGE_KEYS.PURCHASE_ORDERS,
+    STORAGE_KEYS.ARCHIVE,
+    STORAGE_KEYS.NOTIFICATIONS,
+    STORAGE_KEYS.DRAFTS,
+    'leyeco_requisitions_v1',
+    'leyeco_profiles_v1',
+    'leyeco_firebase_mirror_v1',
+    'leyeco_notifications_owner_v1',
+  ]);
+  const cloudMemoryStore = new Map();
+  let lastNotifCacheOwnerKey = '';
+
+  function purgeInMemoryDbKeysFromLocalStorage() {
     try {
-      const raw = localStorage.getItem(key);
-      if (!raw) {
-        return fallbackFactory();
-      }
-      return JSON.parse(raw);
-    } catch (e) {
+      if (!global.localStorage) return;
+      IN_MEMORY_DB_KEYS.forEach((k) => global.localStorage.removeItem(k));
+    } catch (_e) {
+      // ignore storage errors
+    }
+  }
+  purgeInMemoryDbKeysFromLocalStorage();
+
+  function getAuthoritativeSessionUser() {
+    const fbUser = global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const popUser =
+      typeof global.LeyecoUserPopover?.getCurrentUser === 'function'
+        ? global.LeyecoUserPopover.getCurrentUser()
+        : null;
+    const dataset = global.document?.body?.dataset || {};
+    const uid = String(fbUser?.uid || popUser?.uid || '').trim();
+    const email = String(fbUser?.email || popUser?.email || '').trim().toLowerCase();
+    const fullName = String(popUser?.full_name || popUser?.name || fbUser?.displayName || dataset.userName || '').trim();
+    const role = String(popUser?.role || popUser?.primaryRole || dataset.userRole || '').trim();
+    const secondaryRole = String(popUser?.secondary_role || popUser?.secondaryRole || '').trim();
+    const department = String(popUser?.department || dataset.userDept || '').trim();
+    const gender = popUser?.gender === 'female' || popUser?.gender === 'male' ? popUser.gender : '';
+    const id = popUser?.id ? Number(popUser.id) : null;
+    if (!uid && !email && !fullName) return null;
+    return {
+      uid,
+      id,
+      email,
+      full_name: fullName,
+      name: fullName,
+      role,
+      primaryRole: role,
+      secondary_role: secondaryRole,
+      secondaryRole,
+      department,
+      gender,
+    };
+  }
+
+  function isAdminRoleString(val) {
+    const r = String(val || '').trim().toLowerCase();
+    return r === 'admin' || r === 'super_admin';
+  }
+
+  function isApproverOrAdminRole(user) {
+    if (!user) return false;
+    const roles = [user.role, user.secondary_role, user.secondaryRole].map((r) => String(r || '').trim().toLowerCase());
+    if (roles.some((r) => r === 'admin' || r === 'super_admin')) return true;
+    return roles.some((r) =>
+      [
+        'department head',
+        'warehouse head',
+        'warehouse section head',
+        'budget officer',
+        'auditor',
+        'internal auditor',
+        'general manager',
+        'canvasing',
+        'canvassing',
+        'canvasser',
+        'bac member',
+        'bac member 2',
+        'bac vice-chairperson',
+        'bac vice -chairperson',
+        'bac chairperson',
+        'bac secretary',
+      ].includes(r)
+    );
+  }
+
+  function isRequisitionOwnedByCaller(req, user = getAuthoritativeSessionUser()) {
+    if (!req || !user) return false;
+    if (isAdminRoleString(user.role) || isAdminRoleString(user.secondary_role)) return true;
+    const uUid = String(user.uid || '').trim();
+    const rUid = String(req.ownerUid || '').trim();
+    if (uUid && rUid) return uUid === rUid;
+    const uEmail = String(user.email || '').trim().toLowerCase();
+    const rEmail = String(req.requestor_email || '').trim().toLowerCase();
+    if (uEmail && rEmail) return uEmail === rEmail;
+    return false;
+  }
+
+  function readJson(key, fallbackFactory) {
+    if (!cloudMemoryStore.has(key)) {
+      return fallbackFactory();
+    }
+    try {
+      return JSON.parse(JSON.stringify(cloudMemoryStore.get(key)));
+    } catch (_e) {
       return fallbackFactory();
     }
   }
 
   function writeJson(key, value) {
-    localStorage.setItem(key, JSON.stringify(value));
+    try {
+      cloudMemoryStore.set(key, JSON.parse(JSON.stringify(value)));
+    } catch (_e) {
+      cloudMemoryStore.set(key, value);
+    }
+    try {
+      if (global.localStorage) {
+        global.localStorage.removeItem(key);
+      }
+    } catch (_e) {
+      // ignore storage errors
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -237,8 +351,16 @@
   const inTabSubscribers = new Set();
   const quoteCellTimers = {};
   let serverHydrated = false;
+  let initialSyncSettled = false;
   let syncPromise = null;
   let lastFocusSyncAt = 0;
+
+  setTimeout(() => {
+    if (!initialSyncSettled && !serverHydrated) {
+      initialSyncSettled = true;
+      notifyStoreListeners(null);
+    }
+  }, 3500);
 
   function notifyStoreListeners(changedKey = null) {
     inTabSubscribers.forEach((cb) => {
@@ -318,6 +440,36 @@
       writeJson(STORAGE_KEYS.NOTIFICATIONS, Array.from(deduped.values()));
       touched = true;
     }
+    if (Array.isArray(data.drafts)) {
+      const existingLocal = readJson(STORAGE_KEYS.DRAFTS, () => []);
+      const cloudMap = new Map();
+      data.drafts.forEach((d) => {
+        if (!d) return;
+        const id = String(d.draftId || d.id || '').trim();
+        if (!id) return;
+        cloudMap.set(id, Object.assign({}, d, { id, draftId: id, offlineOnly: false }));
+      });
+      if (Array.isArray(existingLocal)) {
+        existingLocal.forEach((loc) => {
+          if (!loc) return;
+          const id = String(loc.draftId || loc.id || '').trim();
+          if (!id) return;
+          if (!cloudMap.has(id) && loc.offlineOnly) {
+            cloudMap.set(id, loc);
+          } else if (cloudMap.has(id)) {
+            const c = cloudMap.get(id);
+            if (Number(loc.updatedAtMs || 0) > Number(c.updatedAtMs || 0) && loc.offlineOnly) {
+              cloudMap.set(id, loc);
+            }
+          }
+        });
+      }
+      const mergedDrafts = Array.from(cloudMap.values()).sort(
+        (a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0)
+      );
+      writeJson(STORAGE_KEYS.DRAFTS, mergedDrafts);
+      touched = true;
+    }
 
     if (sigDataTouched) {
       const nextSigState = getCurrentUserSignatureState();
@@ -347,14 +499,6 @@
       if (curSession && userRec?.fullName && userRec.fullName !== curSession.full_name) {
         try {
           const updatedSession = Object.assign({}, curSession, { full_name: userRec.fullName });
-          localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(updatedSession));
-          const fbSessRaw = localStorage.getItem('leyeco_firebase_session_v1');
-          if (fbSessRaw) {
-            const fbSess = JSON.parse(fbSessRaw);
-            if (fbSess && typeof fbSess === 'object') {
-              localStorage.setItem('leyeco_firebase_session_v1', JSON.stringify(Object.assign({}, fbSess, { full_name: userRec.fullName })));
-            }
-          }
           global.dispatchEvent(new CustomEvent('leyeco:user-updated', { detail: { user: updatedSession } }));
         } catch (_e) {
           // ignore
@@ -377,12 +521,11 @@
   function handleUnauthorizedResponse(status, data) {
     if (status === 401) {
       try {
-        const cur = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
-        if (cur && cur.authSource === 'local_offline') return;
-      } catch (e) {
+        localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+        localStorage.removeItem('leyeco_firebase_session_v1');
+      } catch (_e) {
         // ignore
       }
-      localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
       window.location.replace((data && data.redirect) || '../auth/index.html?auth=expired');
     } else if (status === 403 && data && data.authorized === false && data.redirect) {
       window.location.replace(data.redirect);
@@ -437,6 +580,12 @@
         // Server offline
       } finally {
         syncPromise = null;
+        if (!initialSyncSettled) {
+          initialSyncSettled = true;
+          if (!serverHydrated) {
+            notifyStoreListeners(null);
+          }
+        }
       }
       return false;
     })();
@@ -492,12 +641,7 @@
     const authUid = String(sdk.getAuthUser?.()?.uid || '').trim();
     if (authUid && activeCloudSyncUid === authUid) return;
     activeCloudSyncUid = authUid || 'signed_in';
-    let activeUser = null;
-    try {
-      activeUser = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
-    } catch (e) {
-      activeUser = null;
-    }
+    const activeUser = getAuthoritativeSessionUser();
     sdk.startLiveSync(activeUser, (partial) => {
       if (!partial) return;
       const merged = {};
@@ -572,12 +716,87 @@
     });
   }
 
-  function computeRequisitionTotal(req) {
+  function parseEffectivePurchaseQty(item) {
+    if (!item) return 0;
+    const rawBal = String(item.balance_for_purchase ?? '').trim();
+    if (rawBal) {
+      const m = rawBal.match(/^\s*([0-9]+(?:\.[0-9]+)?)/);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+      }
+    }
+    const baseQty = Number(item.qty ?? 0);
+    return Number.isFinite(baseQty) && baseQty >= 0 ? baseQty : 0;
+  }
+
+  function computeRequestedRequisitionTotal(req) {
     return (req?.items || []).reduce((sum, item) => {
       const qty = Number(item.qty ?? 0);
       const cost = Number(item.est_unit_cost ?? item.cost ?? 0);
-      return sum + qty * cost;
+      return sum + (Number.isFinite(qty) ? qty : 0) * (Number.isFinite(cost) ? cost : 0);
     }, 0);
+  }
+
+  function computeRequisitionTotal(req) {
+    return (req?.items || []).reduce((sum, item) => {
+      const qty = parseEffectivePurchaseQty(item);
+      const cost = Number(item.est_unit_cost ?? item.cost ?? 0);
+      return sum + qty * (Number.isFinite(cost) ? cost : 0);
+    }, 0);
+  }
+
+  function hasWarehouseBalanceAdjustment(req) {
+    return (req?.items || []).some((item) => {
+      const rawBal = String(item?.balance_for_purchase ?? '').trim();
+      if (!rawBal) return false;
+      const effQty = parseEffectivePurchaseQty(item);
+      const reqQty = Number(item?.qty ?? 0);
+      return Number.isFinite(reqQty) && Math.abs(effQty - reqQty) > 0.0001;
+    });
+  }
+
+  function getUserRoles(userOverride = null) {
+    const u = userOverride && typeof userOverride === 'object' ? userOverride : resolveSessionUserObj() || {};
+    const primary = String(u.role || u.primaryRole || '').trim();
+    const secondary = String(u.secondary_role || u.secondaryRole || '').trim();
+    const roles = [];
+    if (primary) roles.push(primary);
+    if (secondary && secondary.toLowerCase() !== primary.toLowerCase()) roles.push(secondary);
+    return roles;
+  }
+
+  function isUserAdmin(userOverride = null) {
+    return getUserRoles(userOverride).some((r) => {
+      const lower = r.toLowerCase();
+      return lower === 'admin' || lower === 'super_admin';
+    });
+  }
+
+  function isSelfApprovalBlocked(req, userOverride = null) {
+    if (!req) return false;
+    if (req.selfApprovalExempt === true) return false;
+    const u = userOverride && typeof userOverride === 'object' ? userOverride : resolveSessionUserObj() || {};
+    if (isUserAdmin(u)) return false;
+
+    const authUid = String(global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || u.uid || '').trim();
+    const reqOwnerUid = String(req.ownerUid || req.requestorUid || '').trim();
+    if (authUid && reqOwnerUid) {
+      return authUid === reqOwnerUid;
+    }
+
+    const curEmail = String(u.email || global.LeyecoFirebaseSDK?.getAuthUser?.()?.email || '').trim().toLowerCase();
+    const reqEmail = String(req.requestor_email || '').trim().toLowerCase();
+    if (curEmail && reqEmail) {
+      return curEmail === reqEmail;
+    }
+
+    const curName = String(u.full_name || u.name || '').trim().toLowerCase();
+    const reqName = String(req.requestor || '').trim().toLowerCase();
+    if (!reqOwnerUid && !reqEmail && curName && reqName) {
+      return curName === reqName;
+    }
+    return false;
   }
 
   /* --------------------------------------------------------------------------
@@ -606,12 +825,7 @@
   }
 
   function resolveSessionUserObj() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null');
-      return raw && typeof raw === 'object' ? raw : null;
-    } catch (e) {
-      return null;
-    }
+    return getAuthoritativeSessionUser();
   }
 
   function getCurrentUserSignatureState(roleKeyOverride = '') {
@@ -756,22 +970,19 @@
       { skipRemote: true }
     );
 
-    if (resolvedRoleKey) {
-      apiPost('signatures.php', { action: 'register_initial', roleKey: resolvedRoleKey, signatureDataUrl });
-    }
-    pushServerWorkflow({
-      action: 'signature_registered',
-      ref: normEmail || resolvedRoleKey,
-      profileKey: updatedProfile ? resolvedRoleKey : '',
-      profile: updatedProfile || null,
-      userSignature: userSigRecord,
-      sigHistoryEntry: newEntry,
-      notifications: [regNotif],
-    });
     pushCloud((sdk) => {
+      const isCurrentAdmin = String(curSession?.role || '').trim().toLowerCase() === 'admin';
+      const archiveTask =
+        isCurrentAdmin && typeof sdk.archiveUserSignatureHistory === 'function'
+          ? sdk.archiveUserSignatureHistory({
+              ownerUid: curSession?.uid || '',
+              roleKey: resolvedRoleKey,
+              keepNumericId: newEntry.id,
+            })
+          : Promise.resolve();
       const tasks = [
         sdk.saveUserSignature(userSigRecord),
-        sdk.createSignatureHistory(newEntry),
+        archiveTask.then(() => sdk.createSignatureHistory(newEntry)),
         sdk.createNotification(regNotif),
       ];
       if (updatedProfile) {
@@ -879,9 +1090,7 @@
 
     const baseProfile = Object.assign({}, profiles[roleKey]);
     try {
-      const current =
-        JSON.parse(localStorage.getItem(STORAGE_KEYS.CURRENT_USER) || 'null') ||
-        JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
+      const current = getAuthoritativeSessionUser();
       const targetNorm = normalizeRoleAlias(roleKey);
       const matchesRole =
         current &&
@@ -913,10 +1122,27 @@
     profiles[roleKey] = Object.assign({}, getProfile(roleKey), updates);
     writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
     if (!options.skipRemote) {
-      apiPost('signatures.php', { action: 'save_profile', roleKey, updates });
       pushCloud((sdk) => sdk.upsertApproverProfile(roleKey, profiles[roleKey]));
     }
     return profiles[roleKey];
+  }
+
+  async function saveProfileAsync(roleKey, updates) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account first.');
+    }
+    const profiles = getProfiles();
+    const nextProfile = Object.assign({}, getProfile(roleKey), updates);
+    const saved = await sdk.upsertApproverProfile(roleKey, nextProfile);
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm saving profile changes. Please try again.');
+    }
+    profiles[roleKey] = nextProfile;
+    writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
+    return nextProfile;
   }
 
   function registerInitialSignature(roleKey, signatureDataUrl) {
@@ -1000,16 +1226,6 @@
       { skipRemote: true }
     );
 
-    apiPost('signatures.php', { action: 'register_initial', roleKey, signatureDataUrl });
-    pushServerWorkflow({
-      action: 'signature_registered',
-      ref: normEmail || roleKey,
-      profileKey: roleKey,
-      profile,
-      userSignature: userSigRecord,
-      sigHistoryEntry: newEntry,
-      notifications: [regNotif],
-    });
     pushCloud((sdk) => {
       const tasks = [
         sdk.upsertApproverProfile(roleKey, profile),
@@ -1076,7 +1292,39 @@
     return getRequisitions().find((r) => Number(r.id) === Number(id)) || null;
   }
 
-  function createRequisition({
+  function generateUniqueRfControlNo(list, numericId, currentUser) {
+    const now = new Date(numericId);
+    const year = now.getFullYear();
+    const existingSet = new Set(
+      (Array.isArray(list) ? list : []).map((r) => String(r?.rf_control_no || '').trim().toUpperCase())
+    );
+    if (isApproverOrAdminRole(currentUser)) {
+      const maxSeqForYear = (Array.isArray(list) ? list : []).reduce((maxSeq, r) => {
+        const key = parseRfSortKey(r);
+        return key.year === year ? Math.max(maxSeq, key.seq) : maxSeq;
+      }, 0);
+      let nextSeq = Math.max(Array.isArray(list) ? list.length : 0, maxSeqForYear) + 1;
+      let candidate = `RF-${year}-${String(nextSeq).padStart(3, '0')}`;
+      while (existingSet.has(candidate.toUpperCase())) {
+        nextSeq += 1;
+        candidate = `RF-${year}-${String(nextSeq).padStart(3, '0')}`;
+      }
+      return candidate;
+    }
+    // Requestors can only list their own requisitions per Firestore rules (QAP).
+    // Use a date-coded + random 3-digit suffix so concurrent requestors never collide on RF-YYYY-001.
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    let suffix = String(numericId % 1000).padStart(3, '0');
+    let candidate = `RF-${year}-${mm}${dd}-${suffix}`;
+    while (existingSet.has(candidate.toUpperCase())) {
+      suffix = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
+      candidate = `RF-${year}-${mm}${dd}-${suffix}`;
+    }
+    return candidate;
+  }
+
+  function buildNewRequisitionRecord({
     requestorName,
     requestorRole = '',
     department,
@@ -1086,15 +1334,11 @@
     submittedByRole = null,
   }) {
     const list = getRequisitions();
-    const year = new Date().getFullYear();
-    const maxSeqForYear = list.reduce((maxSeq, r) => {
-      const key = parseRfSortKey(r);
-      return key.year === year ? Math.max(maxSeq, key.seq) : maxSeq;
-    }, 0);
-    const nextSeq = Math.max(list.length, maxSeqForYear) + 1;
-    const rfControlNo = `RF-${year}-${String(nextSeq).padStart(3, '0')}`;
+    const numericId = Date.now();
+    const currentUser = getAuthoritativeSessionUser();
+    const fbAuthUser = global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const rfControlNo = generateUniqueRfControlNo(list, numericId, currentUser);
     const nowText = formatNow();
-
     const profiles = getProfiles();
     const cleanItems = (items || []).map((item) => ({
       qty: Number(item.qty || 1),
@@ -1106,26 +1350,15 @@
       remarks: (item.remarks || '').trim(),
     }));
 
-    let currentUser = null;
-    try {
-      currentUser =
-        JSON.parse(localStorage.getItem('leyeco_current_user_v1') || 'null') ||
-        JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-    } catch (e) {
-      currentUser = null;
-    }
-
-    const fbAuthUser = global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
-
     const newReq = {
-      id: Date.now(),
+      id: numericId,
       rf_control_no: rfControlNo,
       date: formatDateOnly(),
       department,
       requestor: requestorName,
-      requestor_email: currentUser?.email || fbAuthUser?.email || '',
+      requestor_email: fbAuthUser?.email || currentUser?.email || '',
       created_by_id: currentUser?.id || null,
-      ownerUid: currentUser?.uid || fbAuthUser?.uid || '',
+      ownerUid: fbAuthUser?.uid || currentUser?.uid || '',
       submitted_by_role: submittedByRole || null,
       requestor_role: String(requestorRole || submittedByRole || currentUser?.role || '').trim(),
       purpose,
@@ -1167,9 +1400,17 @@
         },
       ],
     };
+    return { newReq, list };
+  }
 
-    list.unshift(newReq);
-    saveRequisitions(list);
+  function finalizeCreatedRequisition(newReq, list, { skipMainReqSave = false } = {}) {
+    const rfControlNo = newReq.rf_control_no;
+    const requestorName = newReq.requestor;
+    const department = newReq.department;
+    const submittedByRole = newReq.submitted_by_role;
+
+    const nextList = [newReq, ...list.filter((r) => Number(r.id) !== Number(newReq.id))];
+    saveRequisitions(nextList);
     saveCanvassPoDraft(rfControlNo, {
       poNo: suggestNextPoNo(),
       poAutoAssigned: true,
@@ -1236,32 +1477,40 @@
       },
       { skipRemote: true, stage: 'BAC Abstract' }
     );
-    apiPost('requisitions.php', {
-      action: 'create',
-      requestorName,
-      department,
-      purpose,
-      items: cleanItems,
-      signatureDataUrl,
-      submittedByRole,
-    });
-    pushServerWorkflow({
-      action: 'requisition_created',
-      ref: rfControlNo,
-      requisition: newReq,
-      notifications: [createdNotif, adminNotif, submitActorNotif, bacCanvassNotif, bacAbstractNotif],
-    });
-    pushCloud((sdk) =>
-      Promise.all([
-        sdk.saveRequisition(newReq, 'create'),
+    pushCloud((sdk) => {
+      const ops = [
         sdk.createNotification(createdNotif),
         sdk.createNotification(adminNotif),
         sdk.createNotification(submitActorNotif),
         sdk.createNotification(bacCanvassNotif),
         sdk.createNotification(bacAbstractNotif),
-      ])
-    );
+      ];
+      if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(newReq, 'create'));
+      return Promise.all(ops);
+    });
     return newReq;
+  }
+
+  function createRequisition(params) {
+    const { newReq, list } = buildNewRequisitionRecord(params);
+    return finalizeCreatedRequisition(newReq, list, { skipMainReqSave: false });
+  }
+
+  async function createRequisitionAsync(params) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) {
+      throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    }
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before submitting.');
+    }
+    const { newReq, list } = buildNewRequisitionRecord(params);
+    const saved = await sdk.saveRequisition(newReq, 'create');
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm saving your requisition. Please try again.');
+    }
+    return finalizeCreatedRequisition(newReq, list, { skipMainReqSave: true });
   }
 
   function notifyRequestorBacSigned({ rfControlNo, signerName, signerRole, formLabel = 'BAC Form' }) {
@@ -1353,15 +1602,9 @@
     );
   }
 
-  function approveAndSignRequisition({ reqId, roleKey, signatureDataUrl, remarks, updatedItems }) {
-    const list = getRequisitions();
-    const req = list.find((r) => Number(r.id) === Number(reqId));
-    if (!req) return null;
-
+  function buildApprovedRequisition(originalReq, { roleKey, signatureDataUrl, remarks, updatedItems }) {
+    const req = JSON.parse(JSON.stringify(originalReq));
     const canonicalRole = normalizeApproverRoleKey(roleKey);
-    if (req.status !== 'Pending Approval') return null;
-    if (normalizeApproverRoleKey(req.current_stage) !== canonicalRole) return null;
-
     const profile = getProfile(canonicalRole);
     const actorName = resolveApproverActorName(canonicalRole, profile);
     const roleAliases = getApproverRoleAliases(canonicalRole);
@@ -1371,14 +1614,73 @@
     const nextStageIdx = STAGE_FLOW.indexOf(canonicalRole) + 1;
     const nextStage = STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
 
+    let warehouseReevalNote = '';
     if (Array.isArray(updatedItems) && updatedItems.length === req.items.length) {
-      req.items = req.items.map((item, idx) =>
-        Object.assign({}, item, {
-          warehouse_inventory: updatedItems[idx].warehouse_inventory ?? item.warehouse_inventory,
-          balance_for_purchase: updatedItems[idx].balance_for_purchase ?? item.balance_for_purchase,
-          remarks: updatedItems[idx].remarks ?? item.remarks,
-        })
-      );
+      const beforeTotal = computeRequisitionTotal(req);
+      let balanceOrQtyModified = false;
+      const adjustedItemSummaries = [];
+
+      req.items = req.items.map((item, idx) => {
+        const nextInv = updatedItems[idx].warehouse_inventory ?? item.warehouse_inventory;
+        const nextBal = updatedItems[idx].balance_for_purchase ?? item.balance_for_purchase;
+        const nextRem = updatedItems[idx].remarks ?? item.remarks;
+        const prevEffQty = parseEffectivePurchaseQty(item);
+        const nextItem = Object.assign({}, item, {
+          warehouse_inventory: nextInv,
+          balance_for_purchase: nextBal,
+          remarks: nextRem,
+        });
+        const nextEffQty = parseEffectivePurchaseQty(nextItem);
+        const reqQty = Number(item.qty ?? 0);
+        if (
+          Math.abs(nextEffQty - prevEffQty) > 0.0001 ||
+          Math.abs(nextEffQty - reqQty) > 0.0001 ||
+          String(nextBal ?? '').trim() !== String(item.balance_for_purchase ?? '').trim()
+        ) {
+          balanceOrQtyModified = true;
+          if (Math.abs(nextEffQty - reqQty) > 0.0001) {
+            adjustedItemSummaries.push(
+              `${item.description || `Item #${idx + 1}`}: ${reqQty} → ${nextEffQty} ${item.unit || ''}`.trim()
+            );
+          }
+        }
+        return nextItem;
+      });
+
+      const afterTotal = computeRequisitionTotal(req);
+      const totalChanged = Math.abs(afterTotal - beforeTotal) > 0.005;
+
+      if (balanceOrQtyModified || totalChanged) {
+        const clearedDownstream = [];
+        if (req.signatories) {
+          ['budget_approved', 'checked_by', 'approved_by'].forEach((downKey) => {
+            const existingSlot = req.signatories[downKey];
+            if (existingSlot && (existingSlot.signature_data_url || existingSlot.status === 'signed')) {
+              clearedDownstream.push(existingSlot.role_label || downKey);
+              req.signatories[downKey] = Object.assign({}, existingSlot, {
+                signature_data_url: null,
+                signed_at: null,
+                status: 'pending',
+              });
+            }
+          });
+        }
+        const fmtTotal = (n) =>
+          `₱${Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const parts = [];
+        if (totalChanged) {
+          parts.push(`Warehouse balance adjusted purchase total (${fmtTotal(beforeTotal)} → ${fmtTotal(afterTotal)})`);
+        } else if (adjustedItemSummaries.length) {
+          parts.push(`Warehouse balance updated (${adjustedItemSummaries.slice(0, 3).join('; ')})`);
+        }
+        if (clearedDownstream.length) {
+          parts.push(`Cleared stale downstream signature(s): ${clearedDownstream.join(', ')}`);
+        }
+        if (parts.length) {
+          parts.push('Downstream approvers flagged for fresh re-evaluation.');
+          warehouseReevalNote = parts.join('. ');
+        }
+      }
     }
 
     if (!req.signatories) req.signatories = createEmptySignatories();
@@ -1391,15 +1693,18 @@
       });
     }
 
-    req.approval_history = req.approval_history || [];
+    const baseRemark =
+      (remarks || '').trim() ||
+      (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${nextStage}.`);
+    const combinedRemark = warehouseReevalNote ? `${baseRemark} — ${warehouseReevalNote}` : baseRemark;
+
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
     req.approval_history.push({
       approverName: actorName,
       role: canonicalRole,
       slotKey,
       action: isFinal ? 'Final Approved' : 'Approved',
-      remarks:
-        (remarks || '').trim() ||
-        (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${nextStage}.`),
+      remarks: combinedRemark,
       timestamp: nowText,
       signatureDataUrl,
     });
@@ -1408,7 +1713,13 @@
     if (isFinal) {
       req.status = 'Approved';
     }
+    return { req, canonicalRole, actorName, roleAliases, isFinal, nextStage };
+  }
 
+  function finalizeApprovedRequisition(built, list, { skipMainReqSave = false } = {}) {
+    const { req, canonicalRole, actorName, roleAliases, isFinal, nextStage } = built;
+    const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
+    if (idx >= 0) list[idx] = req;
     saveRequisitions(list);
     const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
     dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
@@ -1471,24 +1782,8 @@
       },
       { skipRemote: true, skipEmail: true, stage: displayNextStage }
     );
-    apiPost('requisitions.php', {
-      action: 'approve',
-      reqId: req.id,
-      controlNo: req.rf_control_no,
-      roleKey: canonicalRole,
-      signatureDataUrl,
-      remarks,
-      updatedItems,
-    });
-    pushServerWorkflow({
-      action: 'requisition_approved',
-      ref: req.rf_control_no,
-      requisition: req,
-      notifications: [notifStage, notifReq, notifActor, notifAdmin],
-    });
-    pushCloud((sdk) =>
-      Promise.all([
-        sdk.saveRequisition(req, 'approve'),
+    pushCloud((sdk) => {
+      const ops = [
         sdk.dismissNotificationsByRef?.(req.rf_control_no, {
           targetRoles: roleAliases,
           titleIncludes: handledTitleTerms,
@@ -1497,20 +1792,56 @@
         sdk.createNotification(notifReq),
         sdk.createNotification(notifActor),
         sdk.createNotification(notifAdmin),
-      ])
-    );
+      ];
+      if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'approve'));
+      return Promise.all(ops);
+    });
     return req;
   }
 
-  function disapproveRequisition({ reqId, roleKey, remarks }) {
+  function approveAndSignRequisition(params) {
     const list = getRequisitions();
-    const req = list.find((r) => Number(r.id) === Number(reqId));
-    if (!req) return null;
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) return null;
+    const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
+    if (existing.status !== 'Pending Approval') return null;
+    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) return null;
+    if (isSelfApprovalBlocked(existing)) return null;
+    const built = buildApprovedRequisition(existing, params);
+    return finalizeApprovedRequisition(built, list, { skipMainReqSave: false });
+  }
 
+  async function approveAndSignRequisitionAsync(params) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before signing.');
+    }
+    const list = getRequisitions();
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
+    const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
+    if (existing.status !== 'Pending Approval') {
+      throw new Error(`Requisition ${existing.rf_control_no} is no longer Pending Approval.`);
+    }
+    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) {
+      throw new Error(`Requisition ${existing.rf_control_no} is no longer at the ${canonicalRole} stage.`);
+    }
+    if (isSelfApprovalBlocked(existing)) {
+      throw new Error('Self-approval is not allowed. Another authorized approver must sign your own requisition.');
+    }
+    const built = buildApprovedRequisition(existing, params);
+    const saved = await sdk.saveRequisition(built.req, 'approve');
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm saving your approval signature. Please try again.');
+    }
+    return finalizeApprovedRequisition(built, list, { skipMainReqSave: true });
+  }
+
+  function buildDisapprovedRequisition(originalReq, { roleKey, remarks }) {
+    const req = JSON.parse(JSON.stringify(originalReq));
     const canonicalRole = normalizeApproverRoleKey(roleKey);
-    if (req.status !== 'Pending Approval') return null;
-    if (normalizeApproverRoleKey(req.current_stage) !== canonicalRole) return null;
-
     const profile = getProfile(canonicalRole);
     const actorName = resolveApproverActorName(canonicalRole, profile);
     const roleAliases = getApproverRoleAliases(canonicalRole);
@@ -1527,7 +1858,7 @@
       });
     }
 
-    req.approval_history = req.approval_history || [];
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
     req.approval_history.push({
       approverName: actorName,
       role: canonicalRole,
@@ -1540,7 +1871,13 @@
 
     req.status = 'Returned';
     req.current_stage = 'Returned to Requestor';
+    return { req, canonicalRole, actorName, roleAliases, remarks: (remarks || '').trim() };
+  }
 
+  function finalizeDisapprovedRequisition(built, list, { skipMainReqSave = false } = {}) {
+    const { req, canonicalRole, actorName, roleAliases, remarks } = built;
+    const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
+    if (idx >= 0) list[idx] = req;
     saveRequisitions(list);
     const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
     dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
@@ -1586,22 +1923,8 @@
       },
       { skipRemote: true, skipEmail: true, stage: 'Returned to Requestor' }
     );
-    apiPost('requisitions.php', {
-      action: 'disapprove',
-      reqId: req.id,
-      controlNo: req.rf_control_no,
-      roleKey: canonicalRole,
-      remarks,
-    });
-    pushServerWorkflow({
-      action: 'requisition_returned',
-      ref: req.rf_control_no,
-      requisition: req,
-      notifications: [retNotif, retActorNotif, retAdminNotif],
-    });
-    pushCloud((sdk) =>
-      Promise.all([
-        sdk.saveRequisition(req, 'disapprove'),
+    pushCloud((sdk) => {
+      const ops = [
         sdk.dismissNotificationsByRef?.(req.rf_control_no, {
           targetRoles: roleAliases,
           titleIncludes: handledTitleTerms,
@@ -1609,17 +1932,55 @@
         sdk.createNotification(retNotif),
         sdk.createNotification(retActorNotif),
         sdk.createNotification(retAdminNotif),
-      ])
-    );
+      ];
+      if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'disapprove'));
+      return Promise.all(ops);
+    });
     return req;
   }
 
-  function resubmitRequisition({ reqId, requestorName, requestorRole = '', department, purpose, items, signatureDataUrl }) {
+  function disapproveRequisition(params) {
     const list = getRequisitions();
-    const req = list.find((r) => Number(r.id) === Number(reqId));
-    if (!req) return null;
-    if (!['Returned', 'Disapproved'].includes(req.status)) return null;
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) return null;
+    const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
+    if (existing.status !== 'Pending Approval') return null;
+    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) return null;
+    if (isSelfApprovalBlocked(existing)) return null;
+    const built = buildDisapprovedRequisition(existing, params);
+    return finalizeDisapprovedRequisition(built, list, { skipMainReqSave: false });
+  }
 
+  async function disapproveRequisitionAsync(params) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before disapproving.');
+    }
+    const list = getRequisitions();
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
+    const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
+    if (existing.status !== 'Pending Approval') {
+      throw new Error(`Requisition ${existing.rf_control_no} is no longer Pending Approval.`);
+    }
+    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) {
+      throw new Error(`Requisition ${existing.rf_control_no} is no longer at the ${canonicalRole} stage.`);
+    }
+    if (isSelfApprovalBlocked(existing)) {
+      throw new Error('Self-disapproval is not allowed on your own requisition.');
+    }
+    const built = buildDisapprovedRequisition(existing, params);
+    const saved = await sdk.saveRequisition(built.req, 'disapprove');
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm returning this requisition. Please try again.');
+    }
+    return finalizeDisapprovedRequisition(built, list, { skipMainReqSave: true });
+  }
+
+  function buildResubmittedRequisition(originalReq, { requestorName, requestorRole = '', department, purpose, items, signatureDataUrl }) {
+    const req = JSON.parse(JSON.stringify(originalReq));
     const nowText = formatNow();
     const profiles = getProfiles();
     const cleanItems = (items || []).map((item) => ({
@@ -1631,6 +1992,25 @@
       balance_for_purchase: '',
       remarks: (item.remarks || '').trim(),
     }));
+
+    // Archive summary of any prior approval signatures before resetting signatories to Stage 1
+    const priorSigners = [];
+    const approvalSlotKeys = [
+      'recommending_approval',
+      'inventory_checked',
+      'budget_approved',
+      'checked_by',
+      'approved_by',
+    ];
+    approvalSlotKeys.forEach((sKey) => {
+      const slot = req.signatories?.[sKey];
+      if (slot && (slot.signature_data_url || slot.status === 'signed')) {
+        const label = slot.role_label || sKey;
+        const signer = slot.name || label;
+        const when = slot.signed_at ? ` @ ${slot.signed_at}` : '';
+        priorSigners.push(`${label} (${signer}${when})`);
+      }
+    });
 
     req.date = formatDateOnly();
     req.requestor = requestorName || req.requestor;
@@ -1664,17 +2044,27 @@
       },
     });
 
-    req.approval_history = req.approval_history || [];
+    const archiveNotice = priorSigners.length
+      ? ` Archived & cleared ${priorSigners.length} prior approval signature(s): ${priorSigners.join(', ')}. Reset to Stage 1 (Department Head).`
+      : ' Cleared prior review state and reset to Stage 1 (Department Head).';
+
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
     req.approval_history.push({
       approverName: req.requestor,
       role: 'Requestor',
       slotKey: 'requested_by',
       action: 'Revised & Resubmitted',
-      remarks: 'Updated items/purpose and re-signed FM-PUR-05 for Department Head review.',
+      remarks: `Updated items/purpose and re-signed FM-PUR-05 for Department Head review.${archiveNotice}`,
       timestamp: nowText,
       signatureDataUrl,
     });
+    return req;
+  }
 
+  function finalizeResubmittedRequisition(req, list, { skipMainReqSave = false } = {}) {
+    const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
+    if (idx >= 0) list[idx] = req;
+    else list.unshift(req);
     saveRequisitions(list);
     dismissNotificationsLocallyByRef(req.rf_control_no, ['returned', 'disapproved']);
     const resubNotif = addNotification(
@@ -1697,25 +2087,8 @@
       },
       { skipRemote: true, skipEmail: true, stage: 'Department Head' }
     );
-    apiPost('requisitions.php', {
-      action: 'resubmit',
-      reqId: req.id,
-      controlNo: req.rf_control_no,
-      requestorName: req.requestor,
-      department: req.department,
-      purpose,
-      items: cleanItems,
-      signatureDataUrl,
-    });
-    pushServerWorkflow({
-      action: 'requisition_resubmitted',
-      ref: req.rf_control_no,
-      requisition: req,
-      notifications: [resubNotif, resubAdminNotif],
-    });
-    pushCloud((sdk) =>
-      Promise.all([
-        sdk.saveRequisition(req, 'resubmit'),
+    pushCloud((sdk) => {
+      const ops = [
         sdk.createNotification(resubNotif),
         sdk.createNotification(resubAdminNotif),
         typeof sdk.dismissNotificationsByRef === 'function'
@@ -1725,21 +2098,53 @@
               titleIncludes: ['returned', 'disapproved'],
             })
           : Promise.resolve(),
-      ])
-    );
+      ];
+      if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'resubmit'));
+      return Promise.all(ops);
+    });
     return req;
   }
 
-  function cancelRequisition({ reqId, remarks = 'Withdrawn / cancelled by requestor.' }) {
+  function resubmitRequisition(params) {
     const list = getRequisitions();
-    const req = list.find((r) => Number(r.id) === Number(reqId));
-    if (!req) return null;
-    if (['Cancelled', 'Completed', 'Approved'].includes(req.status)) return null;
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) return null;
+    if (!['Returned', 'Disapproved'].includes(existing.status)) return null;
+    if (!isRequisitionOwnedByCaller(existing)) return null;
+    const updated = buildResubmittedRequisition(existing, params);
+    return finalizeResubmittedRequisition(updated, list, { skipMainReqSave: false });
+  }
 
+  async function resubmitRequisitionAsync(params) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before resubmitting.');
+    }
+    const list = getRequisitions();
+    const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
+    if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
+    if (!['Returned', 'Disapproved'].includes(existing.status)) {
+      throw new Error(`Requisition ${existing.rf_control_no} (${existing.status}) can no longer be resubmitted.`);
+    }
+    if (!isRequisitionOwnedByCaller(existing)) {
+      throw new Error('You do not have permission to edit or resubmit this requisition.');
+    }
+    const updated = buildResubmittedRequisition(existing, params);
+    const saved = await sdk.saveRequisition(updated, 'resubmit');
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm resubmitting your requisition. Please try again.');
+    }
+    return finalizeResubmittedRequisition(updated, list, { skipMainReqSave: true });
+  }
+
+  function buildCancelledRequisition(originalReq, remarks = 'Withdrawn / cancelled by requestor.') {
+    const req = JSON.parse(JSON.stringify(originalReq));
     const nowText = formatNow();
     req.status = 'Cancelled';
     req.current_stage = 'Cancelled';
-    req.approval_history = req.approval_history || [];
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
     req.approval_history.push({
       approverName: req.requestor,
       role: 'Requestor',
@@ -1749,7 +2154,12 @@
       timestamp: nowText,
       signatureDataUrl: null,
     });
+    return req;
+  }
 
+  function finalizeCancelledRequisition(req, list, { skipMainReqSave = false } = {}) {
+    const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
+    if (idx >= 0) list[idx] = req;
     saveRequisitions(list);
     dismissNotificationsLocallyByRef(req.rf_control_no, [
       'new requisition',
@@ -1768,21 +2178,8 @@
       },
       { skipRemote: true, skipEmail: true, stage: 'Cancelled' }
     );
-    apiPost('requisitions.php', {
-      action: 'cancel',
-      reqId: req.id,
-      controlNo: req.rf_control_no,
-      remarks: (remarks || '').trim(),
-    });
-    pushServerWorkflow({
-      action: 'requisition_cancelled',
-      ref: req.rf_control_no,
-      requisition: req,
-      notifications: [cancelAdminNotif],
-    });
-    pushCloud((sdk) =>
-      Promise.all([
-        sdk.saveRequisition(req, 'cancel'),
+    pushCloud((sdk) => {
+      const ops = [
         sdk.createNotification(cancelAdminNotif),
         typeof sdk.dismissNotificationsByRef === 'function'
           ? sdk.dismissNotificationsByRef(req.rf_control_no, {
@@ -1791,9 +2188,45 @@
               titleIncludes: ['new requisition', 'resubmitted requisition', 'submitted', 'returned', 'disapproved'],
             })
           : Promise.resolve(),
-      ])
-    );
+      ];
+      if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'cancel'));
+      return Promise.all(ops);
+    });
     return req;
+  }
+
+  function cancelRequisition({ reqId, remarks = 'Withdrawn / cancelled by requestor.' }) {
+    const list = getRequisitions();
+    const existing = list.find((r) => Number(r.id) === Number(reqId));
+    if (!existing) return null;
+    if (['Cancelled', 'Completed', 'Approved'].includes(existing.status)) return null;
+    if (!isRequisitionOwnedByCaller(existing)) return null;
+    const cancelled = buildCancelledRequisition(existing, remarks);
+    return finalizeCancelledRequisition(cancelled, list, { skipMainReqSave: false });
+  }
+
+  async function cancelRequisitionAsync({ reqId, remarks = 'Withdrawn / cancelled by requestor.' }) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before cancelling.');
+    }
+    const list = getRequisitions();
+    const existing = list.find((r) => Number(r.id) === Number(reqId));
+    if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
+    if (['Cancelled', 'Completed', 'Approved'].includes(existing.status)) {
+      throw new Error(`Requisition ${existing.rf_control_no} (${existing.status}) cannot be cancelled.`);
+    }
+    if (!isRequisitionOwnedByCaller(existing)) {
+      throw new Error('You do not have permission to cancel this requisition.');
+    }
+    const cancelled = buildCancelledRequisition(existing, remarks);
+    const saved = await sdk.saveRequisition(cancelled, 'cancel');
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm cancelling your requisition. Please try again.');
+    }
+    return finalizeCancelledRequisition(cancelled, list, { skipMainReqSave: true });
   }
 
   /* --------------------------------------------------------------------------
@@ -1843,21 +2276,6 @@
       },
       { skipRemote: true, skipEmail: true }
     );
-    apiPost('signatures.php', {
-      action: 'submit_change',
-      roleKey,
-      approverName: request.approverName,
-      department: request.department,
-      proposedName: request.proposedName,
-      reason: request.reason,
-      proposedSignature,
-    });
-    pushServerWorkflow({
-      action: 'signature_change_requested',
-      ref: String(request.id),
-      changeRequest: request,
-      notifications: [sigNotif],
-    });
     pushCloud((sdk) =>
       Promise.all([
         sdk.createSignatureChangeRequest(request),
@@ -1996,23 +2414,6 @@
       { skipRemote: true, skipEmail: true }
     );
 
-    apiPost('signatures.php', {
-      action: 'review_change',
-      requestId,
-      decision,
-    });
-
-    pushServerWorkflow({
-      action: 'signature_change_reviewed',
-      ref: String(req.id),
-      changeRequest: req,
-      profileKey: updatedProfile ? req.roleKey : '',
-      profile: updatedProfile || null,
-      userSignature: updatedUserSigRecord || null,
-      sigHistoryEntry: newHistEntry || null,
-      notifications: [revNotif],
-    });
-
     pushCloud((sdk) => {
       const tasks = [
         sdk.reviewSignatureChangeRequest(req.id, req.status, req.reviewedAt),
@@ -2072,18 +2473,13 @@
   }
 
   function readSessionNotifIdentity() {
-    try {
-      const raw = global.localStorage?.getItem?.(STORAGE_KEYS.CURRENT_USER);
-      const u = raw ? JSON.parse(raw) : null;
-      const uid = String(u?.uid || global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
-      const email = String(u?.email || global.LeyecoFirebaseSDK?.getAuthUser?.()?.email || '').trim().toLowerCase();
-      const role = String(u?.role || '').trim().toLowerCase();
-      const secondaryRole = String(u?.secondary_role || '').trim().toLowerCase();
-      const ownerKey = email || uid || '';
-      return { uid, email, role, secondaryRole, ownerKey };
-    } catch (_e) {
-      return { uid: '', email: '', role: '', secondaryRole: '', ownerKey: '' };
-    }
+    const u = getAuthoritativeSessionUser();
+    const uid = String(u?.uid || global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
+    const email = String(u?.email || global.LeyecoFirebaseSDK?.getAuthUser?.()?.email || '').trim().toLowerCase();
+    const role = String(u?.role || u?.primaryRole || '').trim().toLowerCase();
+    const secondaryRole = String(u?.secondary_role || u?.secondaryRole || '').trim().toLowerCase();
+    const ownerKey = email || uid || '';
+    return { uid, email, role, secondaryRole, ownerKey };
   }
 
   function isNotificationOwnedBySession(notification, owner = readSessionNotifIdentity()) {
@@ -2120,18 +2516,11 @@
 
   function ensureScopedNotificationCache() {
     const owner = readSessionNotifIdentity();
-    if (!owner.ownerKey || !global.localStorage) return owner;
-    try {
-      const prevOwner = global.localStorage.getItem('leyeco_notifications_owner_v1') || '';
-      if (prevOwner && prevOwner !== owner.ownerKey) {
-        global.localStorage.removeItem(STORAGE_KEYS.NOTIFICATIONS);
-      }
-      if (prevOwner !== owner.ownerKey) {
-        global.localStorage.setItem('leyeco_notifications_owner_v1', owner.ownerKey);
-      }
-    } catch (_e) {
-      // ignore storage errors
+    if (!owner.ownerKey) return owner;
+    if (lastNotifCacheOwnerKey && lastNotifCacheOwnerKey !== owner.ownerKey) {
+      cloudMemoryStore.delete(STORAGE_KEYS.NOTIFICATIONS);
     }
+    lastNotifCacheOwnerKey = owner.ownerKey;
     return owner;
   }
 
@@ -2168,12 +2557,6 @@
       });
     }
     if (!options.skipRemote) {
-      apiPost('notifications.php', { action: 'add', targetRole, title, message, type, ref });
-      pushServerWorkflow({
-        action: 'notification_added',
-        ref: ref || '',
-        notifications: [entry],
-      });
       pushCloud((sdk) => sdk.createNotification(entry));
     }
     return entry;
@@ -2218,7 +2601,11 @@
       }
       return false;
     };
-    return matchesSingleRole(norm) || matchesSingleRole(owner.secondaryRole);
+    return (
+      matchesSingleRole(norm) ||
+      matchesSingleRole(owner.role) ||
+      matchesSingleRole(owner.secondaryRole)
+    );
   }
 
   function getNotifications(roleFilter = null) {
@@ -2234,7 +2621,6 @@
       hit.read = true;
       if (!hit.readAt) hit.readAt = formatNow();
       writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
-      apiPost('notifications.php', { action: 'mark_read', id: Number(id) });
       pushCloud((sdk) => sdk.markNotificationRead(Number(id), hit.readAt));
     }
     return list;
@@ -2252,7 +2638,6 @@
       }
     });
     writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
-    apiPost('notifications.php', { action: 'mark_all_read', roleFilter });
     if (updatedIds.length) {
       pushCloud((sdk) => Promise.all(updatedIds.map((nid) => sdk.markNotificationRead(nid, nowText))));
     }
@@ -2269,7 +2654,6 @@
       return !shouldRemove;
     });
     writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
-    apiPost('notifications.php', { action: 'clear_read', roleFilter });
     if (removedIds.length) {
       pushCloud((sdk) => Promise.all(removedIds.map((nid) => sdk.deleteNotification(nid))));
     }
@@ -2385,7 +2769,7 @@
     };
     aocs.unshift(existing);
     saveAocs(aocs);
-    apiPost('bac.php', { action: 'ensure_aoc', reqNo });
+    scheduleBacAbstractCloudSync(existing, false);
     return existing;
   }
 
@@ -2411,7 +2795,7 @@
     });
     aoc.updatedAt = formatNow();
     saveAocs(aocs);
-    apiPost('bac.php', { action: 'save_aoc', reqNo, aoc });
+    scheduleBacAbstractCloudSync(aoc, false);
     return aoc;
   }
 
@@ -2436,7 +2820,7 @@
     }
     aoc.updatedAt = formatNow();
     saveAocs(aocs);
-    apiPost('bac.php', { action: 'add_supplier', reqNo, name: cleanName, contact, terms });
+    scheduleBacAbstractCloudSync(aoc, false);
     return aoc;
   }
 
@@ -2449,7 +2833,7 @@
     aoc.quotations = (aoc.quotations || []).filter((q) => (q.supplier || '').trim().toLowerCase() !== norm);
     aoc.updatedAt = formatNow();
     saveAocs(aocs);
-    apiPost('bac.php', { action: 'remove_supplier', reqNo, supplierName });
+    scheduleBacAbstractCloudSync(aoc, false);
     return aoc;
   }
 
@@ -2494,7 +2878,7 @@
     const snapshot = JSON.parse(JSON.stringify(aoc));
     quoteCellTimers[timerKey] = setTimeout(() => {
       delete quoteCellTimers[timerKey];
-      apiPost('bac.php', { action: 'save_aoc', reqNo, aoc: snapshot });
+      scheduleBacAbstractCloudSync(snapshot, false);
     }, 260);
 
     return aoc;
@@ -2515,7 +2899,7 @@
     });
     aoc.updatedAt = formatNow();
     saveAocs(aocs);
-    apiPost('bac.php', { action: 'select_winner', reqNo, quoteId, itemIndex, supplier: winningSupplier });
+    scheduleBacAbstractCloudSync(aoc, true);
     return aoc;
   }
 
@@ -2544,7 +2928,7 @@
       },
       { skipRemote: true }
     );
-    apiPost('bac.php', { action: 'submit_for_approval', reqNo });
+    scheduleBacAbstractCloudSync(aoc, true);
     return aoc;
   }
 
@@ -2575,7 +2959,7 @@
       },
       { skipRemote: true }
     );
-    apiPost('bac.php', { action: 'return_recanvass', reqNo, signerName, roleKey, remarks: cleanRemarks });
+    scheduleBacAbstractCloudSync(aoc, true);
     return aoc;
   }
 
@@ -2933,7 +3317,99 @@
       patch.status
     );
     scheduleBacAbstractCloudSync(entry, isImmediateAocCloudSync);
-    apiPost('bac.php', { action: 'save_aoc', reqNo, aoc: entry });
+    return buildMergedBacAbstract(req || reqNo);
+  }
+
+  async function saveBacAbstractDraftAsync(reqNo, patch = {}) {
+    if (!reqNo) throw new Error('Missing requisition control number.');
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before saving Abstract of Bids.');
+    }
+    const rawList = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const req = getRequisitions().find((r) => String(r.rf_control_no) === String(reqNo));
+    const idx = list.findIndex((a) => String(a.reqNo) === String(reqNo));
+
+    const entry =
+      idx >= 0
+        ? JSON.parse(JSON.stringify(list[idx]))
+        : {
+            reqNo,
+            reqId: req?.id || Date.now(),
+            reqOwnerUid: req?.ownerUid || '',
+            department: req?.department || '',
+            requestor: req?.requestor || '',
+            purpose: req?.purpose || '',
+            abstractNo: suggestNextAbstractNo(list),
+            canvassProposalNo: suggestNextCanvassProposalNo(list),
+            rfDate: req?.date || formatDateOnly(),
+            venue: 'LEYECO III MAIN OFFICE',
+            dateOpening: req?.date || formatDateOnly(),
+            fundSource: 'General Fund',
+            remarks: '',
+            status: 'Drafting AOC',
+            requiredSignatures: 4,
+            signatures: [],
+            abstractSignatories: {},
+            abstractSuppliers: defaultSupplierSlots(null),
+            quoteMatrix: {},
+            suppliers: [],
+            quotations: [],
+            updatedAt: formatNow(),
+          };
+
+    [
+      'abstractNo',
+      'canvassProposalNo',
+      'rfDate',
+      'venue',
+      'dateOpening',
+      'fundSource',
+      'remarks',
+      'extraItems',
+      'status',
+    ].forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(patch, k)) entry[k] = patch[k];
+    });
+    if (Array.isArray(patch.abstractSuppliers)) {
+      entry.abstractSuppliers = patch.abstractSuppliers.slice(0, 6).map((s) => ({
+        name: String(s?.name || ''),
+        address: String(s?.address || ''),
+      }));
+    } else if (!Array.isArray(entry.abstractSuppliers) || !entry.abstractSuppliers.length) {
+      entry.abstractSuppliers = defaultSupplierSlots(entry);
+    }
+    if (patch.quoteMatrix && typeof patch.quoteMatrix === 'object') {
+      const mergedMatrix = Object.assign({}, entry.quoteMatrix || {});
+      Object.keys(patch.quoteMatrix).forEach((itemIdx) => {
+        mergedMatrix[itemIdx] = Object.assign({}, mergedMatrix[itemIdx] || {}, patch.quoteMatrix[itemIdx] || {});
+      });
+      entry.quoteMatrix = mergedMatrix;
+    }
+    if (patch.abstractSignatories && typeof patch.abstractSignatories === 'object') {
+      entry.abstractSignatories = Object.assign({}, entry.abstractSignatories || {}, patch.abstractSignatories);
+    }
+    if (req) {
+      entry.reqId = req.id;
+      if (req.ownerUid && !entry.reqOwnerUid) entry.reqOwnerUid = req.ownerUid;
+      entry.department = req.department || entry.department;
+      entry.requestor = req.requestor || entry.requestor;
+      entry.purpose = req.purpose || entry.purpose;
+      if (!entry.rfDate) entry.rfDate = req.date || '';
+    }
+    syncAbstractMatrixToAocQuotations(entry, req);
+    entry.updatedAt = formatNow();
+
+    const saved = await sdk.saveBacAbstract(entry);
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm saving the Abstract of Bids. Please try again.');
+    }
+    if (idx >= 0) list[idx] = entry;
+    else list.unshift(entry);
+    saveAocs(list);
     return buildMergedBacAbstract(req || reqNo);
   }
 
@@ -2964,14 +3440,15 @@
     }
     const runSave = () => {
       aocCloudSyncTimers.delete(key);
-      pushServerWorkflow({
-        action: 'aoc_updated',
-        ref: snapshot.reqNo,
-        aoc: snapshot,
-      });
       const sdk = global.LeyecoFirebaseSDK;
       if (sdk && typeof sdk.saveBacAbstract === 'function' && sdk.isSignedIn()) {
-        sdk.saveBacAbstract(snapshot).catch(() => {});
+        sdk.saveBacAbstract(snapshot).catch((err) => {
+          console.error('Failed to sync BAC Abstract to Cloud Firestore:', err);
+          global.LeyecoUserPopover?.notifyBanner?.(
+            err?.message || 'Failed to sync Abstract of Bids to Cloud Firestore.',
+            true
+          );
+        });
       }
     };
     if (immediate) {
@@ -3300,15 +3777,7 @@
       );
     }
 
-    apiPost('bac.php', {
-      action: 'sign_committee',
-      reqNo,
-      slotIndex,
-      signerName,
-      signerRole,
-      signatureDataUrl,
-    });
-
+    scheduleBacAbstractCloudSync(aoc, true);
     return aoc;
   }
 
@@ -3384,14 +3853,15 @@
     }
     const runSave = () => {
       poCloudSyncTimers.delete(key);
-      pushServerWorkflow({
-        action: 'po_updated',
-        ref: snapshot.reqNo,
-        purchaseOrder: snapshot,
-      });
       const sdk = global.LeyecoFirebaseSDK;
       if (sdk && typeof sdk.savePurchaseOrder === 'function' && sdk.isSignedIn()) {
-        sdk.savePurchaseOrder(snapshot).catch(() => {});
+        sdk.savePurchaseOrder(snapshot).catch((err) => {
+          console.error('Failed to sync Purchase Order to Cloud Firestore:', err);
+          global.LeyecoUserPopover?.notifyBanner?.(
+            err?.message || 'Failed to sync Purchase Order to Cloud Firestore.',
+            true
+          );
+        });
       }
     };
     if (immediate) {
@@ -3520,7 +3990,124 @@
       Object.prototype.hasOwnProperty.call(patch, 'extraItems')
     );
     schedulePurchaseOrderCloudSync(entry, isImmediateCloudSync);
-    apiPost('bac.php', { action: 'save_canvass_po', reqNo, po: entry });
+    return buildMergedCanvassPo(req || reqNo);
+  }
+
+  async function saveCanvassPoDraftAsync(reqNo, patch = {}) {
+    if (!reqNo) throw new Error('Missing requisition control number.');
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) throw new Error('Firebase SDK is not loaded. Please reload the page.');
+    await sdk.ready;
+    if (!sdk.isSignedIn()) {
+      throw new Error('Please sign in with your verified Firebase account before saving the Purchase Order.');
+    }
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const req = getRequisitions().find((r) => String(r.rf_control_no) === String(reqNo));
+    const idx = list.findIndex((p) => String(p.reqNo) === String(reqNo));
+
+    const entry =
+      idx >= 0
+        ? Object.assign(JSON.parse(JSON.stringify(list[idx])), { isCanvassDraft: true })
+        : {
+            id: Date.now() + Math.floor(Math.random() * 400),
+            reqNo,
+            reqId: req?.id || Date.now(),
+            reqOwnerUid: req?.ownerUid || '',
+            poNo: '',
+            supplier: '',
+            date: req?.date || formatDateOnly(),
+            sourceOfFund: '',
+            conforme: '',
+            deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+            department: req?.department || '',
+            purpose: req?.purpose || '',
+            status: 'Canvassing Draft',
+            isCanvassDraft: true,
+            itemOverrides: {},
+            extraItems: [],
+            items: [],
+            preparedByName: '',
+            preparedBySignature: null,
+            preparedBySignedAt: null,
+            createdAt: formatNow(),
+          };
+
+    [
+      'poNo',
+      'poAutoAssigned',
+      'supplier',
+      'supplierContact',
+      'terms',
+      'deliveryPlace',
+      'date',
+      'sourceOfFund',
+      'conforme',
+      'extraItems',
+      'status',
+      'preparedByName',
+      'preparedBySignature',
+      'preparedBySignedAt',
+    ].forEach((k) => {
+      if (Object.prototype.hasOwnProperty.call(patch, k)) {
+        entry[k] = k === 'conforme' ? String(patch[k] || '').toUpperCase() : patch[k];
+      }
+    });
+    if (patch.itemOverrides && typeof patch.itemOverrides === 'object') {
+      const mergedOverrides = Object.assign({}, entry.itemOverrides || {});
+      Object.keys(patch.itemOverrides).forEach((itemIdx) => {
+        mergedOverrides[itemIdx] = Object.assign({}, mergedOverrides[itemIdx] || {}, patch.itemOverrides[itemIdx] || {});
+      });
+      entry.itemOverrides = mergedOverrides;
+    }
+    if (req) {
+      entry.reqId = req.id;
+      if (req.ownerUid && !entry.reqOwnerUid) entry.reqOwnerUid = req.ownerUid;
+      entry.department = req.department || entry.department;
+      entry.purpose = req.purpose || entry.purpose;
+      entry.items = (req.items || []).map((it, i) => {
+        const ov = (entry.itemOverrides && entry.itemOverrides[i]) || {};
+        const qty = Number(it.qty || 0);
+        const unitPrice =
+          ov.unitPrice !== undefined && ov.unitPrice !== ''
+            ? Number(ov.unitPrice)
+            : Number(it.est_unit_cost || 0);
+        return {
+          desc: it.description || it.desc || '',
+          unit: it.unit || '',
+          qty,
+          unitPrice: Number.isFinite(unitPrice) ? unitPrice : 0,
+          sourceOfFund: ov.sourceOfFund !== undefined ? ov.sourceOfFund : entry.sourceOfFund || '',
+          brand: ov.brand !== undefined ? ov.brand : '',
+        };
+      });
+    }
+    entry.updatedAt = formatNow();
+
+    const saved = await sdk.savePurchaseOrder(entry);
+    if (!saved) {
+      throw new Error('Cloud Firestore did not confirm saving the Purchase Order. Please try again.');
+    }
+    if (idx >= 0) list[idx] = entry;
+    else list.unshift(entry);
+    savePurchaseOrders(list);
+
+    if (patch.preparedBySignature) {
+      try {
+        await saveBacAbstractDraftAsync(reqNo, {
+          abstractSignatories: {
+            prepared_by: {
+              name: String(entry.preparedByName || '').toUpperCase(),
+              roleLabel: 'BAC Secretary',
+              signature_data_url: entry.preparedBySignature,
+              signed_at: entry.preparedBySignedAt || formatNow(),
+            },
+          },
+        });
+      } catch (mirrorErr) {
+        console.warn('Could not mirror prepared_by signature to Abstract of Bids:', mirrorErr);
+      }
+    }
     return buildMergedCanvassPo(req || reqNo);
   }
 
@@ -3627,6 +4214,54 @@
     return saveCanvassPoDraft(reqNo, { extraItems: currentExtras });
   }
 
+  function resyncCanvassPoFromAbstract(reqNo) {
+    if (!reqNo) return null;
+    const rawList = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const list = Array.isArray(rawList) ? rawList.slice() : [];
+    const idx = list.findIndex((p) => String(p.reqNo) === String(reqNo));
+    const req = getRequisitions().find((r) => String(r.rf_control_no) === String(reqNo)) || null;
+    const aoc = getAocs().find((a) => String(a.reqNo) === String(reqNo)) || null;
+
+    let abstractWinnerSupplier = '';
+    const aocSuppliers = Array.isArray(aoc?.abstractSuppliers) ? aoc.abstractSuppliers : [];
+    const aocMatrix = Array.isArray(aoc?.quoteMatrix) ? aoc.quoteMatrix : [];
+    for (let rIdx = 0; rIdx < aocMatrix.length; rIdx += 1) {
+      const row = Array.isArray(aocMatrix[rIdx]) ? aocMatrix[rIdx] : [];
+      const winSupIdx = row.findIndex((cell) => cell && cell.isWinner);
+      if (winSupIdx >= 0) {
+        const supName = String(aocSuppliers[winSupIdx]?.name || '').trim();
+        if (supName) {
+          abstractWinnerSupplier = supName;
+          break;
+        }
+      }
+    }
+    if (!abstractWinnerSupplier) {
+      const winnerQuote = (aoc?.quotations || []).find((q) => q && q.isWinner) || null;
+      abstractWinnerSupplier = String(winnerQuote?.supplier || '').trim();
+    }
+
+    if (idx >= 0) {
+      const entry = Object.assign({}, list[idx]);
+      entry.supplier = abstractWinnerSupplier;
+      const cleanedOverrides = {};
+      Object.keys(entry.itemOverrides || {}).forEach((k) => {
+        const ov = Object.assign({}, entry.itemOverrides[k] || {});
+        delete ov.unitPrice;
+        delete ov.brand;
+        if (Object.keys(ov).length > 0) {
+          cleanedOverrides[k] = ov;
+        }
+      });
+      entry.itemOverrides = cleanedOverrides;
+      entry.updatedAt = formatNow();
+      list[idx] = entry;
+      savePurchaseOrders(list);
+      schedulePurchaseOrderCloudSync(entry, true);
+    }
+    return buildMergedCanvassPo(req || reqNo);
+  }
+
   function buildMergedCanvassPo(reqOrControlNo) {
     const req =
       reqOrControlNo && typeof reqOrControlNo === 'object'
@@ -3656,8 +4291,20 @@
         }
       }
     }
+    const abstractWinnerSupplier = String(matrixWinnerSupplier || winnerQuote?.supplier || '').trim();
+    const abstractSignatorySlots = Object.values(aoc?.abstractSignatories || {}).filter(
+      (s) => s && s.signature_data_url
+    );
+    const legacyAocSigs = (aoc?.signatures || []).filter((s) => s && s.signatureDataUrl);
+    const abstractSignedCount = Math.max(abstractSignatorySlots.length, legacyAocSigs.length);
+    const hasSignedAbstract = Boolean(
+      abstractSignedCount > 0 || aoc?.status === 'Awarded' || aoc?.status === 'Completed'
+    );
+
     const overrides = poRec?.itemOverrides || {};
     const globalFund = poRec?.sourceOfFund || '';
+    const driftedFields = [];
+    let abstractItemsTotal = 0;
 
     const baseItems = (Array.isArray(req.items) ? req.items : []).map((it, i) => {
       const ov = overrides[i] || overrides[String(i)] || {};
@@ -3666,18 +4313,23 @@
       const itemAocWinner = (aoc?.quotations || []).find(
         (q) => Number(q.itemIndex) === Number(i) && q.isWinner
       );
-      const qty = Number(it.qty || 0);
+      const qty = parseEffectivePurchaseQty(it);
       const matrixUnitPrice = Number(matrixWinnerCell?.unitPrice || 0);
+      const abstractUnitPrice =
+        Number.isFinite(matrixUnitPrice) && matrixUnitPrice > 0
+          ? matrixUnitPrice
+          : itemAocWinner && Number(itemAocWinner.unitPrice) > 0
+            ? Number(itemAocWinner.unitPrice)
+            : 0;
+      const abstractBrand = String(matrixWinnerCell?.brand || itemAocWinner?.brand || '').trim();
       const rawPrice =
         ov.unitPrice !== undefined && ov.unitPrice !== ''
           ? Number(ov.unitPrice)
-          : Number.isFinite(matrixUnitPrice) && matrixUnitPrice > 0
-            ? matrixUnitPrice
-            : itemAocWinner && Number(itemAocWinner.unitPrice) > 0
-              ? Number(itemAocWinner.unitPrice)
-              : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
-                ? Number(it.est_unit_cost)
-                : 0;
+          : abstractUnitPrice > 0
+            ? abstractUnitPrice
+            : it.est_unit_cost !== undefined && it.est_unit_cost !== ''
+              ? Number(it.est_unit_cost)
+              : 0;
       const unitPrice = Number.isFinite(rawPrice) ? rawPrice : 0;
       const sourceOfFund =
         ov.sourceOfFund !== undefined && ov.sourceOfFund !== ''
@@ -3686,7 +4338,20 @@
       const brand =
         ov.brand !== undefined && ov.brand !== ''
           ? String(ov.brand)
-          : String(it.brand || matrixWinnerCell?.brand || itemAocWinner?.brand || '');
+          : String(it.brand || abstractBrand || '');
+
+      const hasAbstractQuote = abstractUnitPrice > 0 || Boolean(abstractBrand);
+      const fromAbstract = Boolean(hasAbstractQuote && (hasSignedAbstract || matrixWinnerCell || itemAocWinner));
+      const priceModifiedFromAbstract = Boolean(
+        abstractUnitPrice > 0 && Math.abs(unitPrice - abstractUnitPrice) > 0.005
+      );
+      const brandModifiedFromAbstract = Boolean(
+        abstractBrand && brand.trim().toLowerCase() !== abstractBrand.toLowerCase()
+      );
+      if (priceModifiedFromAbstract) driftedFields.push(`Item #${i + 1} Unit Price`);
+      if (brandModifiedFromAbstract) driftedFields.push(`Item #${i + 1} Brand`);
+      abstractItemsTotal += qty * (abstractUnitPrice > 0 ? abstractUnitPrice : unitPrice);
+
       return {
         itemNo: i + 1,
         reqItemIdx: i,
@@ -3698,6 +4363,11 @@
         unitPrice,
         brand,
         total: qty * unitPrice,
+        fromAbstract,
+        abstractUnitPrice,
+        abstractBrand,
+        priceModifiedFromAbstract,
+        brandModifiedFromAbstract,
       };
     });
 
@@ -3719,11 +4389,53 @@
         unitPrice: priceNum,
         brand: ex.brand || '',
         total: qtyNum * priceNum,
+        fromAbstract: false,
+        abstractUnitPrice: 0,
+        abstractBrand: '',
+        priceModifiedFromAbstract: false,
+        brandModifiedFromAbstract: false,
       };
     });
 
     const mergedItems = baseItems.concat(extraItems);
     const grandTotal = mergedItems.reduce((sum, it) => sum + Number(it.total || 0), 0);
+    const effectiveSupplier = String(poRec?.supplier || abstractWinnerSupplier || '').trim();
+    const supplierModifiedFromAbstract = Boolean(
+      abstractWinnerSupplier &&
+        effectiveSupplier.toLowerCase() !== abstractWinnerSupplier.toLowerCase()
+    );
+    if (supplierModifiedFromAbstract) {
+      driftedFields.unshift('Winning Supplier');
+    }
+    const hasExtraItemsDrift = Boolean(
+      (hasSignedAbstract || Boolean(abstractWinnerSupplier) || baseItems.some((b) => b.fromAbstract)) &&
+        extraItems.some((ex) => Number(ex.total || 0) > 0)
+    );
+    if (hasExtraItemsDrift) {
+      driftedFields.push('Added PO Line Item(s)');
+    }
+    const hasLinkedAbstractData = Boolean(
+      hasSignedAbstract ||
+        Boolean(abstractWinnerSupplier) ||
+        baseItems.some((b) => b.fromAbstract)
+    );
+    const abstractSync = {
+      hasAbstract: Boolean(aoc),
+      hasLinkedAbstractData,
+      hasSignedAbstract,
+      abstractSignedCount,
+      abstractNo: String(aoc?.abstractNo || '').trim(),
+      abstractWinnerSupplier,
+      supplierFromAbstract: Boolean(abstractWinnerSupplier),
+      supplierModifiedFromAbstract,
+      abstractTotal: Math.round(abstractItemsTotal * 100) / 100,
+      poTotal: Math.round(grandTotal * 100) / 100,
+      isDrifted: Boolean(driftedFields.length > 0),
+      driftedFields,
+      hasExtraItemsDrift,
+      modifiedItemCount: baseItems.filter((b) => b.priceModifiedFromAbstract || b.brandModifiedFromAbstract).length,
+    };
+
     const sigs = req.signatories || {};
 
     const profiles = getProfiles();
@@ -3765,15 +4477,17 @@
       requestor: req.requestor || '',
       purpose: req.purpose || '',
       reqStatus: req.status || 'Pending Approval',
+      reqApprovalHistory: Array.isArray(req.approval_history) ? req.approval_history : [],
       reqStage: req.current_stage || 'Department Head',
       poNo: poRec?.poNo || '',
-      supplier: poRec?.supplier || matrixWinnerSupplier || winnerQuote?.supplier || '',
+      supplier: effectiveSupplier,
       date: poRec?.date || req.date || '',
       sourceOfFund: globalFund,
       conforme: String(poRec?.conforme || '').toUpperCase(),
       deliveryPlace: poRec?.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
       items: mergedItems,
       grandTotal,
+      abstractSync,
       reqSignatories: sigs,
       poSignatories: {
         prepared_by: {
@@ -3820,12 +4534,13 @@
     writeJson(STORAGE_KEYS.PURCHASE_ORDERS, list);
   }
 
-  function generatePurchaseOrder(poAwardId, customDetails = {}) {
+  function buildPoIssuedState(poAwardId, customDetails = {}) {
     const pos = getPurchaseOrders();
     const item = pos.find((p) => Number(p.id) === Number(poAwardId));
     if (!item) return null;
 
     if (customDetails.supplierContact) item.supplierContact = customDetails.supplierContact.trim();
+    if (customDetails.supplierEmail) item.supplierEmail = String(customDetails.supplierEmail).trim().toLowerCase();
     if (customDetails.terms) item.terms = customDetails.terms.trim();
     if (customDetails.deliveryPlace) item.deliveryPlace = customDetails.deliveryPlace.trim();
 
@@ -3834,27 +4549,37 @@
       item.poNo = `PO-${new Date().getFullYear()}-${String(issuedCount).padStart(3, '0')}`;
     }
 
-    const purchaserProf = getProfile('Purchaser');
+    const purchaserProf = getProfile('Purchaser') || getProfile('BAC Secretary');
     const gmProf = getProfile('General Manager');
 
-    item.preparedByName = customDetails.preparedByName || purchaserProf?.fullName || '';
+    item.preparedByName = customDetails.preparedByName || item.preparedByName || purchaserProf?.fullName || '';
     item.preparedBySignature =
-      customDetails.preparedBySignature || purchaserProf?.specimenSignature || null;
-    item.approvedByName = gmProf?.fullName || '';
-    item.approvedBySignature = gmProf?.specimenSignature || null;
+      customDetails.preparedBySignature || item.preparedBySignature || purchaserProf?.specimenSignature || null;
+    item.approvedByName = gmProf?.fullName || item.approvedByName || '';
+    item.approvedBySignature = gmProf?.specimenSignature || item.approvedBySignature || null;
 
     item.status = 'PO Issued';
+    item.isCanvassDraft = false;
     item.issuedAt = formatNow();
-    savePurchaseOrders(pos);
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
     if (hitReq) {
       hitReq.current_stage = 'Warehouse Receiving';
-      saveRequisitions(reqs);
+      if (!item.reqOwnerUid && hitReq.ownerUid) item.reqOwnerUid = hitReq.ownerUid;
     }
 
-    addNotification(
+    return { pos, item, reqs, hitReq };
+  }
+
+  function generatePurchaseOrder(poAwardId, customDetails = {}) {
+    const built = buildPoIssuedState(poAwardId, customDetails);
+    if (!built) return null;
+    const { pos, item, reqs, hitReq } = built;
+    savePurchaseOrders(pos);
+    if (hitReq) saveRequisitions(reqs);
+
+    const whNotif = addNotification(
       {
         targetRole: 'Warehouse Head',
         title: `Purchase Order Issued: ${item.poNo}`,
@@ -3864,7 +4589,7 @@
       },
       { skipRemote: true }
     );
-    addNotification(
+    const reqNotif = addNotification(
       {
         targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
         targetUid: hitReq?.ownerUid || '',
@@ -3876,24 +4601,120 @@
       },
       { skipRemote: true }
     );
-    apiPost('procurement.php', {
-      action: 'generate_po',
-      poAwardId: item.id,
-      reqNo: item.reqNo,
-      supplier: item.supplier,
-      customDetails,
+    pushCloud((sdk) => {
+      const ops = [sdk.savePurchaseOrder(item)];
+      if (hitReq) {
+        ops.push(
+          sdk.updateRequisitionStageStatus
+            ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
+            : sdk.saveRequisition(hitReq, 'update')
+        );
+      }
+      if (whNotif) ops.push(sdk.createNotification(whNotif));
+      if (reqNotif) ops.push(sdk.createNotification(reqNotif));
+      return Promise.allSettled(ops);
     });
     return normalizePoRecord(item);
   }
 
-  async function dispatchPurchaseOrderEmail(poId) {
+  async function ensureCloudReady() {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk) return null;
+    try {
+      await sdk.ready;
+    } catch (_e) {
+      return null;
+    }
+    if (!sdk.isSignedIn || !sdk.isSignedIn()) return null;
+    return sdk;
+  }
+
+  async function generatePurchaseOrderAsync(poAwardId, customDetails = {}) {
+    const sdk = await ensureCloudReady();
+    if (!sdk) {
+      throw new Error('Firebase session is required to issue a Purchase Order in Cloud Firestore.');
+    }
+    const built = buildPoIssuedState(poAwardId, customDetails);
+    if (!built) {
+      throw new Error('Purchase Order record was not found.');
+    }
+    const { pos, item, reqs, hitReq } = built;
+
+    const poSaved = await sdk.savePurchaseOrder(item);
+    if (!poSaved) {
+      throw new Error('Cloud Firestore rejected issuing this Purchase Order. Please verify your role and connection.');
+    }
+    if (hitReq) {
+      try {
+        if (sdk.updateRequisitionStageStatus) {
+          await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });
+        } else {
+          await sdk.saveRequisition(hitReq, 'update');
+        }
+      } catch (err) {
+        console.warn('Requisition stage update after PO issue warning:', err);
+      }
+    }
+
+    savePurchaseOrders(pos);
+    if (hitReq) saveRequisitions(reqs);
+
+    const whNotif = addNotification(
+      {
+        targetRole: 'Warehouse Head',
+        title: `Purchase Order Issued: ${item.poNo}`,
+        message: `${item.poNo} (${item.reqNo}) issued to ${item.supplier}. Prepare for delivery logging.`,
+        type: 'delivery',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    const reqNotif = addNotification(
+      {
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
+        title: `PO Issued: ${item.poNo}`,
+        message: `Procurement issued ${item.poNo} for ${item.reqNo} (${item.supplier}).`,
+        type: 'info',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    await Promise.allSettled([
+      whNotif ? sdk.createNotification(whNotif) : null,
+      reqNotif ? sdk.createNotification(reqNotif) : null,
+    ].filter(Boolean));
+    notifyStoreListeners(STORAGE_KEYS.PURCHASE_ORDERS);
+    return normalizePoRecord(item);
+  }
+
+  async function dispatchPurchaseOrderEmail(poId, options = {}) {
     const pos = getPurchaseOrders();
-    const item = pos.find((p) => Number(p.id) === Number(poId));
-    return apiPost('procurement.php', {
-      action: 'dispatch_po_email',
-      poId: item ? item.id : Number(poId),
-      poNo: item ? item.poNo : '',
+    const item = pos.find((p) => Number(p.id) === Number(poId)) || pos.find((p) => p.reqNo === String(options.reqNo || ''));
+    const supplierEmail = String(options.supplierEmail || item?.supplierEmail || '').trim().toLowerCase();
+    const amount = item
+      ? (item.items || []).reduce((sum, it) => sum + Number(it.qty || it.orderedQty || 0) * Number(it.unitPrice || 0), 0)
+      : Number(options.amount || 0);
+    const res = await global.LeyecoData.fetch('api/procurement', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'dispatch_po_email',
+        poId: item ? item.id : Number(poId),
+        poNo: options.poNo || (item ? item.poNo : ''),
+        reqNo: options.reqNo || (item ? item.reqNo : ''),
+        supplier: options.supplier || (item ? item.supplier : ''),
+        supplierEmail,
+        deliveryPlace: options.deliveryPlace || (item ? item.deliveryPlace : ''),
+        amount,
+      }),
     });
+    const data = await res?.json?.().catch(() => null);
+    if (!data) {
+      return { success: false, error: 'Unable to reach PO email service.' };
+    }
+    return data;
   }
 
   function defaultArchiveRecords() {
@@ -3919,7 +4740,7 @@
     writeJson(STORAGE_KEYS.ARCHIVE, list);
   }
 
-  function completeDeliveryAndArchive({ poId, receivedItems, remarks, receivedBy }) {
+  function buildCompletedDeliveryState({ poId, receivedItems, remarks, receivedBy }) {
     const pos = getPurchaseOrders();
     const item = pos.find((p) => Number(p.id) === Number(poId));
     if (!item) return null;
@@ -3928,11 +4749,10 @@
     const receiverName = receivedBy || whProf?.fullName || '';
     const receiverSig = whProf?.specimenSignature || null;
 
-    item.status = 'Completed & Archived';
+    item.status = 'Completed';
     item.completedDate = formatDateOnly();
     item.receivingRemarks = (remarks || '').trim() || 'Verified complete against Purchase Order.';
     item.receivedItems = receivedItems || item.items;
-    savePurchaseOrders(pos);
 
     const amount = (item.items || []).reduce(
       (sum, it) => sum + Number(it.qty || it.orderedQty || 0) * Number(it.unitPrice || 0),
@@ -3956,10 +4776,9 @@
       warehouseByName: receiverName,
       warehouseBySignature: receiverSig,
       receivedItems: item.receivedItems,
-      status: 'Completed & Archived',
+      status: 'Completed',
     });
     archive.unshift(record);
-    saveArchiveRecords(archive);
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
@@ -3968,12 +4787,22 @@
       hitReq.current_stage = 'Completed & Archived';
       if (record.requestor === 'Staff Requestor' && hitReq.requestor) {
         record.requestor = hitReq.requestor;
-        saveArchiveRecords(archive);
       }
-      saveRequisitions(reqs);
     }
 
-    addNotification(
+    return { pos, item, archive, record, reqs, hitReq };
+  }
+
+  function completeDeliveryAndArchive({ poId, receivedItems, remarks, receivedBy }) {
+    const built = buildCompletedDeliveryState({ poId, receivedItems, remarks, receivedBy });
+    if (!built) return null;
+    const { pos, item, archive, record, reqs, hitReq } = built;
+
+    savePurchaseOrders(pos);
+    saveArchiveRecords(archive);
+    if (hitReq) saveRequisitions(reqs);
+
+    const reqDoneNotif = addNotification(
       {
         targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
         targetUid: hitReq?.ownerUid || '',
@@ -3985,7 +4814,7 @@
       },
       { skipRemote: true }
     );
-    addNotification(
+    const purDoneNotif = addNotification(
       {
         targetRole: 'Purchaser',
         title: `PO Delivered & Closed: ${item.poNo}`,
@@ -3995,18 +4824,90 @@
       },
       { skipRemote: true }
     );
-    apiPost('warehouse.php', {
-      action: 'complete_delivery',
-      poId: item.id,
-      poNo: item.poNo,
-      receivedItems: item.receivedItems,
-      remarks: item.receivingRemarks,
-      receivedBy: receiverName,
+    pushCloud((sdk) => {
+      const ops = [
+        sdk.updatePurchaseOrderStatus
+          ? sdk.updatePurchaseOrderStatus(item, item.status)
+          : sdk.savePurchaseOrder(item),
+      ];
+      if (hitReq) {
+        ops.push(
+          sdk.updateRequisitionStageStatus
+            ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
+            : sdk.saveRequisition(hitReq, 'update')
+        );
+      }
+      if (reqDoneNotif) ops.push(sdk.createNotification(reqDoneNotif));
+      if (purDoneNotif) ops.push(sdk.createNotification(purDoneNotif));
+      return Promise.allSettled(ops);
     });
     return record;
   }
 
-  function logPartialDelivery({ poId, receivedItems, remarks, receivedBy }) {
+  async function completeDeliveryAndArchiveAsync({ poId, receivedItems, remarks, receivedBy }) {
+    const sdk = await ensureCloudReady();
+    if (!sdk) {
+      throw new Error('Firebase session is required to complete delivery in Cloud Firestore.');
+    }
+    const built = buildCompletedDeliveryState({ poId, receivedItems, remarks, receivedBy });
+    if (!built) {
+      throw new Error('Purchase Order record was not found.');
+    }
+    const { pos, item, archive, record, reqs, hitReq } = built;
+
+    const poSaved = sdk.updatePurchaseOrderStatus
+      ? await sdk.updatePurchaseOrderStatus(item, item.status)
+      : await sdk.savePurchaseOrder(item);
+    if (!poSaved) {
+      throw new Error('Cloud Firestore rejected completing this Purchase Order delivery.');
+    }
+    if (hitReq) {
+      try {
+        if (sdk.updateRequisitionStageStatus) {
+          await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });
+        } else {
+          await sdk.saveRequisition(hitReq, 'update');
+        }
+      } catch (err) {
+        console.warn('Requisition completion update warning:', err);
+      }
+    }
+
+    savePurchaseOrders(pos);
+    saveArchiveRecords(archive);
+    if (hitReq) saveRequisitions(reqs);
+
+    const reqDoneNotif = addNotification(
+      {
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
+        title: `Delivery Completed: ${item.poNo}`,
+        message: `${item.poNo} (${item.reqNo}) received cleanly at Warehouse and moved to Archive.`,
+        type: 'delivery',
+        ref: item.reqNo,
+      },
+      { skipRemote: true }
+    );
+    const purDoneNotif = addNotification(
+      {
+        targetRole: 'Purchaser',
+        title: `PO Delivered & Closed: ${item.poNo}`,
+        message: `${item.supplier} delivery for ${item.poNo} has been logged & archived by Warehouse.`,
+        type: 'delivery',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    await Promise.allSettled([
+      reqDoneNotif ? sdk.createNotification(reqDoneNotif) : null,
+      purDoneNotif ? sdk.createNotification(purDoneNotif) : null,
+    ].filter(Boolean));
+    notifyStoreListeners(STORAGE_KEYS.PURCHASE_ORDERS);
+    return record;
+  }
+
+  function buildPartialDeliveryState({ poId, receivedItems, remarks, receivedBy }) {
     const pos = getPurchaseOrders();
     const item = pos.find((p) => Number(p.id) === Number(poId));
     if (!item) return null;
@@ -4021,20 +4922,29 @@
     item.receivingRemarks = item.receivingRemarks
       ? `${item.receivingRemarks} | [${nowText} • ${receiverName}] ${cleanRemarks}`
       : `[${nowText} • ${receiverName}] ${cleanRemarks}`;
-    savePurchaseOrders(pos);
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
     if (hitReq && hitReq.status !== 'Completed') {
       hitReq.current_stage = 'Warehouse Partial Delivery (Backorder)';
-      saveRequisitions(reqs);
     }
 
     const backorderCount = (item.receivedItems || []).filter(
       (ri) => Number(ri.receivedQty ?? 0) < Number(ri.orderedQty ?? ri.qty ?? 0)
     ).length;
 
-    addNotification(
+    return { pos, item, reqs, hitReq, receiverName, cleanRemarks, backorderCount };
+  }
+
+  function logPartialDelivery({ poId, receivedItems, remarks, receivedBy }) {
+    const built = buildPartialDeliveryState({ poId, receivedItems, remarks, receivedBy });
+    if (!built) return null;
+    const { pos, item, reqs, hitReq, receiverName, backorderCount } = built;
+
+    savePurchaseOrders(pos);
+    if (hitReq && hitReq.status !== 'Completed') saveRequisitions(reqs);
+
+    const purPartialNotif = addNotification(
       {
         targetRole: 'Purchaser',
         title: `Partial Delivery Logged: ${item.poNo}`,
@@ -4044,7 +4954,7 @@
       },
       { skipRemote: true }
     );
-    addNotification(
+    const reqPartialNotif = addNotification(
       {
         targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
         targetUid: hitReq?.ownerUid || '',
@@ -4057,15 +4967,87 @@
       { skipRemote: true }
     );
 
-    apiPost('warehouse.php', {
-      action: 'partial_delivery',
-      poId: item.id,
-      poNo: item.poNo,
-      receivedItems: item.receivedItems,
-      remarks: cleanRemarks,
-      receivedBy: receiverName,
+    pushCloud((sdk) => {
+      const ops = [
+        sdk.updatePurchaseOrderStatus
+          ? sdk.updatePurchaseOrderStatus(item, item.status)
+          : sdk.savePurchaseOrder(item),
+      ];
+      if (hitReq) {
+        ops.push(
+          sdk.updateRequisitionStageStatus
+            ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
+            : sdk.saveRequisition(hitReq, 'update')
+        );
+      }
+      if (purPartialNotif) ops.push(sdk.createNotification(purPartialNotif));
+      if (reqPartialNotif) ops.push(sdk.createNotification(reqPartialNotif));
+      return Promise.allSettled(ops);
     });
 
+    return normalizePoRecord(item);
+  }
+
+  async function logPartialDeliveryAsync({ poId, receivedItems, remarks, receivedBy }) {
+    const sdk = await ensureCloudReady();
+    if (!sdk) {
+      throw new Error('Firebase session is required to log partial delivery in Cloud Firestore.');
+    }
+    const built = buildPartialDeliveryState({ poId, receivedItems, remarks, receivedBy });
+    if (!built) {
+      throw new Error('Purchase Order record was not found.');
+    }
+    const { pos, item, reqs, hitReq, receiverName, backorderCount } = built;
+
+    const poSaved = sdk.updatePurchaseOrderStatus
+      ? await sdk.updatePurchaseOrderStatus(item, item.status)
+      : await sdk.savePurchaseOrder(item);
+    if (!poSaved) {
+      throw new Error('Cloud Firestore rejected updating this Purchase Order delivery.');
+    }
+    if (hitReq && hitReq.status !== 'Completed') {
+      try {
+        if (sdk.updateRequisitionStageStatus) {
+          await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });
+        } else {
+          await sdk.saveRequisition(hitReq, 'update');
+        }
+      } catch (err) {
+        console.warn('Requisition partial delivery stage update warning:', err);
+      }
+    }
+
+    savePurchaseOrders(pos);
+    if (hitReq && hitReq.status !== 'Completed') saveRequisitions(reqs);
+
+    const purPartialNotif = addNotification(
+      {
+        targetRole: 'Purchaser',
+        title: `Partial Delivery Logged: ${item.poNo}`,
+        message: `${item.poNo} (${item.supplier}): partial receipt recorded by ${receiverName} (${backorderCount} item(s) still on backorder).`,
+        type: 'warning',
+        ref: item.poNo,
+      },
+      { skipRemote: true }
+    );
+    const reqPartialNotif = addNotification(
+      {
+        targetRole: hitReq?.ownerUid ? 'User' : 'Requestor',
+        targetUid: hitReq?.ownerUid || '',
+        targetEmail: hitReq?.requestor_email || '',
+        title: `Partial Delivery: ${item.poNo}`,
+        message: `Warehouse logged a partial delivery for ${item.poNo} (${item.reqNo}). Remaining balance stays open for supplier backorder.`,
+        type: 'delivery',
+        ref: item.reqNo,
+      },
+      { skipRemote: true }
+    );
+
+    await Promise.allSettled([
+      purPartialNotif ? sdk.createNotification(purPartialNotif) : null,
+      reqPartialNotif ? sdk.createNotification(reqPartialNotif) : null,
+    ].filter(Boolean));
+    notifyStoreListeners(STORAGE_KEYS.PURCHASE_ORDERS);
     return normalizePoRecord(item);
   }
 
@@ -4283,11 +5265,25 @@
       lastPoint = null;
     }
 
+    if (canvas.style) {
+      canvas.style.touchAction = 'none';
+      canvas.style.webkitUserSelect = 'none';
+      canvas.style.userSelect = 'none';
+      canvas.style.webkitTouchCallout = 'none';
+    }
+
+    function preventTouchScroll(e) {
+      if (e.cancelable) e.preventDefault();
+    }
+
     canvas.addEventListener('pointerdown', handlePointerDown);
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerup', handlePointerUp);
     canvas.addEventListener('pointercancel', handlePointerUp);
     canvas.addEventListener('pointerleave', handlePointerUp);
+    canvas.addEventListener('touchstart', preventTouchScroll, { passive: false });
+    canvas.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    canvas.addEventListener('gesturestart', preventTouchScroll, { passive: false });
 
     prepareSurface();
 
@@ -4374,6 +5370,718 @@
     return { syncRowRequiredAttrs, maybeAppendRow };
   }
 
+  /* --------------------------------------------------------------------------
+   * Date Helper (Today check for Smart Pending Action Cards)
+   * ----------------------------------------------------------------------- */
+  function isTimestampToday(ts) {
+    if (!ts) return false;
+    const now = new Date();
+    const todayDateOnly = formatDateOnly(now).toLowerCase();
+    const raw = String(ts).trim();
+    if (!raw) return false;
+    if (raw.toLowerCase().includes(todayDateOnly)) return true;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return (
+        parsed.getFullYear() === now.getFullYear() &&
+        parsed.getMonth() === now.getMonth() &&
+        parsed.getDate() === now.getDate()
+      );
+    }
+    const isoToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+    return raw.startsWith(isoToday);
+  }
+
+  /* --------------------------------------------------------------------------
+   * Save as Draft (Create Requisition / FM-PUR-05 — Firestore + Local Fallback)
+   * ----------------------------------------------------------------------- */
+  function resolveCurrentDraftOwner() {
+    const authUid = String(global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '').trim();
+    const sess = resolveSessionUserObj() || {};
+    const ownerUid = authUid || String(sess.uid || '').trim();
+    const ownerEmail = String(sess.email || '').trim().toLowerCase();
+    return { ownerUid, ownerEmail };
+  }
+
+  function getRequisitionDrafts() {
+    const raw = readJson(STORAGE_KEYS.DRAFTS, () => []);
+    if (!Array.isArray(raw)) return [];
+    const { ownerUid, ownerEmail } = resolveCurrentDraftOwner();
+    return raw
+      .filter((d) => {
+        if (!d || typeof d !== 'object') return false;
+        const dUid = String(d.ownerUid || '').trim();
+        const dEmail = String(d.ownerEmail || '').trim().toLowerCase();
+        if (ownerUid && dUid) return dUid === ownerUid;
+        if (ownerEmail && dEmail) return dEmail === ownerEmail;
+        return !dUid && !dEmail;
+      })
+      .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
+  }
+
+  function saveRequisitionDraft(draftInput = {}) {
+    const { ownerUid, ownerEmail } = resolveCurrentDraftOwner();
+    const safeId = String(
+      draftInput.draftId ||
+        draftInput.id ||
+        `draft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+
+    const cleanItems = (Array.isArray(draftInput.items) ? draftInput.items : [])
+      .slice(0, 50)
+      .map((it) => ({
+        qty: Number.isFinite(Number(it?.qty)) && Number(it.qty) > 0 ? Number(it.qty) : 1,
+        unit: String(it?.unit || '').trim().slice(0, 40),
+        description: String(it?.description || it?.desc || '').trim().slice(0, 400),
+        est_unit_cost: Number.isFinite(Number(it?.est_unit_cost ?? it?.cost))
+          ? Math.max(0, Number(it.est_unit_cost ?? it.cost))
+          : 0,
+        remarks: String(it?.remarks || '').trim().slice(0, 300),
+      }))
+      .filter((it) => it.description || it.unit || it.est_unit_cost > 0 || it.remarks);
+
+    const canSyncCloud = Boolean(
+      global.LeyecoFirebaseSDK?.saveRequisitionDraft &&
+        global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+    );
+
+    const record = {
+      id: safeId,
+      draftId: safeId,
+      ownerUid: ownerUid || '',
+      ownerEmail: ownerEmail || '',
+      requestorName: String(draftInput.requestorName || '').trim().slice(0, 120),
+      requestorRole: String(draftInput.requestorRole || '').trim().slice(0, 80),
+      department: String(draftInput.department || '').trim().slice(0, 120),
+      purpose: String(draftInput.purpose || '').trim().slice(0, 1000),
+      items: cleanItems,
+      savedAtLabel: formatNow(),
+      updatedAtMs: Date.now(),
+      offlineOnly: !canSyncCloud,
+    };
+
+    const all = readJson(STORAGE_KEYS.DRAFTS, () => []);
+    const list = Array.isArray(all) ? all.filter((d) => d && String(d.draftId || d.id) !== safeId) : [];
+    list.unshift(record);
+    writeJson(STORAGE_KEYS.DRAFTS, list.slice(0, 40));
+    notifyStoreListeners(STORAGE_KEYS.DRAFTS);
+
+    if (canSyncCloud) {
+      pushCloud((sdk) =>
+        sdk.saveRequisitionDraft?.(record).then((ok) => {
+          if (!ok) {
+            const cur = readJson(STORAGE_KEYS.DRAFTS, () => []);
+            if (Array.isArray(cur)) {
+              const target = cur.find((d) => d && String(d.draftId || d.id) === safeId);
+              if (target) {
+                target.offlineOnly = true;
+                writeJson(STORAGE_KEYS.DRAFTS, cur);
+              }
+            }
+          }
+          return ok;
+        })
+      );
+    }
+
+    return { draft: record, syncedToCloud: canSyncCloud };
+  }
+
+  function deleteRequisitionDraft(draftId) {
+    const safeId = String(draftId || '').trim();
+    if (!safeId) return false;
+    const all = readJson(STORAGE_KEYS.DRAFTS, () => []);
+    const next = Array.isArray(all) ? all.filter((d) => d && String(d.draftId || d.id) !== safeId) : [];
+    writeJson(STORAGE_KEYS.DRAFTS, next);
+    notifyStoreListeners(STORAGE_KEYS.DRAFTS);
+    pushCloud((sdk) => sdk.deleteRequisitionDraft?.(safeId));
+    return true;
+  }
+
+  function escapeDraftHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function mountRequisitionDraftControls({ formEl, getDraftData, applyDraftData, onStatus } = {}) {
+    if (!formEl) {
+      return {
+        refresh: () => {},
+        getActiveDraftId: () => '',
+        clearActiveDraft: () => {},
+        clearActiveDraftOnSubmit: () => {},
+      };
+    }
+
+    let activeDraftId = '';
+
+    // 1. Mount Drafts Panel at the top of the form
+    let panelEl = formEl.querySelector('.req-drafts-panel');
+    if (!panelEl) {
+      panelEl = document.createElement('div');
+      panelEl.className = 'req-drafts-panel no-print';
+      panelEl.style.display = 'none';
+      formEl.insertBefore(panelEl, formEl.firstChild);
+    }
+
+    // 2. Mount "Save Draft" button inside .form-actions
+    const actionsRow = formEl.querySelector('.form-actions');
+    let saveDraftBtn = formEl.querySelector('.btn-save-draft');
+    if (actionsRow && !saveDraftBtn) {
+      saveDraftBtn = document.createElement('button');
+      saveDraftBtn.type = 'button';
+      saveDraftBtn.className = 'btn-save-draft';
+      saveDraftBtn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg><span>Save Draft</span>';
+      const submitBtn = actionsRow.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        actionsRow.insertBefore(saveDraftBtn, submitBtn);
+      } else {
+        actionsRow.appendChild(saveDraftBtn);
+      }
+    }
+
+    function renderDraftsPanel() {
+      const drafts = getRequisitionDrafts();
+      if (!drafts.length) {
+        panelEl.style.display = 'none';
+        panelEl.innerHTML = '';
+        return;
+      }
+      panelEl.style.display = 'block';
+      const cardsHtml = drafts
+        .slice(0, 6)
+        .map((d) => {
+          const itemCount = Array.isArray(d.items) ? d.items.length : 0;
+          const total = (Array.isArray(d.items) ? d.items : []).reduce(
+            (sum, it) => sum + Number(it?.qty || 0) * Number(it?.est_unit_cost || 0),
+            0
+          );
+          const isActive = activeDraftId && activeDraftId === String(d.draftId || d.id);
+          const title = d.purpose
+            ? d.purpose.slice(0, 68) + (d.purpose.length > 68 ? '…' : '')
+            : 'Untitled Requisition Draft';
+          const deptLabel = d.department || 'No Department';
+          const totalFmt = `₱${total.toLocaleString('en-PH', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}`;
+          const syncNote = d.offlineOnly ? ' · Saved locally (offline)' : '';
+          return `
+            <div class="req-draft-card${isActive ? ' is-active' : ''}" data-draft-id="${escapeDraftHtml(d.draftId || d.id)}">
+              <div>
+                <div class="req-draft-title" title="${escapeDraftHtml(d.purpose || 'Untitled Requisition Draft')}">${escapeDraftHtml(title)}</div>
+                <div class="req-draft-meta">${escapeDraftHtml(deptLabel)} · ${itemCount} item${itemCount === 1 ? '' : 's'} · ${totalFmt}</div>
+                <div class="req-draft-meta">Saved ${escapeDraftHtml(d.savedAtLabel || 'recently')}${syncNote}</div>
+              </div>
+              <div class="req-draft-actions">
+                <button type="button" class="req-draft-resume-btn" data-resume-draft="${escapeDraftHtml(d.draftId || d.id)}">${isActive ? 'Loaded' : 'Resume Draft'}</button>
+                <button type="button" class="req-draft-delete-btn" data-delete-draft="${escapeDraftHtml(d.draftId || d.id)}">Delete</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      panelEl.innerHTML = `
+        <div class="req-drafts-head">
+          <strong>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
+            Saved Requisition Drafts (${drafts.length})
+          </strong>
+          <span style="font-size:0.74rem; color:var(--text-muted);">Resume anytime before signing & submitting</span>
+        </div>
+        <div class="req-drafts-list">${cardsHtml}</div>
+      `;
+
+      panelEl.querySelectorAll('[data-resume-draft]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-resume-draft') || '';
+          const match = getRequisitionDrafts().find((x) => String(x.draftId || x.id) === id);
+          if (!match) return;
+          activeDraftId = id;
+          if (typeof applyDraftData === 'function') {
+            applyDraftData(match);
+          }
+          renderDraftsPanel();
+          if (typeof onStatus === 'function') {
+            onStatus('Draft loaded into form. Review items and affix your signature when ready to submit.', 'info');
+          }
+        });
+      });
+
+      panelEl.querySelectorAll('[data-delete-draft]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-delete-draft') || '';
+          if (!id) return;
+          if (activeDraftId === id) activeDraftId = '';
+          deleteRequisitionDraft(id);
+          renderDraftsPanel();
+          if (typeof onStatus === 'function') {
+            onStatus('Saved draft deleted.', 'info');
+          }
+        });
+      });
+    }
+
+    if (saveDraftBtn) {
+      saveDraftBtn.addEventListener('click', () => {
+        if (typeof getDraftData !== 'function') return;
+        const payload = getDraftData() || {};
+        const hasAnyContent = Boolean(
+          String(payload.purpose || '').trim() ||
+            (Array.isArray(payload.items) &&
+              payload.items.some(
+                (it) =>
+                  String(it?.description || '').trim() ||
+                  String(it?.unit || '').trim() ||
+                  Number(it?.est_unit_cost || 0) > 0
+              ))
+        );
+        if (!hasAnyContent) {
+          if (typeof onStatus === 'function') {
+            onStatus('Enter a purpose or at least one item before saving a draft.', 'error');
+          }
+          return;
+        }
+        const { draft, syncedToCloud } = saveRequisitionDraft(
+          Object.assign({}, payload, activeDraftId ? { draftId: activeDraftId } : {})
+        );
+        activeDraftId = draft.draftId;
+        renderDraftsPanel();
+        if (typeof onStatus === 'function') {
+          onStatus(
+            syncedToCloud
+              ? 'Draft saved to cloud! You can pause and resume this requisition anytime.'
+              : 'Draft saved locally (offline fallback). You can resume it anytime on this device.',
+            'success'
+          );
+        }
+      });
+    }
+
+    renderDraftsPanel();
+
+    return {
+      refresh: renderDraftsPanel,
+      getActiveDraftId: () => activeDraftId,
+      clearActiveDraft: () => {
+        activeDraftId = '';
+        renderDraftsPanel();
+      },
+      clearActiveDraftOnSubmit: () => {
+        if (activeDraftId) {
+          deleteRequisitionDraft(activeDraftId);
+          activeDraftId = '';
+        }
+        renderDraftsPanel();
+      },
+    };
+  }
+
+  /* --------------------------------------------------------------------------
+   * Currency Formatting & Philippine Peso Amount in Words (Print Views)
+   * ----------------------------------------------------------------------- */
+  function formatPesoCurrency(amount) {
+    const n = Number(amount || 0);
+    const safe = Number.isFinite(n) ? n : 0;
+    return `₱${safe.toLocaleString('en-PH', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+
+  function numberBelowThousandToWords(num) {
+    const ones = [
+      '', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE',
+      'TEN', 'ELEVEN', 'TWELVE', 'THIRTEEN', 'FOURTEEN', 'FIFTEEN', 'SIXTEEN',
+      'SEVENTEEN', 'EIGHTEEN', 'NINETEEN',
+    ];
+    const tens = ['', '', 'TWENTY', 'THIRTY', 'FORTY', 'FIFTY', 'SIXTY', 'SEVENTY', 'EIGHTY', 'NINETY'];
+    const parts = [];
+    const hundreds = Math.floor(num / 100);
+    const rem = num % 100;
+    if (hundreds > 0) parts.push(`${ones[hundreds]} HUNDRED`);
+    if (rem >= 20) {
+      const t = Math.floor(rem / 10);
+      const o = rem % 10;
+      parts.push(o > 0 ? `${tens[t]}-${ones[o]}` : tens[t]);
+    } else if (rem > 0) {
+      parts.push(ones[rem]);
+    }
+    return parts.join(' ');
+  }
+
+  function amountToPhilippinePesoWords(amount) {
+    const raw = Number(amount || 0);
+    if (!Number.isFinite(raw) || raw <= 0) return 'ZERO PESOS ONLY';
+    const rounded = Math.round(Math.abs(raw) * 100);
+    let pesos = Math.floor(rounded / 100);
+    const centavos = rounded % 100;
+
+    const scales = ['', 'THOUSAND', 'MILLION', 'BILLION', 'TRILLION'];
+    let words = '';
+    if (pesos === 0) {
+      words = 'ZERO';
+    } else {
+      const chunks = [];
+      let scaleIdx = 0;
+      while (pesos > 0 && scaleIdx < scales.length) {
+        const chunk = pesos % 1000;
+        if (chunk > 0) {
+          const chunkWords = numberBelowThousandToWords(chunk);
+          chunks.unshift(scales[scaleIdx] ? `${chunkWords} ${scales[scaleIdx]}` : chunkWords);
+        }
+        pesos = Math.floor(pesos / 1000);
+        scaleIdx += 1;
+      }
+      words = chunks.join(' ');
+    }
+
+    const pesoUnit = Math.floor(rounded / 100) === 1 ? 'PESO' : 'PESOS';
+    if (centavos > 0) {
+      const cenStr = String(centavos).padStart(2, '0');
+      return `${words} ${pesoUnit} AND ${cenStr}/100 ONLY`;
+    }
+    return `${words} ${pesoUnit} ONLY`;
+  }
+
+  /* --------------------------------------------------------------------------
+   * Print Margin Guard & Floating Paper-Size Preview Bar (Letter / A4 / Legal)
+   * ----------------------------------------------------------------------- */
+  const PRINT_PAPER_KEY = 'leyeco_print_paper_size_v1';
+
+  function getPreferredPrintPaperSize() {
+    try {
+      const saved = String(localStorage.getItem(PRINT_PAPER_KEY) || '').toLowerCase();
+      if (['letter', 'a4', 'legal'].includes(saved)) return saved;
+    } catch (_e) {
+      // ignore
+    }
+    return 'letter';
+  }
+
+  function applyPrintPaperSize(paperSize, orientation = 'portrait') {
+    const size = ['letter', 'a4', 'legal'].includes(String(paperSize || '').toLowerCase())
+      ? String(paperSize).toLowerCase()
+      : 'letter';
+    const orient = orientation === 'landscape' ? 'landscape' : 'portrait';
+    try {
+      localStorage.setItem(PRINT_PAPER_KEY, size);
+    } catch (_e) {
+      // ignore
+    }
+    if (typeof document === 'undefined') return size;
+
+    document.documentElement.dataset.printPaperSize = size;
+    document.documentElement.dataset.printOrientation = orient;
+
+    let styleEl = document.getElementById('leyecoDynamicPageStyle');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'leyecoDynamicPageStyle';
+      document.head.appendChild(styleEl);
+    }
+
+    const cssSize = size === 'a4' ? 'A4' : size === 'legal' ? 'legal' : 'letter';
+    const marginSpec = orient === 'landscape' ? '0.2in 0.24in' : '0.24in 0.28in';
+    const sheetMaxW =
+      orient === 'landscape'
+        ? size === 'legal'
+          ? '13.4in'
+          : size === 'a4'
+            ? '11.1in'
+            : '10.45in'
+        : size === 'a4'
+          ? '7.65in'
+          : '7.85in';
+
+    styleEl.textContent = `
+      @page {
+        size: ${cssSize} ${orient};
+        margin: ${marginSpec};
+      }
+      @media print {
+        .bac-form-sheet,
+        .fm-pur-05-sheet,
+        .po-form-sheet {
+          max-width: ${sheetMaxW} !important;
+        }
+      }
+    `;
+    return size;
+  }
+
+  let docExporterLoadPromise = null;
+  function ensureDocExporterLoaded() {
+    if (global.LeyecoDocExporter) return Promise.resolve(global.LeyecoDocExporter);
+    if (docExporterLoadPromise) return docExporterLoadPromise;
+    docExporterLoadPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[src="/js/shared/doc_exporter.js"]');
+      if (existing) {
+        if (global.LeyecoDocExporter) return resolve(global.LeyecoDocExporter);
+        existing.addEventListener('load', () => {
+          if (global.LeyecoDocExporter) resolve(global.LeyecoDocExporter);
+          else reject(new Error('Document exporter failed to initialize.'));
+        }, { once: true });
+        existing.addEventListener('error', () => {
+          docExporterLoadPromise = null;
+          reject(new Error('Failed to load document exporter script.'));
+        }, { once: true });
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = '/js/shared/doc_exporter.js';
+      s.async = true;
+      s.addEventListener('load', () => {
+        if (global.LeyecoDocExporter) resolve(global.LeyecoDocExporter);
+        else reject(new Error('Document exporter failed to initialize.'));
+      }, { once: true });
+      s.addEventListener('error', () => {
+        docExporterLoadPromise = null;
+        reject(new Error('Failed to load document exporter script.'));
+      }, { once: true });
+      document.head.appendChild(s);
+    });
+    return docExporterLoadPromise;
+  }
+
+  function buildPrintGuardBarHtml() {
+    // Print Guard bar removed per user request; export icons now live beside the top Print icon.
+    return '';
+  }
+
+  function createHeaderExportIconBtn(kind) {
+    const isWord = kind === 'docx';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `btn-header-export-icon no-print ${isWord ? 'btn-export-word-icon' : 'btn-export-excel-icon'}`;
+    btn.setAttribute('data-header-export', kind);
+    btn.setAttribute('aria-label', isWord ? 'Export Word (.docx)' : 'Export Excel (.xlsx)');
+    btn.setAttribute('title', isWord ? 'Export Word (.docx)' : 'Export Excel (.xlsx)');
+    btn.innerHTML = isWord
+      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <path d="M8.2 12.2l1.2 4.8 1.5-3.4 1.5 3.4 1.2-4.8" stroke-width="1.9"></path>
+        </svg>`
+      : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="9.3" y1="12.2" x2="14.7" y2="17.2" stroke-width="2"></line>
+          <line x1="14.7" y1="12.2" x2="9.3" y2="17.2" stroke-width="2"></line>
+        </svg>`;
+    return btn;
+  }
+
+  function findOwningPrintIconButton(containerEl) {
+    if (!containerEl) return null;
+    const scope =
+      containerEl.closest('.fm-modal-dialog') ||
+      containerEl.closest('.panel-card') ||
+      containerEl.closest('.view-section') ||
+      containerEl.closest('section');
+    if (!scope) return null;
+    const candidates = Array.from(scope.querySelectorAll('button.btn-print-icon'));
+    if (!candidates.length) return null;
+    // Prefer a print button in the same direct scope (not nested inside another modal)
+    const ownScopeBtn = candidates.find(
+      (btn) => btn.closest('.fm-modal-dialog, .panel-card') === scope
+    );
+    return ownScopeBtn || candidates[0];
+  }
+
+  function syncHeaderExportIcons(containerEl, exportHandlers) {
+    const printBtn = findOwningPrintIconButton(containerEl);
+    if (!printBtn || !printBtn.parentElement) return;
+    const actionsWrap = printBtn.parentElement;
+    const needsDecisionClass = printBtn.classList.contains('decision-icon-btn');
+
+    const upsertBtn = (kind, handlerKey, formatLabel) => {
+      const handler =
+        exportHandlers && typeof exportHandlers[handlerKey] === 'function'
+          ? exportHandlers[handlerKey]
+          : null;
+      let btn = actionsWrap.querySelector(`button[data-header-export="${kind}"]`);
+      if (!handler) {
+        if (btn) btn.style.display = 'none';
+        return;
+      }
+      if (!btn) {
+        btn = createHeaderExportIconBtn(kind);
+        if (needsDecisionClass) btn.classList.add('decision-icon-btn');
+        actionsWrap.insertBefore(btn, printBtn);
+      } else {
+        btn.style.display = '';
+        if (needsDecisionClass && !btn.classList.contains('decision-icon-btn')) {
+          btn.classList.add('decision-icon-btn');
+        }
+      }
+
+      btn.__leyecoExportHandler = handler;
+      btn.__leyecoExportFormat = formatLabel;
+
+      if (btn.dataset.exportBound !== '1') {
+        btn.dataset.exportBound = '1';
+        const defaultTitle =
+          kind === 'docx' ? 'Export Word (.docx)' : 'Export Excel (.xlsx)';
+        btn.addEventListener('click', async () => {
+          const activeHandler = btn.__leyecoExportHandler;
+          const activeLabel = btn.__leyecoExportFormat || defaultTitle;
+          if (!activeHandler || btn.disabled) return;
+          btn.disabled = true;
+          btn.classList.add('is-exporting');
+          btn.setAttribute('title', `Exporting ${activeLabel}...`);
+          try {
+            const exporter = await ensureDocExporterLoaded();
+            await activeHandler(exporter);
+          } catch (err) {
+            console.error(`[LEYECO Export] ${activeLabel} export failed:`, err);
+            if (global.LeyecoUserPopover?.showHeadsUpNotification) {
+              global.LeyecoUserPopover.showHeadsUpNotification({
+                title: `${activeLabel} Export Failed`,
+                message:
+                  err?.message ||
+                  `Unable to generate ${activeLabel} file. Please try again.`,
+                type: 'error',
+                notifyDevice: false,
+              });
+            }
+          } finally {
+            btn.disabled = false;
+            btn.classList.remove('is-exporting');
+            btn.setAttribute('title', defaultTitle);
+          }
+        });
+      }
+    };
+
+    if (printBtn.dataset.printGuardPrepBound !== '1') {
+      printBtn.dataset.printGuardPrepBound = '1';
+      printBtn.addEventListener(
+        'click',
+        () => {
+          const orient = printBtn.__leyecoPrintOrientation || 'portrait';
+          try {
+            applyPrintPaperSize(getPreferredPrintPaperSize(), orient);
+          } catch (_e) {
+            // keep native print flow moving
+          }
+        },
+        true
+      );
+    }
+
+    const detectedOrientation = containerEl.querySelector('.bac-form-sheet')
+      ? 'landscape'
+      : 'portrait';
+    printBtn.__leyecoPrintOrientation = detectedOrientation;
+
+    // Keep visual order right next to Print: [Word] [Excel] [Print]
+    upsertBtn('docx', 'onExportDocx', 'Word (.docx)');
+    upsertBtn('xlsx', 'onExportXlsx', 'Excel (.xlsx)');
+    const wordBtn = actionsWrap.querySelector('button[data-header-export="docx"]');
+    const excelBtn = actionsWrap.querySelector('button[data-header-export="xlsx"]');
+    if (wordBtn && excelBtn) {
+      actionsWrap.insertBefore(wordBtn, excelBtn);
+      actionsWrap.insertBefore(excelBtn, printBtn);
+    }
+  }
+
+  function bindPrintGuardBar(containerEl, exportHandlers = null) {
+    if (!containerEl) return;
+    // Ensure any legacy Print Guard bar is removed if present
+    const legacyBar = containerEl.querySelector('[data-print-guard-bar]');
+    if (legacyBar) legacyBar.remove();
+
+    const orientation = containerEl.querySelector('.bac-form-sheet')
+      ? 'landscape'
+      : 'portrait';
+    const paperSize = getPreferredPrintPaperSize();
+    containerEl.setAttribute('data-paper-size', paperSize);
+    try {
+      applyPrintPaperSize(paperSize, orientation);
+    } catch (_e) {
+      // ignore
+    }
+    syncHeaderExportIcons(containerEl, exportHandlers);
+  }
+
+  /* --------------------------------------------------------------------------
+   * Skeleton Loaders & Friendly Empty States
+   * ----------------------------------------------------------------------- */
+  function isLoadingInitialData() {
+    if (serverHydrated || initialSyncSettled) return false;
+    try {
+      const existingReqs = readJson(STORAGE_KEYS.REQUISITIONS, () => []);
+      if (Array.isArray(existingReqs) && existingReqs.length > 0) return false;
+    } catch (_e) {
+      // ignore
+    }
+    return true;
+  }
+
+  function buildSkeletonRowsHtml(colSpan = 6, rowCount = 4) {
+    const safeCols = Math.max(1, Number(colSpan) || 6);
+    const safeRows = Math.max(1, Math.min(8, Number(rowCount) || 4));
+    const widths = ['68%', '82%', '58%', '76%'];
+    let html = '';
+    for (let r = 0; r < safeRows; r += 1) {
+      const cells = [];
+      for (let c = 0; c < safeCols; c += 1) {
+        const w = widths[(r + c) % widths.length];
+        cells.push(`<td><div class="skeleton-shimmer" style="width:${w};"></div></td>`);
+      }
+      html += `<tr class="skeleton-row" aria-hidden="true">${cells.join('')}</tr>`;
+    }
+    return html;
+  }
+
+  function getFriendlyEmptyIconSvg(icon = 'inbox') {
+    if (icon === 'check') {
+      return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>';
+    }
+    if (icon === 'search') {
+      return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>';
+    }
+    if (icon === 'document') {
+      return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>';
+    }
+    return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg>';
+  }
+
+  function buildFriendlyEmptyCardHtml({
+    title = 'Nothing here yet',
+    subtitle = '',
+    icon = 'inbox',
+  } = {}) {
+    return `
+      <div class="friendly-empty-state" role="status">
+        <div class="friendly-empty-icon" aria-hidden="true">${getFriendlyEmptyIconSvg(icon)}</div>
+        <div class="friendly-empty-title">${escapeDraftHtml(title)}</div>
+        ${subtitle ? `<div class="friendly-empty-sub">${escapeDraftHtml(subtitle)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function buildFriendlyEmptyRowHtml({
+    colSpan = 6,
+    title = 'All caught up!',
+    subtitle = '',
+    icon = 'check',
+  } = {}) {
+    const safeCols = Math.max(1, Number(colSpan) || 6);
+    return `<tr class="friendly-empty-row"><td colspan="${safeCols}" class="empty-cell">${buildFriendlyEmptyCardHtml({ title, subtitle, icon })}</td></tr>`;
+  }
+
   const StoreAPI = {
     STORAGE_KEYS,
     SIGNATORY_SLOTS,
@@ -4383,10 +6091,32 @@
     ROLE_TO_SLOT,
     formatNow,
     formatDateOnly,
+    isTimestampToday,
+    formatPesoCurrency,
+    amountToPhilippinePesoWords,
+    getPreferredPrintPaperSize,
+    applyPrintPaperSize,
+    buildPrintGuardBarHtml,
+    bindPrintGuardBar,
+    isLoadingInitialData,
+    buildSkeletonRowsHtml,
+    buildFriendlyEmptyRowHtml,
+    buildFriendlyEmptyCardHtml,
+    getRequisitionDrafts,
+    saveRequisitionDraft,
+    deleteRequisitionDraft,
+    mountRequisitionDraftControls,
+    parseEffectivePurchaseQty,
+    computeRequestedRequisitionTotal,
     computeRequisitionTotal,
+    hasWarehouseBalanceAdjustment,
+    getUserRoles,
+    isUserAdmin,
+    isSelfApprovalBlocked,
     getProfiles,
     getProfile,
     saveProfile,
+    saveProfileAsync,
     registerInitialSignature,
     getUserSignatures,
     getCurrentUserSignatureState,
@@ -4396,11 +6126,16 @@
     saveRequisitions,
     getRequisitionById,
     createRequisition,
+    createRequisitionAsync,
     notifyRequestorBacSigned,
     approveAndSignRequisition,
+    approveAndSignRequisitionAsync,
     disapproveRequisition,
+    disapproveRequisitionAsync,
     resubmitRequisition,
+    resubmitRequisitionAsync,
     cancelRequisition,
+    cancelRequisitionAsync,
     getChangeRequests,
     submitChangeRequest,
     reviewChangeRequest,
@@ -4427,6 +6162,7 @@
     suggestNextCanvassProposalNo,
     ensureAllBacAbstractNumbers,
     saveBacAbstractDraft,
+    saveBacAbstractDraftAsync,
     addBacAbstractSupplier,
     removeBacAbstractSupplier,
     toggleBacAbstractWinner,
@@ -4435,6 +6171,7 @@
     getPurchaseOrders,
     savePurchaseOrders,
     generatePurchaseOrder,
+    generatePurchaseOrderAsync,
     dispatchPurchaseOrderEmail,
     suggestNextPoNo,
     ensureAllCanvassPoNumbers,
@@ -4442,13 +6179,17 @@
     updateCanvassPoExtraItem,
     removeCanvassPoExtraItem,
     saveCanvassPoDraft,
+    saveCanvassPoDraftAsync,
+    resyncCanvassPoFromAbstract,
     buildMergedCanvassPo,
     attachAutoAddItemRows,
     getArchiveRecords,
     getArchive: getArchiveRecords,
     saveArchiveRecords,
     completeDeliveryAndArchive,
+    completeDeliveryAndArchiveAsync,
     logPartialDelivery,
+    logPartialDeliveryAsync,
     subscribeToStorage,
     syncFromServer,
     createSignaturePad,
@@ -4463,6 +6204,7 @@
   const SIGNATURE_MATCH_THRESHOLD = 0.68;
   let _testSignatureRasterizer = null;
   const _activeVerifyLocks = new Set();
+  let _actionSigFailCount = 0;
 
   function isSamplePlaceholderSignature(dataUrl) {
     if (!dataUrl || typeof dataUrl !== 'string') return true;
@@ -4518,8 +6260,12 @@
       const img = new Image();
       img.onload = () => {
         try {
-          const w = Math.max(1, Math.min(480, img.naturalWidth || img.width || 420));
-          const h = Math.max(1, Math.min(200, img.naturalHeight || img.height || 130));
+          const natW = Math.max(1, img.naturalWidth || img.width || 420);
+          const natH = Math.max(1, img.naturalHeight || img.height || 130);
+          // Preserve aspect ratio uniformly across mobile high-DPI & desktop canvases
+          const scale = Math.min(1, 560 / Math.max(natW, natH));
+          const w = Math.max(4, Math.round(natW * scale));
+          const h = Math.max(4, Math.round(natH * scale));
           const canvas = document.createElement('canvas');
           canvas.width = w;
           canvas.height = h;
@@ -4539,6 +6285,48 @@
       img.onerror = () => reject(new Error('Failed to decode signature image'));
       img.src = dataUrl;
     });
+  }
+
+  function buildGridMetrics(grid, dilateRadius = 2) {
+    const dilated = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
+    const zones = new Float64Array(16); // 8 cols x 2 rows
+    const projX = new Float64Array(SIG_GRID_W);
+    const projY = new Float64Array(SIG_GRID_H);
+    let activeCells = 0;
+
+    for (let gy = 0; gy < SIG_GRID_H; gy++) {
+      for (let gx = 0; gx < SIG_GRID_W; gx++) {
+        if (!grid[gy * SIG_GRID_W + gx]) continue;
+        activeCells++;
+        projX[gx]++;
+        projY[gy]++;
+        const zx = Math.min(7, Math.floor((gx * 8) / SIG_GRID_W));
+        const zy = Math.min(1, Math.floor((gy * 2) / SIG_GRID_H));
+        zones[zy * 8 + zx]++;
+
+        for (let dy = -dilateRadius; dy <= dilateRadius; dy++) {
+          const ny = gy + dy;
+          if (ny < 0 || ny >= SIG_GRID_H) continue;
+          for (let dx = -dilateRadius; dx <= dilateRadius; dx++) {
+            const nx = gx + dx;
+            if (nx < 0 || nx >= SIG_GRID_W) continue;
+            if (dx * dx + dy * dy <= dilateRadius * dilateRadius + 1) {
+              dilated[ny * SIG_GRID_W + nx] = 1;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      grid,
+      dilated,
+      zones,
+      projX,
+      projY,
+      fillRatio: activeCells / (SIG_GRID_W * SIG_GRID_H),
+      activeCells,
+    };
   }
 
   function extractSignatureFeatures(buf, w, h) {
@@ -4568,11 +6356,13 @@
       if (!isRgba) return buf[pos] > 0;
       const idx = pos * 4;
       const a = buf[idx + 3];
-      if (a <= 24) return false;
+      if (a <= 20) return false;
       if (!hasWhiteBg) return true;
       return (buf[idx] + buf[idx + 1] + buf[idx + 2]) / 3 < 235;
     };
 
+    const colCounts = new Uint32Array(w);
+    const rowCounts = new Uint32Array(h);
     let minX = w;
     let maxX = -1;
     let minY = h;
@@ -4583,6 +6373,8 @@
       for (let x = 0; x < w; x++) {
         if (isInkAt(x, y)) {
           inkCount++;
+          colCounts[x]++;
+          rowCounts[y]++;
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -4595,66 +6387,99 @@
       return null;
     }
 
+    // Trim isolated 1% stray edge dust (e.g., accidental palm touch on mobile) for tighter bounding box
+    if (inkCount >= 80) {
+      const trimBudget = Math.max(1, Math.floor(inkCount * 0.008));
+      let acc = 0;
+      for (let x = minX; x <= maxX; x++) {
+        acc += colCounts[x];
+        if (acc > trimBudget) {
+          minX = x;
+          break;
+        }
+      }
+      acc = 0;
+      for (let x = maxX; x >= minX; x--) {
+        acc += colCounts[x];
+        if (acc > trimBudget) {
+          maxX = x;
+          break;
+        }
+      }
+      acc = 0;
+      for (let y = minY; y <= maxY; y++) {
+        acc += rowCounts[y];
+        if (acc > trimBudget) {
+          minY = y;
+          break;
+        }
+      }
+      acc = 0;
+      for (let y = maxY; y >= minY; y--) {
+        acc += rowCounts[y];
+        if (acc > trimBudget) {
+          maxY = y;
+          break;
+        }
+      }
+    }
+
     const bw = Math.max(1, maxX - minX + 1);
     const bh = Math.max(1, maxY - minY + 1);
     const aspect = Math.max(4, bw) / Math.max(4, bh);
 
-    const grid = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
-    const splatX = bw < SIG_GRID_W ? Math.min(2, Math.floor(SIG_GRID_W / bw)) : 0;
-    const splatY = bh < SIG_GRID_H ? Math.min(2, Math.floor(SIG_GRID_H / bh)) : 0;
+    // Canonical padded comparison target (2-cell uniform margin on all sides)
+    const padX = 2;
+    const padY = 2;
+    const innerW = SIG_GRID_W - padX * 2;
+    const innerH = SIG_GRID_H - padY * 2;
+
+    // 1) Aspect-ratio-preserving centered canonical bitmap (eliminates mobile vs desktop canvas distortion)
+    const gridFit = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
+    const fitScale = Math.min(innerW / bw, innerH / bh);
+    const drawnW = Math.max(1, bw * fitScale);
+    const drawnH = Math.max(1, bh * fitScale);
+    const offsetX = padX + (innerW - drawnW) / 2;
+    const offsetY = padY + (innerH - drawnH) / 2;
+
+    // 2) Gently aspect-normalized bounding-box bitmap (compensates narrow portrait mobile screens)
+    const gridStretch = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
+    const splatX = bw < innerW ? Math.min(2, Math.floor(innerW / bw)) : 0;
+    const splatY = bh < innerH ? Math.min(2, Math.floor(innerH / bh)) : 0;
 
     for (let y = minY; y <= maxY; y++) {
-      const gyBase = Math.min(SIG_GRID_H - 1, Math.floor(((y - minY) / bh) * SIG_GRID_H));
+      const fy = Math.min(SIG_GRID_H - 1, Math.max(0, Math.floor(offsetY + (y - minY) * fitScale)));
+      const syBase = Math.min(SIG_GRID_H - 1, padY + Math.floor(((y - minY) / bh) * innerH));
       for (let x = minX; x <= maxX; x++) {
         if (!isInkAt(x, y)) continue;
-        const gxBase = Math.min(SIG_GRID_W - 1, Math.floor(((x - minX) / bw) * SIG_GRID_W));
+        const fx = Math.min(SIG_GRID_W - 1, Math.max(0, Math.floor(offsetX + (x - minX) * fitScale)));
+        gridFit[fy * SIG_GRID_W + fx] = 1;
+
+        const sxBase = Math.min(SIG_GRID_W - 1, padX + Math.floor(((x - minX) / bw) * innerW));
         for (let dy = 0; dy <= splatY; dy++) {
-          const gy = Math.min(SIG_GRID_H - 1, gyBase + dy);
+          const gy = Math.min(SIG_GRID_H - 1, syBase + dy);
           for (let dx = 0; dx <= splatX; dx++) {
-            const gx = Math.min(SIG_GRID_W - 1, gxBase + dx);
-            grid[gy * SIG_GRID_W + gx] = 1;
+            const gx = Math.min(SIG_GRID_W - 1, sxBase + dx);
+            gridStretch[gy * SIG_GRID_W + gx] = 1;
           }
         }
       }
     }
 
-    const dilated = new Uint8Array(SIG_GRID_W * SIG_GRID_H);
-    const zones = new Float64Array(16); // 8 cols x 2 rows
-    const projX = new Float64Array(SIG_GRID_W);
-    const projY = new Float64Array(SIG_GRID_H);
-    let activeCells = 0;
-
-    for (let gy = 0; gy < SIG_GRID_H; gy++) {
-      for (let gx = 0; gx < SIG_GRID_W; gx++) {
-        if (!grid[gy * SIG_GRID_W + gx]) continue;
-        activeCells++;
-        projX[gx]++;
-        projY[gy]++;
-        const zx = Math.min(7, Math.floor((gx * 8) / SIG_GRID_W));
-        const zy = Math.min(1, Math.floor((gy * 2) / SIG_GRID_H));
-        zones[zy * 8 + zx]++;
-
-        for (let dy = -1; dy <= 1; dy++) {
-          const ny = gy + dy;
-          if (ny < 0 || ny >= SIG_GRID_H) continue;
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = gx + dx;
-            if (nx < 0 || nx >= SIG_GRID_W) continue;
-            dilated[ny * SIG_GRID_W + nx] = 1;
-          }
-        }
-      }
-    }
+    const fitMetrics = buildGridMetrics(gridFit, 2);
+    const stretchMetrics = buildGridMetrics(gridStretch, 2);
 
     return {
-      grid,
-      dilated,
-      zones,
-      projX,
-      projY,
+      grid: stretchMetrics.grid,
+      dilated: stretchMetrics.dilated,
+      zones: stretchMetrics.zones,
+      projX: stretchMetrics.projX,
+      projY: stretchMetrics.projY,
+      fit: fitMetrics,
+      stretch: stretchMetrics,
       aspect,
-      fillRatio: activeCells / (SIG_GRID_W * SIG_GRID_H),
-      activeCells,
+      fillRatio: stretchMetrics.fillRatio,
+      activeCells: stretchMetrics.activeCells,
       inkCount,
     };
   }
@@ -4672,6 +6497,38 @@
     return dot / (Math.sqrt(magA) * Math.sqrt(magB));
   }
 
+  function scoreNormalizedGridPair(mA, mB) {
+    let hitAinB = 0;
+    let hitBinA = 0;
+    let exactHits = 0;
+    const total = SIG_GRID_W * SIG_GRID_H;
+    for (let i = 0; i < total; i++) {
+      const a = mA.grid[i];
+      const b = mB.grid[i];
+      if (a && b) exactHits++;
+      if (a && mB.dilated[i]) hitAinB++;
+      if (b && mA.dilated[i]) hitBinA++;
+    }
+
+    const recallA = mA.activeCells ? hitAinB / mA.activeCells : 0;
+    const recallB = mB.activeCells ? hitBinA / mB.activeCells : 0;
+    const f1Soft = recallA + recallB > 0 ? (2 * recallA * recallB) / (recallA + recallB) : 0;
+    const exactOverlap = (2 * exactHits) / Math.max(1, mA.activeCells + mB.activeCells);
+    const shapeScore = 0.86 * f1Soft + 0.14 * exactOverlap;
+    const zoneScore = cosineSim(mA.zones, mB.zones);
+    const projScore = 0.5 * (cosineSim(mA.projX, mB.projX) + cosineSim(mA.projY, mB.projY));
+    const maxFill = Math.max(0.1, mA.fillRatio, mB.fillRatio);
+    const fillScore = 1 - Math.min(1, Math.abs(mA.fillRatio - mB.fillRatio) / maxFill);
+
+    return {
+      shapeScore,
+      zoneScore,
+      projScore,
+      fillScore,
+      structural: 0.44 * shapeScore + 0.28 * zoneScore + 0.2 * projScore + 0.08 * fillScore,
+    };
+  }
+
   function compareSignatureBitmaps(bufA, wA, hA, bufB, wB, hB) {
     const featA = extractSignatureFeatures(bufA, wA, hA);
     const featB = extractSignatureFeatures(bufB, wB, hB);
@@ -4679,49 +6536,28 @@
       return { matched: false, score: 0, reason: 'incomplete' };
     }
 
-    let hitAinB = 0;
-    let hitBinA = 0;
-    let exactHits = 0;
-    const total = SIG_GRID_W * SIG_GRID_H;
-    for (let i = 0; i < total; i++) {
-      const a = featA.grid[i];
-      const b = featB.grid[i];
-      if (a && b) exactHits++;
-      if (a && featB.dilated[i]) hitAinB++;
-      if (b && featA.dilated[i]) hitBinA++;
-    }
+    const fitEval = scoreNormalizedGridPair(featA.fit, featB.fit);
+    const stretchEval = scoreNormalizedGridPair(featA.stretch, featB.stretch);
+    // Prefer aspect-preserving canonical match; allow bounded width normalization for narrow mobile screens
+    const bestEval = fitEval.structural >= stretchEval.structural ? fitEval : stretchEval;
+    const blendedStructural = 0.65 * Math.max(fitEval.structural, stretchEval.structural) + 0.35 * Math.min(fitEval.structural, stretchEval.structural);
 
-    const recallA = featA.activeCells ? hitAinB / featA.activeCells : 0;
-    const recallB = featB.activeCells ? hitBinA / featB.activeCells : 0;
-    const f1Soft = recallA + recallB > 0 ? (2 * recallA * recallB) / (recallA + recallB) : 0;
-    const exactOverlap = (2 * exactHits) / Math.max(1, featA.activeCells + featB.activeCells);
-    const shapeScore = 0.78 * f1Soft + 0.22 * exactOverlap;
-
-    const zoneScore = cosineSim(featA.zones, featB.zones);
-    const projScore = 0.5 * (cosineSim(featA.projX, featB.projX) + cosineSim(featA.projY, featB.projY));
     const aspectRatio = Math.min(featA.aspect, featB.aspect) / Math.max(featA.aspect, featB.aspect);
-    const aspectScore = Math.pow(aspectRatio, 0.55);
-    const maxFill = Math.max(0.08, featA.fillRatio, featB.fillRatio);
-    const fillScore = 1 - Math.min(1, Math.abs(featA.fillRatio - featB.fillRatio) / maxFill);
+    const aspectScore = Math.pow(aspectRatio, 0.4);
 
-    const score =
-      0.38 * shapeScore +
-      0.25 * zoneScore +
-      0.17 * projScore +
-      0.12 * aspectScore +
-      0.08 * fillScore;
-
+    const score = 0.9 * blendedStructural + 0.1 * aspectScore;
     const rounded = Math.round(score * 1000) / 1000;
+    const isMatched = score >= SIGNATURE_MATCH_THRESHOLD && bestEval.shapeScore >= 0.55;
     return {
-      matched: score >= SIGNATURE_MATCH_THRESHOLD,
+      matched: isMatched,
       score: rounded,
-      reason: score >= SIGNATURE_MATCH_THRESHOLD ? 'matched' : 'mismatch',
+      reason: isMatched ? 'matched' : 'mismatch',
       details: {
-        shapeScore: Math.round(shapeScore * 1000) / 1000,
-        zoneScore: Math.round(zoneScore * 1000) / 1000,
-        projScore: Math.round(projScore * 1000) / 1000,
+        shapeScore: Math.round(bestEval.shapeScore * 1000) / 1000,
+        zoneScore: Math.round(bestEval.zoneScore * 1000) / 1000,
+        projScore: Math.round(bestEval.projScore * 1000) / 1000,
         aspectScore: Math.round(aspectScore * 1000) / 1000,
-        fillScore: Math.round(fillScore * 1000) / 1000,
+        fillScore: Math.round(bestEval.fillScore * 1000) / 1000,
       },
     };
   }
@@ -4795,16 +6631,28 @@
   async function verifyCurrentUserSignatureMatch(drawnDataUrl, { phase = 'action', roleKey = '' } = {}) {
     const refSig = resolveReferenceSignatureForCurrentUser({ phase, roleKey });
     if (!refSig) {
+      _actionSigFailCount = 0;
       return { matched: true, score: 1, reason: 'no_reference', message: '' };
     }
     const result = await verifySignatureMatch(drawnDataUrl, refSig);
-    if (!result.matched && result.reason === 'mismatch') {
+    if (result.matched) {
+      _actionSigFailCount = 0;
+      return result;
+    }
+    if (result.reason === 'mismatch') {
+      _actionSigFailCount += 1;
+      const fallbackTip =
+        _actionSigFailCount >= 2
+          ? ' Signing on another device (mobile vs. desktop)? Open Profile → Settings to submit a Signature Change Request or contact your System Administrator.'
+          : '';
       return {
         ...result,
+        failedAttempts: _actionSigFailCount,
         message:
-          phase === 'login'
+          (phase === 'login'
             ? 'Signature does not match your official registered signature. Access denied — please draw your matching signature.'
-            : 'Signature does not match your login/official signature. Submission blocked — please affix your matching signature.',
+            : 'Signature does not match your login/official signature. Submission blocked — please affix your matching signature.') +
+          fallbackTip,
       };
     }
     return result;

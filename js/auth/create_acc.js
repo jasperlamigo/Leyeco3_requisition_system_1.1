@@ -252,8 +252,8 @@ function applyAdminRoleVisibility(hasDbAdmin) {
 }
 
 async function syncAdminRoleVisibility() {
-  if (!regRoleSelect) return;
-  let hasDbAdmin = false;
+  if (!regRoleSelect) return true;
+  let hasDbAdmin = true;
   try {
     if (window.LeyecoData?.fetch) {
       const res = await window.LeyecoData.fetch("auth/admin_status", {
@@ -263,13 +263,13 @@ async function syncAdminRoleVisibility() {
       const ct = res.headers?.get?.("content-type") || "";
       if (res.ok && ct.includes("application/json")) {
         const data = await res.json();
-        hasDbAdmin = Boolean(data?.hasDatabaseAdmin);
+        hasDbAdmin = data?.cloudKnown || data?.serverKnown ? Boolean(data?.hasDatabaseAdmin) : true;
         applyAdminRoleVisibility(hasDbAdmin);
         return hasDbAdmin;
       }
     }
   } catch (e) {
-    // Fall back to no admin detected if server/cloud check failed
+    // Fail-closed: keep Admin option hidden if Firebase/server status check fails
   }
 
   applyAdminRoleVisibility(hasDbAdmin);
@@ -308,17 +308,55 @@ function isGoogleVerifiedForEmail(email) {
   return Boolean(googleVerifiedProfile && clean && googleVerifiedProfile.email === clean);
 }
 
+const regPasswordOptTag = document.getElementById("regPasswordOptTag");
+const regConfirmPassOptTag = document.getElementById("regConfirmPassOptTag");
+const regPasswordOptionalHint = document.getElementById("regPasswordOptionalHint");
+
+function showPendingApprovalNotice(info = {}) {
+  if (window.LeyecoPendingApprovalScreen?.show) {
+    return window.LeyecoPendingApprovalScreen.show(info);
+  }
+  const cardEl = document.querySelector(".auth-card");
+  const panelEl = document.getElementById("pendingApprovalPanel");
+  if (!cardEl || !panelEl) return false;
+  const nameEl = document.getElementById("pendingDetailName");
+  const emailEl = document.getElementById("pendingDetailEmail");
+  const deptEl = document.getElementById("pendingDetailDept");
+  const roleEl = document.getElementById("pendingDetailRole");
+  const statusEl = document.getElementById("pendingDetailStatus");
+  const subtitleEl = document.getElementById("pendingApprovalSubtitle");
+
+  const primaryRole = String(info.role || "").trim();
+  const secRole = String(info.secondaryRole || info.secondary_role || "").trim();
+  if (nameEl) nameEl.textContent = String(info.fullName || info.full_name || "Registered User").trim() || "Registered User";
+  if (emailEl) emailEl.textContent = String(info.email || "").trim() || "—";
+  if (deptEl) deptEl.textContent = String(info.department || "").trim() || "Pending Assignment";
+  if (roleEl) roleEl.textContent = primaryRole ? `${primaryRole}${secRole ? " / " + secRole : ""}` : "Pending Admin Assignment";
+  if (statusEl) statusEl.textContent = String(info.status || "Pending Approval").trim() || "Pending Approval";
+  if (subtitleEl && info.customSubtitle) subtitleEl.textContent = info.customSubtitle;
+
+  cardEl.classList.add("show-pending-approval");
+  panelEl.classList.remove("hidden");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  return true;
+}
+
 function syncPasswordRequirementForVerification() {
   const currentEmail = String(regEmailInput?.value || "").trim().toLowerCase();
   const googleOk = isGoogleVerifiedForEmail(currentEmail);
   if (regPasswordInput) {
     regPasswordInput.required = !googleOk;
-    regPasswordInput.placeholder = googleOk ? "Optional (Google Sign-In)" : "Create password";
+    regPasswordInput.placeholder = googleOk ? "Optional: Link Password" : "Create password";
+    regPasswordInput.setCustomValidity?.("");
   }
   if (regConfirmPasswordInput) {
     regConfirmPasswordInput.required = !googleOk;
-    regConfirmPasswordInput.placeholder = googleOk ? "Optional (Google Sign-In)" : "Confirm password";
+    regConfirmPasswordInput.placeholder = googleOk ? "Optional: Confirm Password" : "Confirm password";
+    regConfirmPasswordInput.setCustomValidity?.("");
   }
+  regPasswordOptTag?.classList.toggle("hidden", !googleOk);
+  regConfirmPassOptTag?.classList.toggle("hidden", !googleOk);
+  regPasswordOptionalHint?.classList.toggle("hidden", !googleOk);
 }
 
 function setEmailVerifyStatus(text, tone = "info") {
@@ -347,10 +385,10 @@ function updateSendCodeButtonState() {
   if (regGoogleVerifyBtn) {
     const labelSpan = regGoogleVerifyBtn.querySelector("span") || regGoogleVerifyBtn;
     if (googleOk) {
-      labelSpan.textContent = "Google Verified ✓ (Online)";
+      labelSpan.textContent = "Google Verified ✓";
       regGoogleVerifyBtn.classList.add("is-verified");
     } else {
-      labelSpan.textContent = "Verify with Google (Online)";
+      labelSpan.textContent = "Verify with Google";
       regGoogleVerifyBtn.classList.remove("is-verified");
     }
   }
@@ -468,6 +506,21 @@ if (regGoogleVerifyBtn) {
       }
       const res = await sdk.verifyGoogleForRegistration();
       if (!res?.ok) {
+        if (res?.pendingApproval || res?.alreadyPending) {
+          setEmailVerifyStatus("");
+          const shown = showPendingApprovalNotice({
+            fullName: res.fullName || "",
+            email: res.email || "",
+            department: res.department || "",
+            role: res.role || "",
+            secondaryRole: res.secondaryRole || "",
+            status: res.status || "Pending Approval",
+          });
+          if (!shown) {
+            showMessage(res.error || "Your account is already pending Administrator approval.", false);
+          }
+          return;
+        }
         if (!res?.cancelled) {
           const msg = res?.error || "Unable to verify your Google account.";
           setEmailVerifyStatus(msg, "error");
@@ -478,7 +531,7 @@ if (regGoogleVerifyBtn) {
         return;
       }
       applyGoogleVerifiedRegistration(res);
-      showMessage(`Google verified (${res.email})! Complete your details and click Register.`, false);
+      showMessage(`Google verified (${res.email})! Password is optional — complete your details and click Register.`, false);
       saveRegistrationDraft();
     } catch (err) {
       const msg = err?.message || "Unable to verify with Google right now.";
@@ -746,7 +799,7 @@ if (createAccForm) {
     const isCodeVerified = Boolean(emailVerificationToken && verifiedEmailAddress === email);
 
     if (!isGoogleVerified && !isCodeVerified) {
-      const verifyRequiredMsg = "Please verify your email first — click 'Verify with Google (Online)' or 'Send Code'.";
+      const verifyRequiredMsg = "Please verify your email first — click 'Verify with Google' or 'Send Code'.";
       setEmailVerifyStatus(verifyRequiredMsg, "error");
       showMessage(verifyRequiredMsg, true);
       if (regEmailVerifyBox && !regEmailVerifyBox.classList.contains("hidden")) {
@@ -779,6 +832,18 @@ if (createAccForm) {
       }
     }
 
+    if (role === "Admin" || secondaryRole === "Admin") {
+      if (secondaryRole === "Admin") {
+        showMessage("Admin cannot be assigned as a Secondary Role.", true);
+        return;
+      }
+      const alreadyHasAdmin = await syncAdminRoleVisibility();
+      if (alreadyHasAdmin) {
+        showMessage("An Administrator account already exists. Registration with Primary Role = Admin is blocked.", true);
+        return;
+      }
+    }
+
     const submitBtn = createAccForm.querySelector('button[type="submit"]');
     if (submitBtn) {
       submitBtn.disabled = true;
@@ -805,6 +870,17 @@ if (createAccForm) {
           avatarUrl: googleVerifiedProfile?.photoURL || "",
         });
         if (!cloudRes?.ok) {
+          if (cloudRes?.pendingApproval || cloudRes?.alreadyPending) {
+            showPendingApprovalNotice({
+              fullName: cloudRes.fullName || name,
+              email: cloudRes.email || email,
+              department: cloudRes.department || department,
+              role: cloudRes.role || role,
+              secondaryRole: cloudRes.secondaryRole || secondaryRole,
+              status: cloudRes.status || "Pending Approval",
+            });
+            return;
+          }
           if (cloudRes?.googleVerifyRequired) {
             resetEmailVerification({ keepStatus: true, resetCooldown: true });
             setEmailVerifyStatus(cloudRes.error || "Please click Verify with Google again.", "error");
@@ -813,11 +889,27 @@ if (createAccForm) {
           await syncAdminRoleVisibility();
           return;
         }
-        showMessage(cloudRes.message || pendingMsg, false);
         clearRegistrationDraft();
         createAccForm.reset();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
         await syncAdminRoleVisibility();
+        if (cloudRes.adminCreated) {
+          showMessage(cloudRes.message || "First Administrator account created. You may now sign in with Google.", false);
+        } else {
+          const shown = showPendingApprovalNotice({
+            fullName: cloudRes.fullName || name,
+            email: cloudRes.email || email,
+            department: cloudRes.department || department,
+            role: cloudRes.role || role,
+            secondaryRole: cloudRes.secondaryRole || secondaryRole,
+            status: "Pending Approval",
+            customSubtitle:
+              "Your registration has been saved online and is waiting for Administrator review and activation.",
+          });
+          if (!shown) {
+            showMessage(cloudRes.message || pendingMsg, false);
+          }
+        }
         return;
       }
 
@@ -848,11 +940,27 @@ if (createAccForm) {
           await syncAdminRoleVisibility();
           return;
         }
-        showMessage(data.message || pendingMsg);
         clearRegistrationDraft();
         createAccForm.reset();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
         await syncAdminRoleVisibility();
+        if (data.adminCreated) {
+          showMessage(data.message || "First Administrator account created. You may now sign in.", false);
+        } else {
+          const shown = showPendingApprovalNotice({
+            fullName: name,
+            email,
+            department,
+            role,
+            secondaryRole,
+            status: "Pending Approval",
+            customSubtitle:
+              "Your registration has been submitted and is waiting for Administrator review and activation.",
+          });
+          if (!shown) {
+            showMessage(data.message || pendingMsg, false);
+          }
+        }
         return;
       }
 

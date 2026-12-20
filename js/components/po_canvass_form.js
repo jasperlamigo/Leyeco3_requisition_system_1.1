@@ -43,6 +43,142 @@
     },
   ];
 
+  function buildAbstractSyncBannerHtml(canvassPoObj, editable = true) {
+    const sync = canvassPoObj?.abstractSync;
+    if (!sync || !sync.hasLinkedAbstractData) return '';
+
+    const absRef = sync.abstractNo ? ` (${escapeHtml(sync.abstractNo)})` : '';
+    if (sync.isDrifted) {
+      const fieldsList = (sync.driftedFields || []).slice(0, 4).map(escapeHtml).join(', ');
+      const extraCount = (sync.driftedFields || []).length > 4 ? ` +${sync.driftedFields.length - 4} more` : '';
+      const totalsNote =
+        Math.abs(Number(sync.poTotal || 0) - Number(sync.abstractTotal || 0)) > 0.005
+          ? ` • Abstract Total: <strong>${escapeHtml(formatMoney(sync.abstractTotal))}</strong> vs. PO Total: <strong>${escapeHtml(formatMoney(sync.poTotal))}</strong>`
+          : '';
+      return `
+        <div class="po-abstract-sync-bar is-drifted no-print" data-po-abstract-sync-bar role="status">
+          <div class="po-abstract-sync-info">
+            <span class="po-abstract-sync-badge">Modified from Abstract</span>
+            <span class="po-abstract-sync-meta">
+              Changed vs. BAC Abstract${absRef}: <strong>${fieldsList}${escapeHtml(extraCount)}</strong>${totalsNote}
+            </span>
+          </div>
+          ${
+            editable
+              ? `<button type="button" class="po-resync-abstract-btn" data-po-resync-abstract="1">Re-sync from Abstract</button>`
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    const signedTag = sync.hasSignedAbstract
+      ? `Signed BAC Abstract${absRef}`
+      : `BAC Abstract${absRef}`;
+    return `
+      <div class="po-abstract-sync-bar no-print" data-po-abstract-sync-bar role="status">
+        <div class="po-abstract-sync-info">
+          <span class="po-abstract-sync-badge">Synced from Abstract</span>
+          <span class="po-abstract-sync-meta">
+            Winning Supplier, Unit Prices &amp; Brands match <strong>${signedTag}</strong> (${escapeHtml(formatMoney(sync.poTotal))}).
+          </span>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildPoAuditTimelineHtml(canvassPoObj) {
+    if (!canvassPoObj) return '';
+    const entries = [];
+    const reqHistory = Array.isArray(canvassPoObj.reqApprovalHistory)
+      ? canvassPoObj.reqApprovalHistory
+      : [];
+
+    reqHistory.forEach((h) => {
+      entries.push({
+        name: String(h?.approverName || h?.name || h?.role || 'Staff').trim(),
+        role: String(h?.role || '').replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head').trim(),
+        action: String(h?.action || 'Signed').trim(),
+        timestamp: String(h?.timestamp || '').trim(),
+        remarks: String(h?.remarks || '').trim(),
+      });
+    });
+
+    const poSigs = canvassPoObj.poSignatories || {};
+    const prep = poSigs.prepared_by;
+    if (prep && prep.signature_data_url) {
+      entries.push({
+        name: String(prep.name || 'BAC Secretary').trim(),
+        role: String(prep.roleLabel || 'BAC Secretary').trim(),
+        action: 'PO Signed (Prepared By)',
+        timestamp: String(prep.signed_at || '').trim(),
+        remarks: canvassPoObj.poNo ? `Purchase Order ${canvassPoObj.poNo} prepared and signed.` : 'Purchase Order prepared and signed.',
+      });
+    } else if (!entries.length) {
+      SIGNATORY_SLOTS.forEach((meta) => {
+        const slot = poSigs[meta.key];
+        if (!slot || (!slot.signature_data_url && slot.status !== 'disapproved')) return;
+        entries.push({
+          name: String(slot.name || meta.defaultRole).trim(),
+          role: String(slot.roleLabel || meta.defaultRole).trim(),
+          action: slot.status === 'disapproved' ? 'Disapproved & Returned' : 'Signed',
+          timestamp: String(slot.signed_at || '').trim(),
+          remarks: '',
+        });
+      });
+    }
+
+    if (!entries.length) return '';
+
+    const itemsHtml = entries
+      .map((entry) => {
+        const actLower = entry.action.toLowerCase();
+        const isReturned = actLower.includes('disapproved') || actLower.includes('returned');
+        const isCancelled = actLower.includes('cancel') || actLower.includes('withdraw');
+        const isRevised = actLower.includes('revised') || actLower.includes('resubmit');
+        const toneClass = isReturned
+          ? 'is-returned'
+          : isCancelled
+            ? 'is-cancelled'
+            : isRevised
+              ? 'is-revised'
+              : 'is-approved';
+
+        return `
+          <li class="audit-timeline-item ${toneClass}">
+            <span class="audit-timeline-dot" aria-hidden="true"></span>
+            <div class="audit-timeline-content">
+              <div class="audit-timeline-top">
+                <div class="audit-timeline-actor">
+                  <strong>${escapeHtml(entry.name)}</strong>
+                  ${entry.role ? `<span class="audit-timeline-role">${escapeHtml(entry.role)}</span>` : ''}
+                </div>
+                <span class="audit-timeline-action">${escapeHtml(entry.action)}</span>
+              </div>
+              ${entry.timestamp ? `<div class="audit-timeline-time">${escapeHtml(entry.timestamp)}</div>` : ''}
+              ${entry.remarks ? `<div class="audit-timeline-remarks">${escapeHtml(entry.remarks)}</div>` : ''}
+            </div>
+          </li>
+        `;
+      })
+      .join('');
+
+    return `
+      <section class="audit-timeline-card no-print" aria-label="Purchase Order Audit Trail">
+        <div class="audit-timeline-head">
+          <div class="audit-timeline-title-wrap">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+            <strong>PO &amp; Approval Audit Timeline</strong>
+          </div>
+          <span class="audit-timeline-count">${entries.length} ${entries.length === 1 ? 'event' : 'events'}</span>
+        </div>
+        <ol class="audit-timeline-list">
+          ${itemsHtml}
+        </ol>
+      </section>
+    `;
+  }
+
   /**
    * Renders the official LEYECO III Purchase Order / Canvasing Sheet
    * matching PURCHASE-ORDER-NO.docx with live requisition item auto-fill,
@@ -51,7 +187,14 @@
   function renderPurchaseOrderForm(containerEl, canvassPoObj, options = {}) {
     if (!containerEl) return;
     if (!canvassPoObj) {
-      containerEl.innerHTML = `<div class="empty-cell">No requisition selected for Canvasing / Purchase Order.</div>`;
+      const emptyHtml = global.LeyecoRequisitionStore?.buildFriendlyEmptyCardHtml
+        ? global.LeyecoRequisitionStore.buildFriendlyEmptyCardHtml({
+            title: 'No requisition selected for Purchase Order',
+            subtitle: 'Select a requisition to prepare, review, or print its Purchase Order.',
+            icon: 'document',
+          })
+        : `<div class="empty-cell">No requisition selected for Canvasing / Purchase Order.</div>`;
+      containerEl.innerHTML = emptyHtml;
       return;
     }
 
@@ -61,6 +204,9 @@
     const densityClass =
       items.length >= 16 ? ' po-dense-print' : items.length >= 12 ? ' po-compact-print' : '';
     const bodyRowsHtml = [];
+
+    const abstractSync = canvassPoObj.abstractSync || {};
+    const hasLinkedAbstract = Boolean(abstractSync.hasLinkedAbstractData);
 
     for (let i = 0; i < totalRowsTarget; i++) {
       if (i < items.length) {
@@ -93,12 +239,40 @@
           ? `<input type="text" class="po-inline-input po-inline-center" ${attrIdx} ${attrFieldName}="sourceOfFund" value="${escapeHtml(it.sourceOfFund || '')}" placeholder="Fund" aria-label="Item ${i + 1} Source of Fund" />`
           : escapeHtml(it.sourceOfFund || '');
 
+        const priceDriftClass = !isExtra
+          ? it.priceModifiedFromAbstract
+            ? ' po-abstract-drifted'
+            : it.fromAbstract && Number(it.abstractUnitPrice || 0) > 0
+              ? ' po-abstract-synced'
+              : ''
+          : '';
+        const priceTitle =
+          !isExtra && Number(it.abstractUnitPrice || 0) > 0
+            ? it.priceModifiedFromAbstract
+              ? `Modified from BAC Abstract (Abstract: ${formatMoney(it.abstractUnitPrice)})`
+              : `Synced from BAC Abstract (${formatMoney(it.abstractUnitPrice)})`
+            : '';
+
         const unitPriceCell = editable
-          ? `<input type="text" inputmode="decimal" class="po-inline-input po-inline-right" ${attrIdx} ${attrFieldName}="unitPrice" data-raw-price="${hasPrice ? Number(it.unitPrice) : ''}" value="${escapeHtml(priceDisplay)}" placeholder="₱0.00" aria-label="Item ${i + 1} Unit Price" />`
+          ? `<input type="text" inputmode="decimal" class="po-inline-input po-inline-right${priceDriftClass}" ${attrIdx} ${attrFieldName}="unitPrice" data-raw-price="${hasPrice ? Number(it.unitPrice) : ''}" value="${escapeHtml(priceDisplay)}" placeholder="₱0.00" title="${escapeHtml(priceTitle)}" aria-label="Item ${i + 1} Unit Price" />`
           : (hasPrice ? escapeHtml(priceDisplay) : '');
 
+        const brandDriftClass = !isExtra
+          ? it.brandModifiedFromAbstract
+            ? ' po-abstract-drifted'
+            : it.fromAbstract && it.abstractBrand
+              ? ' po-abstract-synced'
+              : ''
+          : '';
+        const brandTitle =
+          !isExtra && it.abstractBrand
+            ? it.brandModifiedFromAbstract
+              ? `Modified from BAC Abstract (Abstract: ${it.abstractBrand})`
+              : `Synced from BAC Abstract (${it.abstractBrand})`
+            : '';
+
         const brandCell = editable
-          ? `<input type="text" class="po-inline-input po-inline-center" ${attrIdx} ${attrFieldName}="brand" value="${escapeHtml(it.brand || '')}" placeholder="Brand" aria-label="Item ${i + 1} Brand" />`
+          ? `<input type="text" class="po-inline-input po-inline-center${brandDriftClass}" ${attrIdx} ${attrFieldName}="brand" value="${escapeHtml(it.brand || '')}" placeholder="Brand" title="${escapeHtml(brandTitle)}" aria-label="Item ${i + 1} Brand" />`
           : escapeHtml(it.brand || '');
 
         bodyRowsHtml.push(`
@@ -172,9 +346,19 @@
         )
       : `<span class="po-doc-number">${escapeHtml(canvassPoObj.poNo || '')}</span>`;
 
+    const supplierDriftClass = abstractSync.supplierModifiedFromAbstract
+      ? ' po-abstract-drifted'
+      : abstractSync.supplierFromAbstract
+        ? ' po-abstract-synced'
+        : '';
+    const supplierTitle = abstractSync.abstractWinnerSupplier
+      ? abstractSync.supplierModifiedFromAbstract
+        ? `Modified from BAC Abstract winner (${abstractSync.abstractWinnerSupplier})`
+        : `Synced from BAC Abstract winner (${abstractSync.abstractWinnerSupplier})`
+      : '';
     const supplierControl = editable
       ? wrapPrintableField(
-          `<input type="text" class="po-inline-input" data-po-header="supplier" value="${escapeHtml(canvassPoObj.supplier || '')}" placeholder="Enter Supplier / Vendor" aria-label="TO Supplier" />`,
+          `<input type="text" class="po-inline-input${supplierDriftClass}" data-po-header="supplier" value="${escapeHtml(canvassPoObj.supplier || '')}" placeholder="Enter Supplier / Vendor" title="${escapeHtml(supplierTitle)}" aria-label="TO Supplier" />`,
           canvassPoObj.supplier || ''
         )
       : escapeHtml(canvassPoObj.supplier || '');
@@ -194,7 +378,20 @@
         </div>`
       : `<div class="po-conforme-line">${escapeHtml(conformeUpper)}</div>`;
 
+    const syncBannerHtml = buildAbstractSyncBannerHtml(canvassPoObj, editable);
+    const poAmountWords = global.LeyecoRequisitionStore?.amountToPhilippinePesoWords
+      ? global.LeyecoRequisitionStore.amountToPhilippinePesoWords(grandTotalVal)
+      : '';
+    const printGuardHtml = global.LeyecoRequisitionStore?.buildPrintGuardBarHtml
+      ? global.LeyecoRequisitionStore.buildPrintGuardBarHtml({
+          orientation: 'portrait',
+          label: 'Purchase Order Print Guard',
+        })
+      : '';
+
     containerEl.innerHTML = `
+      ${printGuardHtml}
+      ${syncBannerHtml}
       <div class="po-form-scroll">
         <article class="po-form-sheet${densityClass}" aria-label="Official LEYECO III Purchase Order and Canvasing Form">
           <table class="po-items-table">
@@ -240,7 +437,7 @@
                     <tbody>
                       <tr>
                         <td class="po-meta-label">TO:</td>
-                        <td class="po-meta-val">${supplierControl}</td>
+                        <td class="po-meta-val">${supplierControl}${hasLinkedAbstract && editable ? `<span class="po-field-src-tag no-print${abstractSync.supplierModifiedFromAbstract ? ' is-modified' : ''}" data-po-supplier-tag>${abstractSync.supplierModifiedFromAbstract ? 'Modified from Abstract' : 'From BAC Abstract'}</span>` : ''}</td>
                         <td class="po-meta-label">Date:</td>
                         <td class="po-meta-val">${dateControl}</td>
                       </tr>
@@ -277,6 +474,12 @@
                 <td class="po-grand-total-yellow">&nbsp;</td>
                 <td class="po-grand-total-val" colspan="2" data-po-grand-total>${escapeHtml(grandTotalDisplay)}</td>
               </tr>
+              <tr class="po-amount-words-row">
+                <td colspan="8" data-po-amount-words>
+                  <span class="amount-words-lbl">AMOUNT IN WORDS:</span>
+                  <span class="amount-words-val">${escapeHtml(poAmountWords)}</span>
+                </td>
+              </tr>
             </tbody>
           </table>
 
@@ -291,7 +494,29 @@
           </div>
         </article>
       </div>
+      ${buildPoAuditTimelineHtml(canvassPoObj)}
     `;
+
+    const buildExportPoSnapshot = () => {
+      const snap = {
+        ...canvassPoObj,
+        items: Array.isArray(canvassPoObj.items)
+          ? canvassPoObj.items.map((it) => ({ ...it }))
+          : [],
+      };
+      if (editable) {
+        containerEl.querySelectorAll('[data-po-header]').forEach((el) => {
+          const k = el.getAttribute('data-po-header');
+          if (k) snap[k] = el.value;
+        });
+      }
+      return snap;
+    };
+
+    global.LeyecoRequisitionStore?.bindPrintGuardBar?.(containerEl, {
+      onExportDocx: (exporter) => exporter.exportPurchaseOrderWord(buildExportPoSnapshot()),
+      onExportXlsx: (exporter) => exporter.exportPurchaseOrderExcel(buildExportPoSnapshot()),
+    });
 
     if (editable && containerEl.dataset && !containerEl.dataset.poPrintMirrorBound && typeof containerEl.addEventListener === 'function') {
       containerEl.dataset.poPrintMirrorBound = '1';
@@ -305,5 +530,9 @@
   }
 
   global.renderPurchaseOrderForm = renderPurchaseOrderForm;
-  global.PoCanvassFormComponent = { render: renderPurchaseOrderForm };
+  global.PoCanvassFormComponent = {
+    render: renderPurchaseOrderForm,
+    buildAbstractSyncBannerHtml,
+    buildPoAuditTimelineHtml,
+  };
 })(window);

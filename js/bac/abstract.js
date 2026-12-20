@@ -212,10 +212,10 @@
   function updateInlineTotalsInDom(abstractObj) {
     if (!bacFormPreviewContainer || !abstractObj) return;
     const fmt = (n) =>
-      Number(n || 0).toLocaleString('en-US', {
+      `₱${Number(n || 0).toLocaleString('en-PH', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
-      });
+      })}`;
 
     (abstractObj.items || []).forEach((it, i) => {
       (it.quotes || []).forEach((q, sIdx) => {
@@ -235,9 +235,17 @@
     (abstractObj.grandTotals || []).forEach((gt, sIdx) => {
       const gtCell = bacFormPreviewContainer.querySelector(`[data-bac-gt-sup="${sIdx}"]`);
       if (gtCell) {
-        gtCell.textContent = gt > 0 ? fmt(gt) : '';
+        gtCell.textContent = gt > 0 ? fmt(gt) : '-';
       }
     });
+
+    const wordsCell = bacFormPreviewContainer.querySelector('[data-bac-amount-words]');
+    if (wordsCell && window.BacAbstractComponent?.computeAbstractSummaryTotal) {
+      const summary = window.BacAbstractComponent.computeAbstractSummaryTotal(abstractObj);
+      const words = Store.amountToPhilippinePesoWords?.(summary.amount) || '';
+      const amtFmt = summary.amount > 0 ? fmt(summary.amount) : '₱0.00';
+      wordsCell.innerHTML = `<span class="amount-words-lbl">AMOUNT IN WORDS (${escapeHtml(summary.label)}):</span><span class="amount-words-val">${escapeHtml(words)}</span><span class="amount-words-num">(${escapeHtml(amtFmt)})</span>`;
+    }
   }
 
   function computeAwardedTotal(abstractObj) {
@@ -262,9 +270,22 @@
         .includes(q);
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      bacReqTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      bacReqTableBody.innerHTML =
-        '<tr><td colspan="6" class="empty-cell">No requisitions match your search.</td></tr>';
+      bacReqTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching BAC Abstracts' : 'All caught up!',
+            subtitle: q
+              ? 'No requisitions match your search query.'
+              : 'Submitted requisitions ready for BAC bid evaluation will appear here.',
+            icon: q ? 'search' : 'check',
+          })
+        : '<tr><td colspan="6" class="empty-cell">No requisitions match your search.</td></tr>';
       return;
     }
 
@@ -337,6 +358,112 @@
     }
   }
 
+  function renderBacAbstractSmartCards(reqs) {
+    if (!bacFormView || !bacFormView.parentElement) return;
+    let container = document.getElementById('bacAbstractSmartCards');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'bacAbstractSmartCards';
+      container.className = 'smart-action-cards-grid no-print';
+      bacFormView.parentElement.insertBefore(container, bacFormView);
+    }
+    container.classList.toggle('hidden', activeView === 'create');
+
+    const userSlots = getUserBacSlotKeys();
+    const activeReqs = (Array.isArray(reqs) ? reqs : []).filter(
+      (r) => r && !['Cancelled', 'Returned', 'Disapproved'].includes(r.status)
+    );
+
+    const needsMySig = [];
+    let signedTodayCount = 0;
+
+    activeReqs.forEach((r) => {
+      const merged = Store.buildMergedBacAbstract?.(r);
+      const sigs = merged?.signatories || {};
+      const sigValues = Object.values(sigs);
+      if (sigValues.some((s) => s && s.signature_data_url && Store.isTimestampToday?.(s.signed_at))) {
+        signedTodayCount += 1;
+      }
+      if (Store.isSelfApprovalBlocked?.(r)) return;
+      if (userSlots.length) {
+        const missingMySlot = userSlots.some((slotKey) => !sigs[slotKey]?.signature_data_url);
+        if (missingMySlot) needsMySig.push(r);
+      } else {
+        const signedCount = sigValues.filter((s) => s && s.signature_data_url).length;
+        if (signedCount < 6) needsMySig.push(r);
+      }
+    });
+
+    const ownList = (Array.isArray(reqs) ? reqs : []).filter(isOwnSubmission);
+    const ownReturned = ownList.filter((r) => classifyOwnBucket(r) === 'returned');
+
+    const arrowSvg =
+      '<svg class="smart-action-card-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+    container.innerHTML = `
+      <button type="button" class="smart-action-card is-urgent" data-bac-jump="needs-sig">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Needs Your Signature</span>
+          <span class="smart-action-card-sub">${
+            needsMySig.length
+              ? `Next: ${escapeHtml(needsMySig[0].rf_control_no)}`
+              : 'All abstracts signed for your slot'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${needsMySig.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-danger" data-bac-jump="returned">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Returned to You</span>
+          <span class="smart-action-card-sub">${
+            ownReturned.length ? 'Click to revise & resubmit' : 'No returned requests'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${ownReturned.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-success" data-bac-jump="signed-today">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Signed Today</span>
+          <span class="smart-action-card-sub">${
+            signedTodayCount ? 'Open all abstracts & status list' : 'No abstract signatures today'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${signedTodayCount}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+    `;
+
+    container.querySelector('[data-bac-jump="needs-sig"]')?.addEventListener('click', () => {
+      if (needsMySig.length) {
+        selectedReqNo = needsMySig[0].rf_control_no;
+        switchView('form');
+        renderWorkspace();
+      } else {
+        switchView('list');
+      }
+    });
+
+    container.querySelector('[data-bac-jump="returned"]')?.addEventListener('click', () => {
+      if (ownList.length > 0) {
+        switchView('my-returned');
+      } else {
+        showBanner(bacMessage, 'You have no returned requisitions right now.', false);
+      }
+    });
+
+    container.querySelector('[data-bac-jump="signed-today"]')?.addEventListener('click', () => {
+      switchView('list');
+    });
+  }
+
   function renderWorkspace({ checkNewArrival = false, preserveInlineFocus = false } = {}) {
     const reqs = Store.getRequisitions();
     const maxId = reqs.reduce((m, r) => Math.max(m, Number(r.id || 0)), 0);
@@ -352,6 +479,7 @@
     const req = getSelectedRequisition(reqs);
     const mergedAbstract = req ? Store.buildMergedBacAbstract(req) : null;
 
+    renderBacAbstractSmartCards(reqs);
     renderRequisitionSelector(reqs);
     if (preserveInlineFocus && isBacInlineFocused()) {
       updateInlineTotalsInDom(mergedAbstract);
@@ -361,6 +489,7 @@
     updateToolbarSupplierButtons(mergedAbstract);
     updateBacInlineSigPreview();
     ensureBacInlineSignPad();
+    updateBacSelfApprovalUiState(req);
     renderRequisitionsTable(reqs);
     renderOwnRequisitionTracker(reqs);
 
@@ -371,25 +500,26 @@
   }
 
   function resolveCurrentUserObj() {
-    let primary = null;
-    let fbSession = null;
-    try {
-      primary = JSON.parse(localStorage.getItem('leyeco_current_user') || 'null');
-    } catch (e) {
-      primary = null;
+    const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const popUser =
+      typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+        ? window.LeyecoUserPopover.getCurrentUser()
+        : null;
+    if (popUser && typeof popUser === 'object') {
+      return Object.assign({}, popUser, {
+        uid: fbUser?.uid || popUser.uid || '',
+        email: fbUser?.email || popUser.email || '',
+        full_name: popUser.full_name || popUser.name || fbUser?.displayName || '',
+      });
     }
-    try {
-      fbSession = JSON.parse(localStorage.getItem('leyeco_firebase_session_v1') || 'null');
-    } catch (e) {
-      fbSession = null;
-    }
-    const merged = Object.assign(
-      {},
-      fbSession && typeof fbSession === 'object' ? fbSession : {},
-      primary && typeof primary === 'object' ? primary : {}
-    );
-    if (merged.full_name || merged.name || merged.email || merged.uid || merged.role) {
-      return merged;
+    if (fbUser && (fbUser.uid || fbUser.email || fbUser.displayName)) {
+      return {
+        uid: fbUser.uid || '',
+        email: fbUser.email || '',
+        full_name: fbUser.displayName || document.body?.dataset?.userName || '',
+        role: document.body?.dataset?.userRole || 'BAC Member',
+        department: document.body?.dataset?.userDept || 'BAC',
+      };
     }
     return {
       full_name: document.body?.dataset?.userName || '',
@@ -557,8 +687,11 @@
     updateCreateLiveSigPreview();
   }
 
+  let bacDraftControls = null;
+
   function resetApproverReqForm() {
     editingOwnReqId = null;
+    bacDraftControls?.clearActiveDraft?.();
     if (approverReqForm) approverReqForm.reset();
     if (approverItemsBody) {
       approverItemsBody.innerHTML = '';
@@ -666,9 +799,22 @@
         .includes(q);
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      reqHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      reqHistoryTableBody.innerHTML =
-        '<tr><td colspan="6" class="empty-cell">No submitted requisitions found under this view.</td></tr>';
+      reqHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching requisitions' : 'No requisitions in this view',
+            subtitle: q
+              ? 'Try clearing or adjusting your search query.'
+              : 'Your submitted requisitions will appear here automatically.',
+            icon: q ? 'search' : 'inbox',
+          })
+        : '<tr><td colspan="6" class="empty-cell">No submitted requisitions found under this view.</td></tr>';
       return;
     }
 
@@ -754,6 +900,8 @@
     viewCreateRequisition?.classList.toggle('hidden', normalized !== 'create');
     viewMyTracker?.classList.toggle('hidden', !isTracker);
     viewLiveTracker?.classList.toggle('hidden', normalized !== 'live-tracker');
+    const smartCardsEl = document.getElementById('bacAbstractSmartCards');
+    if (smartCardsEl) smartCardsEl.classList.toggle('hidden', normalized === 'create');
 
     document.querySelectorAll('.req-top-tab[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.view === normalized);
@@ -1084,6 +1232,55 @@
     resetApproverReqForm();
   });
 
+  bacDraftControls = Store.mountRequisitionDraftControls?.({
+    formEl: approverReqForm,
+    getDraftData: () => {
+      const items = Array.from(approverItemsBody?.querySelectorAll('.item-row') || [])
+        .map((row) => ({
+          description: (row.querySelector('.item-desc')?.value || '').trim(),
+          unit: (row.querySelector('.item-unit')?.value || '').trim(),
+          qty: Number(row.querySelector('.item-qty')?.value || 1),
+          est_unit_cost: Number(row.querySelector('.item-cost')?.value || 0),
+          remarks: (row.querySelector('.item-remarks')?.value || '').trim(),
+        }))
+        .filter((it) => it.description || it.unit || it.est_unit_cost > 0 || it.remarks);
+      return {
+        requestorName: (approverReqName?.value || '').trim(),
+        requestorRole: (approverReqRole?.value || '').trim(),
+        department: (approverReqDept?.value || '').trim(),
+        purpose: (approverReqPurpose?.value || '').trim(),
+        items,
+      };
+    },
+    applyDraftData: (draft) => {
+      if (!draft) return;
+      editingOwnReqId = null;
+      if (approverReqName && draft.requestorName) approverReqName.value = draft.requestorName;
+      if (approverReqRole && draft.requestorRole) approverReqRole.value = draft.requestorRole;
+      if (approverReqDept && draft.department) selectDepartmentOption(approverReqDept, draft.department);
+      if (approverReqPurpose) approverReqPurpose.value = draft.purpose || '';
+      if (approverItemsBody) {
+        approverItemsBody.innerHTML = '';
+        const items = Array.isArray(draft.items) && draft.items.length ? draft.items : [{}];
+        items.forEach((it) => {
+          const tr = createApproverItemRowElement();
+          tr.querySelector('.item-desc').value = it.description || '';
+          tr.querySelector('.item-unit').value = it.unit || '';
+          tr.querySelector('.item-qty').value = it.qty ?? 1;
+          tr.querySelector('.item-cost').value = Number(it.est_unit_cost || 0).toFixed(2);
+          tr.querySelector('.item-remarks').value = it.remarks || '';
+          approverItemsBody.appendChild(tr);
+        });
+        approverAutoItemRows?.syncRowRequiredAttrs();
+      }
+      recalcApproverTotals();
+      updateCreateLiveSigPreview();
+    },
+    onStatus: (msg, type) => {
+      showBanner(approverReqBanner, msg, type === 'error');
+    },
+  });
+
   approverReqForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideBanner(approverReqBanner);
@@ -1138,18 +1335,34 @@
       return;
     }
 
-    if (editingOwnReqId && Store.resubmitRequisition) {
-      const updated = Store.resubmitRequisition({
-        reqId: editingOwnReqId,
-        requestorName,
-        requestorRole,
-        department,
-        purpose,
-        items,
-        signatureDataUrl: approverReqSigPad.toDataURL(),
-      });
-      resetApproverReqForm();
-      if (updated) {
+    const submitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      if (editingOwnReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
+        const updated = await (Store.resubmitRequisitionAsync
+          ? Store.resubmitRequisitionAsync({
+              reqId: editingOwnReqId,
+              requestorName,
+              requestorRole,
+              department,
+              purpose,
+              items,
+              signatureDataUrl: approverReqSigPad.toDataURL(),
+            })
+          : Store.resubmitRequisition({
+              reqId: editingOwnReqId,
+              requestorName,
+              requestorRole,
+              department,
+              purpose,
+              items,
+              signatureDataUrl: approverReqSigPad.toDataURL(),
+            }));
+        if (!updated) {
+          showBanner(approverReqBanner, 'Could not update requisition in Cloud Firestore. Please try again.', true);
+          return;
+        }
+        resetApproverReqForm();
         selectedReqNo = updated.rf_control_no;
         activeFmReqId = updated.id;
         renderWorkspace();
@@ -1161,22 +1374,35 @@
           approverReqBanner,
           `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
         );
+        return;
       }
-      return;
-    }
 
-    const created = Store.createRequisition({
-      requestorName,
-      requestorRole,
-      department,
-      purpose,
-      items,
-      signatureDataUrl: approverReqSigPad.toDataURL(),
-      submittedByRole: u.role || 'BAC Secretary',
-    });
+      const created = await (Store.createRequisitionAsync
+        ? Store.createRequisitionAsync({
+            requestorName,
+            requestorRole,
+            department,
+            purpose,
+            items,
+            signatureDataUrl: approverReqSigPad.toDataURL(),
+            submittedByRole: u.role || 'BAC Secretary',
+          })
+        : Store.createRequisition({
+            requestorName,
+            requestorRole,
+            department,
+            purpose,
+            items,
+            signatureDataUrl: approverReqSigPad.toDataURL(),
+            submittedByRole: u.role || 'BAC Secretary',
+          }));
 
-    resetApproverReqForm();
-    if (created) {
+      if (!created) {
+        showBanner(approverReqBanner, 'Could not save requisition to Cloud Firestore. Please try again.', true);
+        return;
+      }
+      bacDraftControls?.clearActiveDraftOnSubmit?.();
+      resetApproverReqForm();
       selectedReqNo = created.rf_control_no;
       activeFmReqId = created.id;
       renderWorkspace();
@@ -1188,6 +1414,10 @@
         approverReqBanner,
         `${created.rf_control_no} submitted! It is now auto-filled in BAC Abstract and tracked in Requisition History.`
       );
+    } catch (err) {
+      showBanner(approverReqBanner, err?.message || 'Failed to save requisition to Cloud Firestore. Please try again.', true);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
   });
 
@@ -1241,17 +1471,31 @@
     const close = () => closeBacCancelModal();
     modal.querySelector('#bacCancelReqDismissBtn')?.addEventListener('click', close);
     bindSafeBackdropClose(modal, close);
-    modal.querySelector('#bacCancelReqConfirmBtn')?.addEventListener('click', () => {
-      if (!pendingCancelReqId) return;
+    const confirmBtn = modal.querySelector('#bacCancelReqConfirmBtn');
+    confirmBtn?.addEventListener('click', async () => {
+      if (!pendingCancelReqId || confirmBtn.disabled) return;
       const targetId = pendingCancelReqId;
-      closeBacCancelModal();
-      const cancelled = Store.cancelRequisition?.({
-        reqId: targetId,
-        remarks: 'Withdrawn / cancelled by requestor via BAC Abstract Portal.',
-      });
-      if (cancelled) {
+      const prevText = confirmBtn.textContent;
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Withdrawing...';
+      try {
+        const cancelFn = Store.cancelRequisitionAsync || Store.cancelRequisition;
+        const cancelled = await cancelFn?.({
+          reqId: targetId,
+          remarks: 'Withdrawn / cancelled by requestor via BAC Abstract Portal.',
+        });
+        if (!cancelled) {
+          showBanner(bacMessage, 'Unable to cancel this requisition.', true);
+          return;
+        }
+        closeBacCancelModal();
         renderWorkspace();
         showBanner(bacMessage, `${cancelled.rf_control_no} has been withdrawn and cancelled.`);
+      } catch (err) {
+        showBanner(bacMessage, err?.message || 'Failed to cancel requisition in Cloud Firestore. Please try again.', true);
+      } finally {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = prevText;
       }
     });
     return modal;
@@ -1260,6 +1504,10 @@
   function openBacCancelModal(reqId) {
     const req = Store.getRequisitionById(reqId);
     if (!req) return;
+    if (!isOwnSubmission(req)) {
+      showBanner(bacMessage, 'You do not have permission to cancel this requisition.', true);
+      return;
+    }
     pendingCancelReqId = req.id;
     const modal = ensureBacCancelModal();
     const textEl = modal.querySelector('#bacCancelReqText');
@@ -1311,19 +1559,48 @@
     if (r.includes('secretary') || r.includes('canvas')) return 'prepared_by';
     if (r.includes('vice')) return 'bac_vice_chair';
     if (r.includes('chair')) return 'bac_chair';
-    if (r.includes('member 2') || r.includes('member2')) return 'bac_member_2';
-    if (r.includes('member 3') || r.includes('member3')) return 'bac_member_3';
+    if (r.includes('member 2') || r.includes('member2') || r === 'bac_member_2') return 'bac_member_2';
+    if (r.includes('member 3') || r.includes('member3') || r === 'bac_member_3') return 'bac_member_3';
     if (r.includes('member')) return 'bac_member_1';
     return null;
   }
 
-  function getDefaultSlotKeyForCurrentUser() {
+  function getUserBacSlotKeys() {
     const u = resolveCurrentUserObj();
-    return (
-      mapRoleStringToBacSlot(u.role) ||
-      mapRoleStringToBacSlot(u.secondary_role || u.secondaryRole) ||
-      'bac_member_1'
-    );
+    const slots = [];
+    const primarySlot = mapRoleStringToBacSlot(u.role || u.primaryRole);
+    const secondarySlot = mapRoleStringToBacSlot(u.secondary_role || u.secondaryRole);
+    if (primarySlot) slots.push(primarySlot);
+    if (secondarySlot && !slots.includes(secondarySlot)) slots.push(secondarySlot);
+    return slots;
+  }
+
+  function getDefaultSlotKeyForCurrentUser() {
+    const slots = getUserBacSlotKeys();
+    return slots[0] || 'bac_member_1';
+  }
+
+  function updateBacSelfApprovalUiState(req) {
+    const blocked = Boolean(req && Store.isSelfApprovalBlocked?.(req));
+    if (submitBacInlineSignBtn) submitBacInlineSignBtn.disabled = blocked;
+    if (openBacSignBtn) openBacSignBtn.disabled = blocked;
+    if (bacBottomSigSection) {
+      let notice = bacBottomSigSection.querySelector('#bacSelfApprovalNotice');
+      if (!notice) {
+        notice = document.createElement('div');
+        notice.id = 'bacSelfApprovalNotice';
+        notice.className = 'alert-banner is-error hidden no-print';
+        notice.style.marginBottom = '0.75rem';
+        bacBottomSigSection.prepend(notice);
+      }
+      if (blocked) {
+        notice.innerHTML = `<strong>Self-Approval Disabled:</strong> You are the requestor of <strong>${escapeHtml(req.rf_control_no)}</strong>. Another authorized BAC signatory or Admin must sign this Abstract of Bids.`;
+        notice.classList.remove('hidden');
+      } else {
+        notice.classList.add('hidden');
+      }
+    }
+    return blocked;
   }
 
   function getBacSignatorySlots() {
@@ -1352,7 +1629,8 @@
   }
 
   function resolveSignatoryMetaForKey(slotKey) {
-    const ownSlotKey = getDefaultSlotKeyForCurrentUser();
+    const ownSlots = getUserBacSlotKeys();
+    const ownSlotKey = ownSlots[0] || 'bac_member_1';
     const key = slotKey || ownSlotKey;
     const slots = getBacSignatorySlots();
     const slot = slots.find((s) => s.key === key) || slots[0];
@@ -1363,7 +1641,7 @@
     const sigState = Store.getCurrentUserSignatureState?.();
     const signedInName = String(sigState?.fullName || u.full_name || u.name || '').trim();
     const resolvedName =
-      key === ownSlotKey && signedInName
+      ownSlots.includes(key) && signedInName
         ? signedInName
         : existing?.name || signedInName || slot?.defaultName || slot?.defaultRole || 'BAC Signatory';
     return {
@@ -1436,6 +1714,14 @@
     }
     const req = getSelectedRequisition();
     if (!req) return;
+    if (Store.isSelfApprovalBlocked?.(req)) {
+      showBanner(
+        bacInlineSigBanner,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Abstract.',
+        true
+      );
+      return;
+    }
     if (!bacInlineSignPad || bacInlineSignPad.isEmpty()) {
       showBanner(bacInlineSigBanner, 'Please draw your signature first before submitting.', true);
       return;
@@ -1470,7 +1756,8 @@
         },
       };
 
-      Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+      const saveAbsFn = Store.saveBacAbstractDraftAsync || Store.saveBacAbstractDraft;
+      await saveAbsFn(req.rf_control_no, patch);
       Store.notifyRequestorBacSigned?.({
         rfControlNo: req.rf_control_no,
         signerName: meta.name,
@@ -1480,6 +1767,8 @@
       bacInlineSignPad.clear();
       renderWorkspace();
       showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
+    } catch (err) {
+      showBanner(bacInlineSigBanner, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
     } finally {
       isSigningAbstract = false;
       submitBacInlineSignBtn.disabled = false;
@@ -1547,6 +1836,14 @@
     }
     const req = getSelectedRequisition();
     if (!req) return;
+    if (Store.isSelfApprovalBlocked?.(req)) {
+      showBanner(
+        bacMessage,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Abstract.',
+        true
+      );
+      return;
+    }
     hideBanner(liveSignMessage);
     populateSignSlotOptions(preferredKey);
     liveSignModal?.classList.remove('hidden');
@@ -1573,6 +1870,14 @@
     if (isSigningAbstract) return;
     const req = getSelectedRequisition();
     if (!req) return;
+    if (Store.isSelfApprovalBlocked?.(req)) {
+      showBanner(
+        liveSignMessage,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Abstract.',
+        true
+      );
+      return;
+    }
     if (!liveSignPad || liveSignPad.isEmpty()) {
       showBanner(liveSignMessage, 'Please draw a signature first before confirming.', true);
       return;
@@ -1607,7 +1912,8 @@
         },
       };
 
-      Store.saveBacAbstractDraft?.(req.rf_control_no, patch);
+      const saveAbsFn = Store.saveBacAbstractDraftAsync || Store.saveBacAbstractDraft;
+      await saveAbsFn(req.rf_control_no, patch);
       Store.notifyRequestorBacSigned?.({
         rfControlNo: req.rf_control_no,
         signerName: meta.name,
@@ -1617,6 +1923,8 @@
       closeLiveSignModal();
       renderWorkspace();
       showBanner(bacMessage, `E-signature affixed for ${meta.name} (${meta.roleLabel}).`);
+    } catch (err) {
+      showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
     } finally {
       isSigningAbstract = false;
       confirmLiveSigBtn.disabled = false;
@@ -1632,6 +1940,7 @@
 
   // Live Cross-Tab & Same-Tab Store Sync
   Store.subscribeToStorage?.(() => {
+    bacDraftControls?.refresh?.();
     renderWorkspace({ checkNewArrival: true, preserveInlineFocus: true });
   });
 

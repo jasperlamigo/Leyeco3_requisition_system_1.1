@@ -10,9 +10,12 @@
   const BGM_PREFS_KEY = 'leyeco_bgm_prefs_v1';
   const SESSION_SIG_VERIFIED_KEY = 'leyeco_sig_verified_session';
   const SESSION_SIG_GATE_PENDING_KEY = 'leyeco_sig_gate_pending';
+  const SESSION_LOGIN_ID_KEY = 'leyeco_login_session_id';
 
   let sharedAudioCtx = null;
   let sigGateActiveThisLoad = false;
+  let sessionUserCache = null;
+  let inMemoryAvatarMap = {};
 
   function isButtonSoundEnabled() {
     try {
@@ -30,13 +33,29 @@
     }
   }
 
+  let audioCtxPrimed = false;
+
+  function primeAudioContextSilentBuffer(ctx) {
+    if (!ctx || audioCtxPrimed) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      audioCtxPrimed = true;
+    } catch (e) {
+      // ignore iOS WebKit silent buffer errors
+    }
+  }
+
   function getSharedAudioContext() {
     const AudioCtx = global.AudioContext || global.webkitAudioContext;
     if (!AudioCtx) return null;
     if (!sharedAudioCtx) {
       sharedAudioCtx = new AudioCtx();
     }
-    if (sharedAudioCtx.state === 'suspended') {
+    if (sharedAudioCtx.state === 'suspended' || sharedAudioCtx.state === 'interrupted') {
       sharedAudioCtx.resume().catch(() => {});
     }
     return sharedAudioCtx;
@@ -130,15 +149,31 @@
 
   if (!global.__leyecoButtonSoundBound) {
     global.__leyecoButtonSoundBound = true;
-    // Unlock shared AudioContext smoothly on first user interaction for incoming alerts
+    // Unlock shared AudioContext smoothly on first user gesture for iOS Safari & Android autoplay rules
     const unlockAudio = () => {
       try {
-        if (isButtonSoundEnabled()) getSharedAudioContext();
+        const ctx = getSharedAudioContext();
+        if (ctx) {
+          if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+            ctx.resume().catch(() => {});
+          }
+          primeAudioContextSilentBuffer(ctx);
+        }
+        if (bgmState?.audioEl && bgmState.prefs?.enabled && !bgmState.isPlaying) {
+          bgmState.audioEl.play().catch(() => {});
+        }
       } catch (e) {
         // ignore
       }
     };
-    document.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+    ['touchstart', 'touchend', 'pointerdown', 'keydown'].forEach((evtName) => {
+      document.addEventListener(evtName, unlockAudio, { once: true, passive: true });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && sharedAudioCtx && (sharedAudioCtx.state === 'suspended' || sharedAudioCtx.state === 'interrupted')) {
+        sharedAudioCtx.resume().catch(() => {});
+      }
+    });
     document.addEventListener(
       'click',
       (e) => {
@@ -1199,12 +1234,15 @@
     bgmState.gestureBound = true;
     const resumeHandler = () => {
       bgmState.gestureBound = false;
+      const ctx = getSharedAudioContext();
+      if (ctx) primeAudioContextSilentBuffer(ctx);
       if (bgmState.prefs.enabled && !bgmState.isPlaying) {
         startBgmPlayback(true);
       }
     };
-    document.addEventListener('pointerdown', resumeHandler, { once: true, passive: true });
-    document.addEventListener('keydown', resumeHandler, { once: true, passive: true });
+    ['touchstart', 'touchend', 'pointerdown', 'keydown'].forEach((evtName) => {
+      document.addEventListener(evtName, resumeHandler, { once: true, passive: true });
+    });
   }
 
   function selectBgmTrack(trackId, autoPlay = true) {
@@ -1764,12 +1802,14 @@
     const rolesToCheck = [];
     if (userOrRole && typeof userOrRole === 'object') {
       if (userOrRole.role) rolesToCheck.push(String(userOrRole.role).trim().toLowerCase());
-      if (userOrRole.secondary_role) rolesToCheck.push(String(userOrRole.secondary_role).trim().toLowerCase());
+      const sec = userOrRole.secondary_role || userOrRole.secondaryRole;
+      if (sec) rolesToCheck.push(String(sec).trim().toLowerCase());
     } else {
       const norm = String(userOrRole || '').trim().toLowerCase();
       if (norm) rolesToCheck.push(norm);
       const cached = readCachedSessionUser();
-      if (cached?.secondary_role) rolesToCheck.push(String(cached.secondary_role).trim().toLowerCase());
+      const sec = cached?.secondary_role || cached?.secondaryRole;
+      if (sec) rolesToCheck.push(String(sec).trim().toLowerCase());
     }
     if (!rolesToCheck.length) return false;
     return rolesToCheck.some((r) => rule.allowed.includes(r));
@@ -1780,22 +1820,21 @@
   }
 
   function readCachedSessionUser() {
-    try {
-      const u = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-      if (!u || typeof u !== 'object') return null;
-      if (!u.role || (u.status && u.status !== 'active')) return null;
-      return u;
-    } catch (e) {
-      return null;
+    if (sessionUserCache && typeof sessionUserCache === 'object') {
+      if (!sessionUserCache.role || (sessionUserCache.status && sessionUserCache.status !== 'active')) return null;
+      return sessionUserCache;
     }
+    return null;
   }
 
   function rejectUnsignedToLogin() {
+    sessionUserCache = null;
     try {
       localStorage.removeItem(CURRENT_USER_KEY);
       localStorage.removeItem('leyeco_firebase_session_v1');
       sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
       sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+      sessionStorage.removeItem(SESSION_LOGIN_ID_KEY);
       sessionStorage.removeItem('leyeco_session_login_sig_v1');
       global.LeyecoRequisitionStore?.clearSessionLoginSignature?.();
     } catch (e) {
@@ -1864,17 +1903,25 @@
         const data = await res.json();
 
         if (data.success && data.authenticated && data.user) {
+          let activeLoginSessId = cachedUser?.loginSessionId || data.user?.loginSessionId || undefined;
+          if (!activeLoginSessId) {
+            try {
+              activeLoginSessId = sessionStorage.getItem(SESSION_LOGIN_ID_KEY) || undefined;
+            } catch (_e) {
+              activeLoginSessId = undefined;
+            }
+          }
           const srvUser = Object.assign({}, data.user, {
-            authSource: 'server',
-            loginSessionId: cachedUser?.loginSessionId || data.user?.loginSessionId || undefined,
+            authSource: data.user.authSource || 'firebase',
+            loginSessionId: activeLoginSessId,
           });
-          localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(srvUser));
+          sessionUserCache = srvUser;
 
           if (srvUser.avatarDataUrl) {
             const map = getSavedAvatarMap();
             if (srvUser.email) map[`email:${srvUser.email.toLowerCase()}`] = srvUser.avatarDataUrl;
             if (srvUser.role) map[`role:${srvUser.role.toLowerCase()}`] = srvUser.avatarDataUrl;
-            localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+            inMemoryAvatarMap = map;
           }
 
           if (!isRoleAllowedOnCurrentPortal(srvUser)) {
@@ -2227,11 +2274,7 @@
   }
 
   function getSavedAvatarMap() {
-    try {
-      return JSON.parse(localStorage.getItem(AVATARS_STORAGE_KEY) || '{}') || {};
-    } catch (e) {
-      return {};
-    }
+    return inMemoryAvatarMap && typeof inMemoryAvatarMap === 'object' ? inMemoryAvatarMap : {};
   }
 
   function getUserAvatarKeys(identity) {
@@ -2254,14 +2297,10 @@
   }
 
   function getSavedAvatarForIdentity(identity) {
-    try {
-      const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-      if (current && identity.email && String(current.email || '').toLowerCase() === identity.email.toLowerCase()) {
-        if (current.avatarDataUrl) return current.avatarDataUrl;
-        if (current.avatarDataUrl === null) return null;
-      }
-    } catch (e) {
-      // ignore
+    const current = readCachedSessionUser();
+    if (current && identity.email && String(current.email || '').toLowerCase() === identity.email.toLowerCase()) {
+      if (current.avatarDataUrl) return current.avatarDataUrl;
+      if (current.avatarDataUrl === null) return null;
     }
     const map = getSavedAvatarMap();
     const keys = getUserAvatarKeys(identity);
@@ -2272,17 +2311,9 @@
   }
 
   function syncSessionAvatarCache(dataUrl) {
-    [CURRENT_USER_KEY, 'leyeco_firebase_session_v1'].forEach((storageKey) => {
-      try {
-        const current = JSON.parse(localStorage.getItem(storageKey) || 'null');
-        if (current) {
-          current.avatarDataUrl = dataUrl;
-          localStorage.setItem(storageKey, JSON.stringify(current));
-        }
-      } catch (e) {
-        // ignore
-      }
-    });
+    if (sessionUserCache && typeof sessionUserCache === 'object') {
+      sessionUserCache.avatarDataUrl = dataUrl;
+    }
   }
 
   function saveUserAvatar(identity, dataUrl) {
@@ -2290,14 +2321,29 @@
     getUserAvatarKeys(identity).forEach((k) => {
       map[k] = dataUrl;
     });
-    localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+    inMemoryAvatarMap = map;
     syncSessionAvatarCache(dataUrl);
 
     window.LeyecoData.fetch('auth/profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'upload_avatar', avatar_data_url: dataUrl }),
-    }).catch(() => null);
+    }).then(async (res) => {
+      if (!res?.ok) {
+        const data = await res?.json?.().catch(() => null);
+        showHeadsUpNotification({
+          title: 'Action Required',
+          message: data?.error || 'Could not save profile picture to Cloud Firestore.',
+          type: 'error',
+        });
+      }
+    }).catch(() => {
+      showHeadsUpNotification({
+        title: 'Action Required',
+        message: 'Could not save profile picture to Cloud Firestore.',
+        type: 'error',
+      });
+    });
   }
 
   function removeUserAvatar(identity) {
@@ -2305,14 +2351,29 @@
     getAllLegacyAvatarKeys(identity).forEach((k) => {
       delete map[k];
     });
-    localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(map));
+    inMemoryAvatarMap = map;
     syncSessionAvatarCache(null);
 
     window.LeyecoData.fetch('auth/profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'delete_avatar' }),
-    }).catch(() => null);
+    }).then(async (res) => {
+      if (!res?.ok) {
+        const data = await res?.json?.().catch(() => null);
+        showHeadsUpNotification({
+          title: 'Action Required',
+          message: data?.error || 'Could not remove profile picture from Cloud Firestore.',
+          type: 'error',
+        });
+      }
+    }).catch(() => {
+      showHeadsUpNotification({
+        title: 'Action Required',
+        message: 'Could not remove profile picture from Cloud Firestore.',
+        type: 'error',
+      });
+    });
   }
 
   function renderGenderPersonSvg(gender, size) {
@@ -2417,10 +2478,14 @@
     } catch (e) {
       // ignore offline error
     }
+    sessionUserCache = null;
+    inMemoryAvatarMap = {};
     localStorage.removeItem(CURRENT_USER_KEY);
     localStorage.removeItem('leyeco_firebase_session_v1');
     try {
       sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+      sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+      sessionStorage.removeItem(SESSION_LOGIN_ID_KEY);
       sessionStorage.removeItem('leyeco_session_login_sig_v1');
       global.LeyecoRequisitionStore?.clearSessionLoginSignature?.();
     } catch (e) {
@@ -2521,31 +2586,12 @@
         proposedSignature,
       });
     }
-
-    const list = JSON.parse(localStorage.getItem(CHANGE_REQUESTS_KEY) || '[]');
-    const req = {
-      id: Date.now(),
-      roleKey: identity.roleKey,
-      approverName: identity.name,
-      role: identity.role,
-      department: identity.department,
-      currentSignature: null,
-      proposedName: (proposedName || '').trim(),
-      proposedSignature,
-      reason: reason.trim(),
-      status: 'pending',
-      submittedAt: new Date().toLocaleString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-      reviewedAt: null,
-    };
-    list.unshift(req);
-    localStorage.setItem(CHANGE_REQUESTS_KEY, JSON.stringify(list));
-    return req;
+    showHeadsUpNotification({
+      title: 'Action Required',
+      message: 'Cloud Firestore store is not ready. Please reload and try again.',
+      type: 'error',
+    });
+    return null;
   }
 
   /* --------------------------------------------------------------------------
@@ -2848,6 +2894,23 @@
             </div>
           </div>
 
+          <div id="globalSigSecurityFallbackBox" class="sig-security-fallback hidden" style="margin-top:0.75rem; padding:0.75rem 0.9rem; border-radius:12px; border:1px solid rgba(217,119,6,0.38); background:rgba(245,158,11,0.1); display:flex; flex-direction:column; gap:0.55rem; font-size:0.8rem; line-height:1.45;">
+            <div style="font-weight:700; color:#b45309;">
+              Having trouble verifying on this device (mobile vs. desktop)?
+            </div>
+            <div style="color:var(--text-muted, #475569);">
+              If your signature keeps failing across devices, you can submit a <strong>Signature Change Request</strong> for Admin approval or contact your System Administrator for assistance.
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+              <button type="button" id="sigSecurityFallbackChangeBtn" class="primary-3d-btn" style="padding:0.45rem 0.85rem; font-size:0.78rem; border-radius:10px;">
+                Submit Signature Change Request
+              </button>
+              <button type="button" id="sigSecurityFallbackAdminBtn" class="ghost-3d-btn" style="padding:0.45rem 0.85rem; font-size:0.78rem; border-radius:10px;">
+                Contact Admin / Sign Out
+              </button>
+            </div>
+          </div>
+
           <div class="sig-modal-footer">
             <button
               type="button"
@@ -3027,15 +3090,7 @@
         : { specimenSignature: identity.specimenSignature || null, registeredAt: '' };
       const userMap = Store?.getUserSignatures ? Store.getUserSignatures() : {};
       const userRec = curEmail ? userMap[curEmail] : null;
-      const allReqs = Store?.getChangeRequests
-        ? Store.getChangeRequests()
-        : (() => {
-            try {
-              return JSON.parse(localStorage.getItem(CHANGE_REQUESTS_KEY) || '[]');
-            } catch (_e) {
-              return [];
-            }
-          })();
+      const allReqs = Store?.getChangeRequests ? Store.getChangeRequests() : [];
       const historyList = Store?.getSigHistory ? Store.getSigHistory() : [];
 
       const matchesCurrentUser = (rec) => {
@@ -3124,10 +3179,19 @@
       setSigComparisonFrame(newFrame, newSig, newEmptyNote);
     }
 
-    function openSigChangeModal() {
+    function openSigChangeModal({ prefillReason = '', raiseAboveSecurity = false } = {}) {
       settingsModal?.classList.add('hidden');
       sigBanner?.classList.add('hidden');
       renderSigChangeModalState();
+      if (sigChangeModal) {
+        sigChangeModal.style.zIndex = raiseAboveSecurity ? '10050' : '';
+      }
+      if (prefillReason) {
+        const reasonInput = document.getElementById('globalSigReason');
+        if (reasonInput && !reasonInput.value.trim()) {
+          reasonInput.value = prefillReason;
+        }
+      }
       sigChangeModal?.classList.remove('hidden');
       requestAnimationFrame(() => {
         if (!sigChangePad) {
@@ -3142,6 +3206,7 @@
 
     if (sigChangeModal) {
       sigChangeModal.__renderComparisonState = renderSigChangeModalState;
+      sigChangeModal.__openWithOptions = openSigChangeModal;
     }
 
     document.getElementById('openSigChangeModalBtn')?.addEventListener('click', openSigChangeModal);
@@ -3298,15 +3363,9 @@
         btn.textContent = 'Deleting...';
       }
       const identity = resolveUserIdentity();
-      let targetEmail = '';
-      let targetUid = '';
-      try {
-        const current = JSON.parse(localStorage.getItem(CURRENT_USER_KEY) || 'null');
-        targetEmail = String(current?.email || identity.email || '').trim().toLowerCase();
-        targetUid = String(current?.uid || '').trim();
-      } catch (err) {
-        targetEmail = String(identity.email || '').trim().toLowerCase();
-      }
+      const current = readCachedSessionUser() || global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+      const targetEmail = String(current?.email || identity.email || '').trim().toLowerCase();
+      const targetUid = String(current?.uid || '').trim();
 
       try {
         await window.LeyecoData.fetch('auth/profile', {
@@ -3318,72 +3377,14 @@
         // ignore offline error
       }
 
-      if (identity.isApprover) {
-        try {
-          const profiles = JSON.parse(localStorage.getItem(USERS_SIG_KEY) || '{}');
-          delete profiles[identity.roleKey];
-          localStorage.setItem(USERS_SIG_KEY, JSON.stringify(profiles));
-        } catch (err) {
-          // ignore
-        }
-      }
-
+      sessionUserCache = null;
+      inMemoryAvatarMap = {};
       try {
-        const avatarMap = getSavedAvatarMap();
-        getUserAvatarKeys(identity).forEach((k) => {
-          delete avatarMap[k];
-        });
-        localStorage.setItem(AVATARS_STORAGE_KEY, JSON.stringify(avatarMap));
-      } catch (err) {
-        // ignore
-      }
-
-      try {
+        localStorage.removeItem(AVATARS_STORAGE_KEY);
         if (targetEmail || targetUid) {
           localStorage.removeItem('leyeco_accounts_v1');
-
-          const userSigs = JSON.parse(localStorage.getItem('leyeco_user_signatures_v1') || '{}');
-          Object.keys(userSigs).forEach((k) => {
-            const entry = userSigs[k];
-            const kLower = String(k || '').trim().toLowerCase();
-            const eEmail = String(entry?.email || '').trim().toLowerCase();
-            const eUid = String(entry?.uid || '').trim();
-            if (
-              (targetEmail && (kLower === targetEmail || eEmail === targetEmail)) ||
-              (targetUid && (k === targetUid || eUid === targetUid))
-            ) {
-              delete userSigs[k];
-            }
-          });
-          localStorage.setItem('leyeco_user_signatures_v1', JSON.stringify(userSigs));
-
-          const mirror = JSON.parse(localStorage.getItem('leyeco_firebase_mirror_v1') || 'null');
-          if (mirror && typeof mirror === 'object') {
-            if (Array.isArray(mirror.users)) {
-              mirror.users = mirror.users.filter(
-                (u) =>
-                  (!targetEmail || String(u?.email || '').trim().toLowerCase() !== targetEmail) &&
-                  (!targetUid || String(u?.uid || '').trim() !== targetUid)
-              );
-            }
-            if (Array.isArray(mirror.login_history) && targetEmail) {
-              mirror.login_history = mirror.login_history.filter(
-                (h) => String(h?.email || '').trim().toLowerCase() !== targetEmail
-              );
-            }
-            if (mirror.user_signatures && typeof mirror.user_signatures === 'object') {
-              Object.keys(mirror.user_signatures).forEach((k) => {
-                const entry = mirror.user_signatures[k];
-                if (
-                  (targetEmail && (k.toLowerCase() === targetEmail || String(entry?.email || '').toLowerCase() === targetEmail)) ||
-                  (targetUid && (k === targetUid || String(entry?.uid || '') === targetUid))
-                ) {
-                  delete mirror.user_signatures[k];
-                }
-              });
-            }
-            localStorage.setItem('leyeco_firebase_mirror_v1', JSON.stringify(mirror));
-          }
+          localStorage.removeItem('leyeco_user_signatures_v1');
+          localStorage.removeItem('leyeco_firebase_mirror_v1');
         }
       } catch (err) {
         // ignore
@@ -3393,6 +3394,8 @@
       localStorage.removeItem('leyeco_firebase_session_v1');
       try {
         sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+        sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+        sessionStorage.removeItem(SESSION_LOGIN_ID_KEY);
       } catch (e) {
         // ignore
       }
@@ -3468,13 +3471,21 @@
     const backBtn = document.getElementById('backGlobalSigSecurityBtn');
     const confirmBtn = document.getElementById('confirmGlobalSigSecurityBtn');
     const clearBtn = document.getElementById('clearGlobalSigSecurityBtn');
+    const fallbackBoxEl = document.getElementById('globalSigSecurityFallbackBox');
+    const fallbackChangeBtn = document.getElementById('sigSecurityFallbackChangeBtn');
+    const fallbackAdminBtn = document.getElementById('sigSecurityFallbackAdminBtn');
     if (!modal || !canvasEl) return;
 
     sigSecurityPendingCallback = typeof onVerified === 'function' ? onVerified : null;
     modal.dataset.securityMode = isSetupMode ? 'setup' : 'verify';
+    modal.dataset.failedAttempts = '0';
     sigSecuritySetupStep = 1;
     sigSecurityFirstDraft = null;
     sigSecurityVerifying = false;
+    fallbackBoxEl?.classList.add('hidden');
+    if (fallbackChangeBtn) {
+      fallbackChangeBtn.classList.toggle('hidden', Boolean(identity.isAdmin));
+    }
 
     function syncSigSecurityStepUI() {
       const mode = modal.dataset.securityMode || 'verify';
@@ -3597,6 +3608,48 @@
         bannerEl?.classList.add('hidden');
         sigSecurityPad?.clear();
         updateSecurityLivePreview();
+      });
+
+      fallbackChangeBtn?.addEventListener('click', () => {
+        const sigChangeModalEl = document.getElementById('globalSigChangeModal');
+        if (sigChangeModalEl && typeof sigChangeModalEl.__openWithOptions === 'function') {
+          sigChangeModalEl.__openWithOptions({
+            prefillReason: 'Signature verification mismatch across devices (mobile vs. desktop)',
+            raiseAboveSecurity: true,
+          });
+        } else {
+          openSignatureChangeModal();
+        }
+      });
+
+      fallbackAdminBtn?.addEventListener('click', async () => {
+        if (bannerEl) {
+          bannerEl.textContent =
+            'Please contact your System Administrator to reset or approve your signature change. Signing out so you can switch accounts or devices...';
+          bannerEl.classList.remove('hidden', 'success');
+          bannerEl.classList.add('error');
+        }
+        try {
+          await global.LeyecoFirebaseSDK?.signOutFirebase?.();
+        } catch (_e) {
+          // ignore
+        }
+        try {
+          await global.LeyecoData?.fetch?.('auth/logout', { method: 'POST' });
+        } catch (_e) {
+          // ignore
+        }
+        try {
+          localStorage.removeItem('leyeco_current_user');
+          localStorage.removeItem('leyeco_firebase_session_v1');
+          sessionStorage.removeItem(SESSION_SIG_VERIFIED_KEY);
+          sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+        } catch (_e) {
+          // ignore
+        }
+        setTimeout(() => {
+          window.location.href = '../auth/index.html';
+        }, 700);
       });
 
       confirmBtn?.addEventListener('click', async () => {
@@ -3862,14 +3915,26 @@
             roleKey: curIdentity.roleKey,
             buttonEl: confirmBtn,
             onMismatch: (res) => {
+              const attempts = (parseInt(modal.dataset.failedAttempts || '0', 10) || 0) + 1;
+              modal.dataset.failedAttempts = String(attempts);
               if (bannerEl) {
                 bannerEl.textContent =
                   res?.message || 'Signature does not match your official registered signature. Access denied.';
                 bannerEl.classList.remove('hidden', 'success');
                 bannerEl.classList.add('error');
               }
+              if (attempts >= 2) {
+                fallbackBoxEl?.classList.remove('hidden');
+                if (fallbackChangeBtn) {
+                  fallbackChangeBtn.classList.toggle('hidden', Boolean(resolveUserIdentity().isAdmin));
+                }
+              }
             },
-            onVerified: () => proceedUnlock(dataUrl, dataUrl),
+            onVerified: () => {
+              modal.dataset.failedAttempts = '0';
+              fallbackBoxEl?.classList.add('hidden');
+              proceedUnlock(dataUrl, dataUrl);
+            },
           });
           return;
         }
@@ -4020,6 +4085,114 @@
       popDept.textContent = displayDept;
       popDept.classList.toggle('hidden', !displayDept);
     }
+    syncDualRoleSwitcher(identity, popRole, popSecondaryRole);
+  }
+
+  function normalizePortalPath(urlStr) {
+    return String(urlStr || '')
+      .replace(/^\.\.\//, '/')
+      .replace(/^\/html\//, '/')
+      .replaceAll('\\', '/')
+      .toLowerCase();
+  }
+
+  function isCurrentPortalUrl(portalUrl) {
+    const curPath = String(window.location.pathname || '')
+      .replaceAll('\\', '/')
+      .toLowerCase();
+    const targetTail = normalizePortalPath(portalUrl);
+    return Boolean(targetTail) && curPath.endsWith(targetTail);
+  }
+
+  function bindRoleBadgePortalLink(badgeEl, roleName, portalUrl, isDualRole) {
+    if (!badgeEl) return;
+    const isCurrent = isCurrentPortalUrl(portalUrl);
+    badgeEl.classList.toggle('is-switchable', isDualRole && !isCurrent);
+    badgeEl.classList.toggle('is-current-portal', isDualRole && isCurrent);
+    if (isDualRole && roleName && portalUrl) {
+      if (isCurrent) {
+        badgeEl.setAttribute('title', `Current portal: ${formatDisplayRole(roleName)}`);
+        badgeEl.removeAttribute('role');
+        badgeEl.removeAttribute('tabindex');
+        badgeEl.dataset.switchRoleUrl = '';
+      } else {
+        badgeEl.setAttribute('title', `Switch to ${formatDisplayRole(roleName)} portal`);
+        badgeEl.setAttribute('role', 'button');
+        badgeEl.setAttribute('tabindex', '0');
+        badgeEl.dataset.switchRoleUrl = portalUrl;
+      }
+    } else {
+      badgeEl.removeAttribute('title');
+      badgeEl.removeAttribute('role');
+      badgeEl.removeAttribute('tabindex');
+      badgeEl.dataset.switchRoleUrl = '';
+    }
+    if (!badgeEl.dataset.switchBound) {
+      badgeEl.dataset.switchBound = '1';
+      const navigate = (ev) => {
+        const targetUrl = badgeEl.dataset.switchRoleUrl;
+        if (!targetUrl) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        window.location.href = targetUrl;
+      };
+      badgeEl.addEventListener('click', navigate);
+      badgeEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') navigate(ev);
+      });
+    }
+  }
+
+  function syncDualRoleSwitcher(identity, popRoleEl, popSecEl) {
+    const primaryRole = String(identity?.primaryRole || identity?.role || '').trim();
+    const secondaryRole = String(identity?.secondaryRole || '').trim();
+    const primaryUrl = primaryRole ? getPortalRedirectForRole(primaryRole) : '';
+    const secondaryUrl = secondaryRole ? getPortalRedirectForRole(secondaryRole) : '';
+    const hasDistinctDualPortals = Boolean(
+      secondaryRole &&
+        primaryUrl &&
+        secondaryUrl &&
+        normalizePortalPath(primaryUrl) !== normalizePortalPath(secondaryUrl)
+    );
+
+    bindRoleBadgePortalLink(popRoleEl, primaryRole, primaryUrl, hasDistinctDualPortals);
+    bindRoleBadgePortalLink(popSecEl, secondaryRole, secondaryUrl, hasDistinctDualPortals);
+
+    const existingTab = document.getElementById('dualRoleSwitchTab');
+    if (!hasDistinctDualPortals) {
+      existingTab?.remove();
+      return;
+    }
+
+    const otherRole = isCurrentPortalUrl(primaryUrl) ? secondaryRole : primaryRole;
+    const otherUrl = isCurrentPortalUrl(primaryUrl) ? secondaryUrl : primaryUrl;
+    const otherLabel = formatDisplayRole(otherRole);
+
+    const navBar = document.querySelector('.req-top-nav-bar');
+    if (!navBar) return;
+
+    let tabBtn = existingTab;
+    if (!tabBtn) {
+      tabBtn = document.createElement('button');
+      tabBtn.type = 'button';
+      tabBtn.id = 'dualRoleSwitchTab';
+      tabBtn.className = 'menu-option-card req-top-tab dual-role-switch-tab';
+      tabBtn.addEventListener('click', () => {
+        const dest = tabBtn.dataset.switchRoleUrl;
+        if (dest) window.location.href = dest;
+      });
+      navBar.insertBefore(tabBtn, navBar.firstChild);
+    }
+
+    tabBtn.dataset.switchRoleUrl = otherUrl;
+    tabBtn.title = `Switch to ${otherLabel} portal`;
+    tabBtn.setAttribute('aria-label', `Switch to ${otherLabel} portal`);
+    tabBtn.innerHTML = `
+      <span class="top-tab-label">
+        <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
+        <strong>${escapeHtml(otherLabel)}</strong>
+      </span>
+    `;
   }
 
   const PENDING_NAV_KEY = 'leyeco_pending_nav';
@@ -4028,56 +4201,12 @@
     if (global.LeyecoRequisitionStore?.getNotifications) {
       return global.LeyecoRequisitionStore.getNotifications(roleKey);
     }
-    try {
-      const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-      const cur = readCachedSessionUser() || {};
-      const curUid = String(cur.uid || '').trim();
-      const curEmail = String(cur.email || '').trim().toLowerCase();
-      const norm = String(roleKey || '').toLowerCase();
-      return list.filter((n) => {
-        if (!n) return false;
-        const nUid = String(n.targetUid || '').trim();
-        const nEmail = String(n.targetEmail || '').trim().toLowerCase();
-        const nRef = String(n.ref || '').trim().toLowerCase();
-        const t = String(n.targetRole || 'All').toLowerCase();
-        const title = String(n.title || '').toLowerCase();
-        if (nUid) {
-          if (!(curUid && nUid === curUid) && !(curEmail && (nEmail === curEmail || nRef === curEmail))) return false;
-          return true;
-        }
-        if (nEmail) {
-          return Boolean(curEmail && nEmail === curEmail);
-        }
-        if (t === 'user' || title.includes('account activated') || title.includes('account approved')) {
-          return Boolean(curEmail && nRef && nRef === curEmail);
-        }
-        if (!roleKey) return true;
-        if (t === 'all' || t === norm) return true;
-        if (norm.includes('bac') && t.includes('bac')) return true;
-        if (norm === 'warehouse section head' && t === 'warehouse section head') return true;
-        if (norm === 'warehouse head' && t === 'warehouse head') return true;
-        return false;
-      });
-    } catch (e) {
-      return [];
-    }
+    return [];
   }
 
   function markNotifReadById(id) {
     if (global.LeyecoRequisitionStore?.markNotificationRead) {
       global.LeyecoRequisitionStore.markNotificationRead(id);
-    } else {
-      try {
-        const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-        const hit = list.find((item) => Number(item.id) === Number(id));
-        if (hit) {
-          hit.read = true;
-          hit.readAt = new Date().toLocaleString();
-        }
-        localStorage.setItem('leyeco_notifications_v1', JSON.stringify(list));
-      } catch (e) {
-        // ignore
-      }
     }
   }
 
@@ -4339,14 +4468,6 @@
       const roleKey = resolveUserIdentity().roleKey;
       if (global.LeyecoRequisitionStore?.clearReadNotifications) {
         global.LeyecoRequisitionStore.clearReadNotifications(roleKey);
-      } else {
-        try {
-          const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-          const remaining = list.filter((n) => !n.read);
-          localStorage.setItem('leyeco_notifications_v1', JSON.stringify(remaining));
-        } catch (err) {
-          // ignore
-        }
       }
       renderNotificationHistoryView();
       renderTopbarNotifications();
@@ -4407,14 +4528,6 @@
         if (!Number.isFinite(id)) return;
         if (global.LeyecoRequisitionStore?.deleteNotificationById) {
           global.LeyecoRequisitionStore.deleteNotificationById(id);
-        } else {
-          try {
-            const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-            const remaining = list.filter((x) => Number(x.id) !== id);
-            localStorage.setItem('leyeco_notifications_v1', JSON.stringify(remaining));
-          } catch (err) {
-            // ignore
-          }
         }
         renderNotificationHistoryView();
         renderTopbarNotifications();
@@ -4525,42 +4638,14 @@
       .filter(Boolean);
 
     if (roleList.length) {
-      const scanUserList = (list) => {
-        if (!Array.isArray(list)) return;
-        list.forEach((u) => {
-          if (!u || !u.email) return;
-          if (u.status && String(u.status).toLowerCase() !== 'active') return;
-          const uRole = normalizeRoleForEmailMatch(u.role);
-          const uSec = normalizeRoleForEmailMatch(u.secondary_role || u.secondaryRole);
-          if (roleList.includes('all') || roleList.includes(uRole) || (uSec && roleList.includes(uSec))) {
-            addIfValid(u.email);
-          }
-        });
-      };
-
-      ['leyeco_firebase_mirror_v1', 'leyeco_firebase_db_v1'].forEach((key) => {
-        try {
-          const dbRaw = JSON.parse(localStorage.getItem(key) || 'null');
-          scanUserList(dbRaw?.users);
-        } catch (e) {
-          // ignore
+      const cur = readCachedSessionUser() || global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+      if (cur?.email) {
+        const cRole = normalizeRoleForEmailMatch(cur.role);
+        const cSec = normalizeRoleForEmailMatch(cur.secondary_role || cur.secondaryRole);
+        if (roleList.includes('all') || roleList.includes(cRole) || (cSec && roleList.includes(cSec))) {
+          addIfValid(cur.email);
         }
-      });
-
-      ['leyeco_current_user', 'leyeco_current_user_v1'].forEach((key) => {
-        try {
-          const cur = JSON.parse(localStorage.getItem(key) || 'null');
-          if (cur?.email) {
-            const cRole = normalizeRoleForEmailMatch(cur.role);
-            const cSec = normalizeRoleForEmailMatch(cur.secondary_role || cur.secondaryRole);
-            if (roleList.includes('all') || roleList.includes(cRole) || (cSec && roleList.includes(cSec))) {
-              addIfValid(cur.email);
-            }
-          }
-        } catch (e) {
-          // ignore
-        }
-      });
+      }
     }
 
     return Array.from(emailSet);
@@ -5694,20 +5779,6 @@
       e.stopPropagation();
       if (global.LeyecoRequisitionStore?.markAllNotificationsRead) {
         global.LeyecoRequisitionStore.markAllNotificationsRead(resolveUserIdentity().roleKey);
-      } else {
-        try {
-          const nowStr = new Date().toLocaleString();
-          const list = JSON.parse(localStorage.getItem('leyeco_notifications_v1') || '[]');
-          list.forEach((n) => {
-            if (!n.read) {
-              n.read = true;
-              n.readAt = nowStr;
-            }
-          });
-          localStorage.setItem('leyeco_notifications_v1', JSON.stringify(list));
-        } catch (err) {
-          // ignore
-        }
       }
       settingsDropdown?.classList.add('hidden');
       settingsWrap?.classList.remove('open');
@@ -6058,6 +6129,7 @@
   }
 
   global.LeyecoUserPopover = {
+    getCurrentUser: () => readCachedSessionUser(),
     refresh: refreshTopbarIdentity,
     refreshNotifications: renderTopbarNotifications,
     ringNotificationBell: triggerNotifBellEffect,

@@ -52,6 +52,7 @@
     awaiting: document.getElementById('viewAwaiting'),
     review: document.getElementById('reviewCard'),
     'approver-history': document.getElementById('viewApproverHistory'),
+    'po-receiving': document.getElementById('viewPoReceiving'),
     create: document.getElementById('viewCreateRequisition'),
     'my-pending': document.getElementById('viewMyTracker'),
     'my-returned': document.getElementById('viewMyTracker'),
@@ -308,11 +309,16 @@
     });
   }
 
-  function closeFirstLoginModal() {
+  async function closeFirstLoginModal() {
     firstLoginModal?.classList.add('hidden');
     const profile = Store.getProfile(ROLE);
     if (profile.simulateFirstLogin) {
-      Store.saveProfile(ROLE, { simulateFirstLogin: false });
+      try {
+        const saveFn = Store.saveProfileAsync || Store.saveProfile;
+        await saveFn(ROLE, { simulateFirstLogin: false });
+      } catch (err) {
+        showBanner(approverBanner, err?.message || 'Could not update profile in Cloud Firestore.', true);
+      }
       refreshProfileUI();
     }
   }
@@ -348,20 +354,25 @@
 
   // First-login signature registration is strictly mandatory (no X close or backdrop dismiss)
 
-  simulateFirstLoginBtn?.addEventListener('click', () => {
+  simulateFirstLoginBtn?.addEventListener('click', async () => {
     const profile = Store.getProfile(ROLE);
     const nextSim = !(profile.simulateFirstLogin || !profile.specimenSignature);
-    Store.saveProfile(ROLE, { simulateFirstLogin: nextSim });
-    refreshProfileUI();
-    if (nextSim) {
-      openFirstLoginModalIfNeeded();
-      showBanner(
-        approverBanner,
-        'First-Login Simulation enabled. Please register your official signature first.'
-      );
-    } else {
-      firstLoginModal?.classList.add('hidden');
-      showBanner(approverBanner, 'First-Login Simulation turned off.');
+    try {
+      const saveFn = Store.saveProfileAsync || Store.saveProfile;
+      await saveFn(ROLE, { simulateFirstLogin: nextSim });
+      refreshProfileUI();
+      if (nextSim) {
+        openFirstLoginModalIfNeeded();
+        showBanner(
+          approverBanner,
+          'First-Login Simulation enabled. Please register your official signature first.'
+        );
+      } else {
+        firstLoginModal?.classList.add('hidden');
+        showBanner(approverBanner, 'First-Login Simulation turned off.');
+      }
+    } catch (err) {
+      showBanner(approverBanner, err?.message || 'Could not save simulation setting to Cloud Firestore.', true);
     }
   });
 
@@ -428,14 +439,35 @@
    * Navigation Tabs (Always-Visible Burger Menu / Create / Pending / History)
    * ----------------------------------------------------------------------- */
   function readSessionUserFallback() {
-    const keys = ['leyeco_current_user', 'leyeco_firebase_session_v1'];
-    for (const key of keys) {
-      try {
-        const u = JSON.parse(localStorage.getItem(key) || 'null');
-        if (u && typeof u === 'object') return u;
-      } catch (e) {
-        // ignore
-      }
+    const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const popUser =
+      typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+        ? window.LeyecoUserPopover.getCurrentUser()
+        : null;
+    if (popUser && typeof popUser === 'object') {
+      return Object.assign({}, popUser, {
+        uid: fbUser?.uid || popUser.uid || '',
+        email: fbUser?.email || popUser.email || '',
+        full_name: popUser.full_name || popUser.name || fbUser?.displayName || '',
+      });
+    }
+    if (fbUser && (fbUser.uid || fbUser.email || fbUser.displayName)) {
+      return {
+        uid: fbUser.uid || '',
+        email: fbUser.email || '',
+        full_name: fbUser.displayName || document.body.dataset.userName || '',
+        role: document.body.dataset.userRole || DISPLAY_ROLE,
+        department: document.body.dataset.userDept || '',
+      };
+    }
+    const dsName = String(document.body.dataset.userName || '').trim();
+    const dsDept = String(document.body.dataset.userDept || '').trim();
+    if (dsName || dsDept) {
+      return {
+        full_name: dsName,
+        role: document.body.dataset.userRole || DISPLAY_ROLE,
+        department: dsDept,
+      };
     }
     return null;
   }
@@ -602,6 +634,11 @@
       section.classList.toggle('hidden', section !== activeSection);
     });
 
+    const smartCardsEl = document.getElementById('approverSmartCards');
+    if (smartCardsEl) {
+      smartCardsEl.classList.toggle('hidden', resolvedView === 'create' || resolvedView === 'review');
+    }
+
     if (resolvedView === 'create') {
       syncCreateFormIdentity(false);
       recalcApproverTotals();
@@ -623,6 +660,8 @@
       renderMyTrackerTable();
     } else if (resolvedView === 'approver-history') {
       renderApproverHistoryTable();
+    } else if (resolvedView === 'po-receiving') {
+      renderPoReceivingTable();
     } else if (resolvedView === 'awaiting') {
       renderTables();
     }
@@ -640,10 +679,19 @@
   /* --------------------------------------------------------------------------
    * Queue & Live FM-PUR-05 Review Rendering
    * ----------------------------------------------------------------------- */
+  function isSelfApprovalRestricted(req) {
+    if (!req) return false;
+    if (typeof Store.isSelfApprovalBlocked === 'function') {
+      return Store.isSelfApprovalBlocked(req);
+    }
+    return isOwnSubmission(req);
+  }
+
   function getStageStats(requisitions) {
     const awaiting = requisitions.filter(
       (r) => matchesRoleAlias(r.current_stage, ROLE) && r.status === 'Pending Approval'
     );
+    const awaitingActionable = awaiting.filter((r) => !isSelfApprovalRestricted(r));
 
     let approvedByRole = 0;
     let disapprovedByRole = 0;
@@ -657,7 +705,7 @@
       });
     });
 
-    return { awaiting, approvedByRole, disapprovedByRole };
+    return { awaiting, awaitingActionable, approvedByRole, disapprovedByRole };
   }
 
   function getApproverHistoryEntries(requisitions) {
@@ -665,7 +713,9 @@
       .map((req) => {
         const roleEntries = (req.approval_history || []).filter((h) => matchesRoleAlias(h.role, ROLE));
         const awaitingMe =
-          matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval' && !isOwnSubmission(req);
+          matchesRoleAlias(req.current_stage, ROLE) &&
+          req.status === 'Pending Approval' &&
+          !isSelfApprovalRestricted(req);
         if (!roleEntries.length && !awaitingMe) return null;
 
         const latestRoleEntry = roleEntries.length ? roleEntries[roleEntries.length - 1] : null;
@@ -680,13 +730,107 @@
       .filter(Boolean);
   }
 
+  function renderApproverSmartActionCards(requisitions, awaitingActionable, approverHistoryEntries, ownList) {
+    const anchorSection = viewSections.awaiting;
+    if (!anchorSection || !anchorSection.parentElement) return;
+    let container = document.getElementById('approverSmartCards');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'approverSmartCards';
+      container.className = 'smart-action-cards-grid no-print';
+      anchorSection.parentElement.insertBefore(container, anchorSection);
+    }
+    container.classList.toggle('hidden', currentView === 'create' || currentView === 'review');
+
+    const ownReturned = ownList.filter((r) => classifyReqStatus(r.status) === 'returned');
+    const approvedTodayCount = approverHistoryEntries.filter(
+      ({ latestRoleEntry }) =>
+        latestRoleEntry &&
+        latestRoleEntry.action !== 'Disapproved & Returned' &&
+        Store.isTimestampToday?.(latestRoleEntry.timestamp)
+    ).length;
+
+    const arrowSvg =
+      '<svg class="smart-action-card-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+    container.innerHTML = `
+      <button type="button" class="smart-action-card is-urgent" data-smart-jump="awaiting">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Needs Your Signature</span>
+          <span class="smart-action-card-sub">${
+            awaitingActionable.length
+              ? `Ready for ${escapeHtml(DISPLAY_ROLE)} review`
+              : 'All caught up for your role'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${awaitingActionable.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-danger" data-smart-jump="returned">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Returned to You</span>
+          <span class="smart-action-card-sub">${
+            ownReturned.length ? 'Click to revise & resubmit' : 'No returned requests'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${ownReturned.length}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+      <button type="button" class="smart-action-card is-success" data-smart-jump="approved-today">
+        <div class="smart-action-card-body">
+          <span class="smart-action-card-label">Approved Today</span>
+          <span class="smart-action-card-sub">${
+            approvedTodayCount ? 'Jump to approved history' : 'No approvals recorded today'
+          }</span>
+        </div>
+        <div class="smart-action-card-right">
+          <span class="smart-action-card-count">${approvedTodayCount}</span>
+          ${arrowSvg}
+        </div>
+      </button>
+    `;
+
+    container.querySelector('[data-smart-jump="awaiting"]')?.addEventListener('click', () => {
+      if (queueSearch) queueSearch.value = '';
+      switchView('awaiting');
+      renderTables();
+      if (awaitingActionable.length === 1 && currentView === 'awaiting') {
+        viewSections.awaiting?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+    });
+
+    container.querySelector('[data-smart-jump="returned"]')?.addEventListener('click', () => {
+      if (ownList.length > 0 && ownReturned.length > 0) {
+        switchView('my-returned');
+      } else if (ownList.length > 0) {
+        switchView('my-returned');
+      } else {
+        showBanner(approverBanner, 'You have no returned requisitions to revise right now.', false);
+      }
+    });
+
+    container.querySelector('[data-smart-jump="approved-today"]')?.addEventListener('click', () => {
+      if (approverHistoryFilter) approverHistoryFilter.value = 'approved';
+      if (approverHistorySearch) approverHistorySearch.value = '';
+      switchView('approver-history');
+      renderApproverHistoryTable();
+    });
+  }
+
   function updateAllMenuBadges(requisitions) {
-    const { awaiting } = getStageStats(requisitions);
+    const { awaitingActionable } = getStageStats(requisitions);
     const approverHistoryEntries = getApproverHistoryEntries(requisitions);
     const ownList = requisitions.filter(isOwnSubmission);
 
-    if (statAwaiting) statAwaiting.textContent = awaiting.length;
-    if (menuAwaitingCount) menuAwaitingCount.textContent = awaiting.length;
+    renderApproverSmartActionCards(requisitions, awaitingActionable, approverHistoryEntries, ownList);
+
+    if (statAwaiting) statAwaiting.textContent = awaitingActionable.length;
+    if (menuAwaitingCount) menuAwaitingCount.textContent = awaitingActionable.length;
+    if (pendingQueueCount) pendingQueueCount.textContent = awaitingActionable.length;
     if (menuApproverHistoryCount) menuApproverHistoryCount.textContent = approverHistoryEntries.length;
 
     if (menuMyPendingCount) {
@@ -744,12 +888,24 @@
     );
 
     if (approvalsTableBody) {
-      if (!filteredAwaiting.length) {
-        approvalsTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No pending requisitions awaiting ${escapeHtml(DISPLAY_ROLE)} action.</td></tr>`;
+      if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+        approvalsTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      } else if (!filteredAwaiting.length) {
+        approvalsTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+          ? Store.buildFriendlyEmptyRowHtml({
+              colSpan: 6,
+              title: q ? 'No matching requisitions' : 'All caught up!',
+              subtitle: q
+                ? 'Try clearing or adjusting your search query.'
+                : `No pending requisitions for ${DISPLAY_ROLE} right now.`,
+              icon: q ? 'search' : 'check',
+            })
+          : `<tr><td colspan="6" class="empty-cell">No pending requisitions awaiting ${escapeHtml(DISPLAY_ROLE)} action.</td></tr>`;
       } else {
         approvalsTableBody.innerHTML = filteredAwaiting
-          .map(
-            (req) => `
+          .map((req) => {
+            const selfBlocked = isSelfApprovalRestricted(req);
+            return `
           <tr>
             <td>
               <strong>${escapeHtml(req.rf_control_no)}</strong>
@@ -763,15 +919,22 @@
               <div>${escapeHtml(req.purpose)}</div>
               <small style="color: var(--text-muted);">${(req.items || []).length} item(s)</small>
             </td>
-            <td><span class="stage-pill">${escapeHtml(formatDisplayRole(req.current_stage))}</span></td>
+            <td>
+              <span class="stage-pill">${escapeHtml(formatDisplayRole(req.current_stage))}</span>
+              ${
+                selfBlocked
+                  ? `<div style="margin-top:0.22rem;"><small style="color:#d97706;font-weight:700;">Own Request • Self-Approval Disabled</small></div>`
+                  : ''
+              }
+            </td>
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
               <div style="display:flex;gap:0.4rem;align-items:center;">
                 <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
               </div>
             </td>
-          </tr>`
-          )
+          </tr>`;
+          })
           .join('');
       }
     }
@@ -809,8 +972,22 @@
       );
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      approverHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      approverHistoryTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No staff submissions or ${escapeHtml(DISPLAY_ROLE)} approval records match this filter.</td></tr>`;
+      approverHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching approval records' : 'No approval history yet',
+            subtitle: q
+              ? 'Try another search term or switch the status filter.'
+              : `No staff submissions or ${DISPLAY_ROLE} approval records match this filter.`,
+            icon: q ? 'search' : 'inbox',
+          })
+        : `<tr><td colspan="6" class="empty-cell">No staff submissions or ${escapeHtml(DISPLAY_ROLE)} approval records match this filter.</td></tr>`;
       return;
     }
 
@@ -896,6 +1073,66 @@
       .join('');
   }
 
+  function ensureSelfApprovalNoticeEl() {
+    let el = document.getElementById('selfApprovalNotice');
+    if (!el && decisionControls && decisionControls.parentElement) {
+      el = document.createElement('div');
+      el.id = 'selfApprovalNotice';
+      el.className = 'alert-banner is-error hidden no-print';
+      el.style.marginTop = '0.85rem';
+      decisionControls.parentElement.insertBefore(el, decisionControls);
+    }
+    return el;
+  }
+
+  function updateSelfApprovalUiState(req, stageMatches) {
+    const selfBlocked = Boolean(stageMatches && isSelfApprovalRestricted(req));
+    const noticeEl = ensureSelfApprovalNoticeEl();
+    if (noticeEl) {
+      if (selfBlocked) {
+        noticeEl.innerHTML = `<strong>Self-Approval Disabled:</strong> You are the requestor of <strong>${escapeHtml(req?.rf_control_no || 'this requisition')}</strong>. Self-approval is blocked — another authorized ${escapeHtml(DISPLAY_ROLE)} or Admin must review and sign it.`;
+        noticeEl.classList.remove('hidden');
+      } else {
+        noticeEl.classList.add('hidden');
+      }
+    }
+    if (approveBtn) approveBtn.disabled = selfBlocked;
+    if (disapproveBtn) disapproveBtn.disabled = selfBlocked;
+    return selfBlocked;
+  }
+
+  function updateWarehouseReevalNotice(req, previewItems) {
+    if (!whInventoryBox || !req) return;
+    let notice = whInventoryBox.querySelector('#whReevalSummary');
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.id = 'whReevalSummary';
+      notice.className = 'no-print';
+      notice.style.cssText =
+        'margin-top:0.65rem;padding:0.55rem 0.78rem;border-radius:8px;font-size:0.82rem;line-height:1.4;border:1px solid rgba(217,119,6,0.35);background:rgba(245,158,11,0.1);color:var(--text-main);';
+      whInventoryBox.appendChild(notice);
+    }
+    const mergedReq = Object.assign({}, req, {
+      items: (req.items || []).map((it, i) => Object.assign({}, it, previewItems?.[i] || {})),
+    });
+    const requestedTotal = Store.computeRequestedRequisitionTotal
+      ? Store.computeRequestedRequisitionTotal(mergedReq)
+      : Store.computeRequisitionTotal(req);
+    const effectiveTotal = Store.computeRequisitionTotal(mergedReq);
+    const isAdjusted =
+      (Store.hasWarehouseBalanceAdjustment && Store.hasWarehouseBalanceAdjustment(mergedReq)) ||
+      Math.abs(effectiveTotal - requestedTotal) > 0.005;
+
+    if (isAdjusted) {
+      notice.style.borderColor = 'rgba(217,119,6,0.45)';
+      notice.style.background = 'rgba(245,158,11,0.12)';
+      notice.innerHTML = `<strong>Re-evaluation Triggered:</strong> Balance for Purchase updated effective total from <strong>${formatPeso(requestedTotal)}</strong> to <strong>${formatPeso(effectiveTotal)}</strong>. Any stale downstream signatures are cleared so Budget Officer, Internal Auditor, and General Manager evaluate the updated figures.`;
+      notice.classList.remove('hidden');
+    } else {
+      notice.classList.add('hidden');
+    }
+  }
+
   function renderWarehouseInventoryEditor(req, canAct) {
     if (!whInventoryBox || !whInventoryBody) return;
 
@@ -923,6 +1160,7 @@
       )
       .join('');
 
+    updateWarehouseReevalNotice(req, draftWarehouseItems);
     whInventoryBox.classList.remove('hidden');
   }
 
@@ -940,6 +1178,7 @@
           items: req.items.map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
         });
         renderForm(fmReviewContainer, previewReq);
+        updateWarehouseReevalNotice(req, draftWarehouseItems);
       }
     }
   });
@@ -951,7 +1190,9 @@
     selectedReqId = req.id;
     if (decisionComment) decisionComment.value = '';
 
-    const canAct = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const selfBlocked = updateSelfApprovalUiState(req, stageMatches);
+    const canAct = stageMatches && !selfBlocked;
 
     if (renderForm && fmReviewContainer) {
       renderForm(fmReviewContainer, req);
@@ -979,7 +1220,9 @@
       return;
     }
 
-    const canAct = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const selfBlocked = updateSelfApprovalUiState(req, stageMatches);
+    const canAct = stageMatches && !selfBlocked;
     const hasActiveWarehouseDraft =
       IS_WAREHOUSE_CHECK &&
       canAct &&
@@ -1048,8 +1291,11 @@
     if (approverReqGrandTotal) approverReqGrandTotal.textContent = formatPeso(grandTotal);
   }
 
+  let approverDraftControls = null;
+
   function resetApproverReqForm() {
     editingOwnReqId = null;
+    approverDraftControls?.clearActiveDraft?.();
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
     if (approverResetFormBtn) approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
@@ -1233,6 +1479,47 @@
     resetApproverReqForm();
   });
 
+  approverDraftControls = Store.mountRequisitionDraftControls?.({
+    formEl: approverReqForm,
+    getDraftData: () => {
+      const items = Array.from(approverItemsBody?.querySelectorAll('.item-row') || [])
+        .map((row) => ({
+          description: (row.querySelector('.item-desc')?.value || '').trim(),
+          unit: (row.querySelector('.item-unit')?.value || '').trim(),
+          qty: Number(row.querySelector('.item-qty')?.value || 1),
+          est_unit_cost: Number(row.querySelector('.item-cost')?.value || 0),
+          remarks: (row.querySelector('.item-remarks')?.value || '').trim(),
+        }))
+        .filter((it) => it.description || it.unit || it.est_unit_cost > 0 || it.remarks);
+      return {
+        requestorName: (approverReqName?.value || '').trim(),
+        requestorRole: (approverReqRole?.value || '').trim(),
+        department: (approverReqDept?.value || '').trim(),
+        purpose: (approverReqPurpose?.value || '').trim(),
+        items,
+      };
+    },
+    applyDraftData: (draft) => {
+      if (!draft) return;
+      editingOwnReqId = null;
+      if (approverReqName && draft.requestorName) approverReqName.value = draft.requestorName;
+      if (approverReqRole && draft.requestorRole) approverReqRole.value = draft.requestorRole;
+      if (approverReqDept && draft.department) applyApproverDeptMatch(approverReqDept, draft.department, true);
+      if (approverReqPurpose) approverReqPurpose.value = draft.purpose || '';
+      if (approverItemsBody) {
+        approverItemsBody.innerHTML = '';
+        const src = Array.isArray(draft.items) && draft.items.length ? draft.items : [null];
+        src.forEach((it) => approverItemsBody.appendChild(createApproverItemRow(it)));
+        approverAutoItemRows?.syncRowRequiredAttrs();
+      }
+      recalcApproverTotals();
+      updateApproverLiveSigPreview();
+    },
+    onStatus: (msg, type) => {
+      showBanner(approverReqBanner, msg, type === 'error');
+    },
+  });
+
   approverReqForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideBanner(approverReqBanner);
@@ -1292,47 +1579,66 @@
       return;
     }
 
-    if (editingOwnReqId && Store.resubmitRequisition) {
-      const updated = Store.resubmitRequisition({
-        reqId: editingOwnReqId,
+    const ownSubmitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
+    if (ownSubmitBtn?.disabled) return;
+    if (ownSubmitBtn) ownSubmitBtn.disabled = true;
+
+    try {
+      if (editingOwnReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
+        const resubmitFn = Store.resubmitRequisitionAsync || Store.resubmitRequisition;
+        const updated = await resubmitFn({
+          reqId: editingOwnReqId,
+          requestorName,
+          requestorRole,
+          department,
+          purpose,
+          items,
+          signatureDataUrl: approverReqSigPad.toDataURL(),
+        });
+        if (!updated || !updated.rf_control_no) {
+          showBanner(approverReqBanner, 'Unable to resubmit this requisition. Please verify ownership and try again.', true);
+          return;
+        }
+        resetApproverReqForm();
+        renderTables();
+        renderAllHistoryViews();
+        openFmPreviewModal(updated);
+        showBanner(
+          approverReqBanner,
+          `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
+        );
+        return;
+      }
+
+      const createFn = Store.createRequisitionAsync || Store.createRequisition;
+      const created = await createFn({
         requestorName,
         requestorRole,
         department,
         purpose,
         items,
         signatureDataUrl: approverReqSigPad.toDataURL(),
+        submittedByRole: ROLE,
       });
+      if (!created || !created.rf_control_no) {
+        showBanner(approverReqBanner, 'Failed to save requisition to Cloud Firestore. Please try again.', true);
+        return;
+      }
+
+      approverDraftControls?.clearActiveDraftOnSubmit?.();
       resetApproverReqForm();
       renderTables();
       renderAllHistoryViews();
-      if (updated) {
-        openFmPreviewModal(updated);
-        showBanner(
-          approverReqBanner,
-          `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
-        );
-      }
-      return;
+      openFmPreviewModal(created);
+      showBanner(
+        approverReqBanner,
+        `${created.rf_control_no} submitted! Your signature is placed under Requested By and recorded in your Requisition History.`
+      );
+    } catch (err) {
+      showBanner(approverReqBanner, err?.message || 'Could not save to Cloud Firestore. Your form was preserved — please try again.', true);
+    } finally {
+      if (ownSubmitBtn) ownSubmitBtn.disabled = false;
     }
-
-    const created = Store.createRequisition({
-      requestorName,
-      requestorRole,
-      department,
-      purpose,
-      items,
-      signatureDataUrl: approverReqSigPad.toDataURL(),
-      submittedByRole: ROLE,
-    });
-
-    resetApproverReqForm();
-    renderTables();
-    renderAllHistoryViews();
-    openFmPreviewModal(created);
-    showBanner(
-      approverReqBanner,
-      `${created.rf_control_no} submitted! Your signature is placed under Requested By and recorded in your Requisition History.`
-    );
   });
 
   /* --------------------------------------------------------------------------
@@ -1418,8 +1724,22 @@
       );
     });
 
+    if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      reqHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      return;
+    }
+
     if (!filtered.length) {
-      reqHistoryTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(viewMeta.empty)}</td></tr>`;
+      reqHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
+        ? Store.buildFriendlyEmptyRowHtml({
+            colSpan: 6,
+            title: q ? 'No matching requisitions' : viewMeta.empty,
+            subtitle: q
+              ? 'Try adjusting your search keywords.'
+              : 'Your submitted requisitions will appear here in real time.',
+            icon: q ? 'search' : 'inbox',
+          })
+        : `<tr><td colspan="6" class="empty-cell">${escapeHtml(viewMeta.empty)}</td></tr>`;
       return;
     }
 
@@ -1530,23 +1850,35 @@
     modal.querySelector('#approverCancelReqKeepBtn')?.addEventListener('click', closeModal);
     bindSafeBackdropClose(modal, closeModal);
 
-    modal.querySelector('#approverCancelReqConfirmBtn')?.addEventListener('click', () => {
-      if (!pendingCancelReqId) {
-        closeModal();
+    const cancelConfirmBtn = modal.querySelector('#approverCancelReqConfirmBtn');
+    cancelConfirmBtn?.addEventListener('click', async () => {
+      if (!pendingCancelReqId || cancelConfirmBtn.disabled) {
+        if (!pendingCancelReqId) closeModal();
         return;
       }
       const targetId = pendingCancelReqId;
-      closeModal();
-      const cancelled = Store.cancelRequisition?.({
-        reqId: targetId,
-        remarks: `Cancelled by ${DISPLAY_ROLE} via Approver Self-Service.`,
-      });
-      if (cancelled) {
+      const prevText = cancelConfirmBtn.textContent;
+      cancelConfirmBtn.disabled = true;
+      cancelConfirmBtn.textContent = 'Cancelling...';
+      try {
+        const cancelFn = Store.cancelRequisitionAsync || Store.cancelRequisition;
+        const cancelled = await cancelFn?.({
+          reqId: targetId,
+          remarks: `Cancelled by ${DISPLAY_ROLE} via Approver Self-Service.`,
+        });
+        if (!cancelled) {
+          showBanner(approverBanner, 'This requisition can no longer be cancelled.', true);
+          return;
+        }
+        closeModal();
         renderTables();
         renderAllHistoryViews();
         showBanner(approverBanner, `Requisition ${cancelled.rf_control_no} has been cancelled.`);
-      } else {
-        showBanner(approverBanner, 'This requisition can no longer be cancelled.', true);
+      } catch (err) {
+        showBanner(approverBanner, err?.message || 'Failed to cancel requisition in Cloud Firestore. Please try again.', true);
+      } finally {
+        cancelConfirmBtn.disabled = false;
+        cancelConfirmBtn.textContent = prevText;
       }
     });
 
@@ -1556,6 +1888,10 @@
   function openCancelConfirmModal(reqId) {
     const req = Store.getRequisitionById(reqId);
     if (!req) return;
+    if (!isOwnSubmission(req)) {
+      showBanner(approverBanner, 'You do not have permission to cancel this requisition.', true);
+      return;
+    }
     if (!['Pending Approval', 'Returned', 'Disapproved'].includes(req.status)) {
       showBanner(approverBanner, `Requisition ${req.rf_control_no} (${req.status}) can no longer be cancelled.`, true);
       return;
@@ -1617,9 +1953,18 @@
   /* --------------------------------------------------------------------------
    * Disapprove & Return Action
    * ----------------------------------------------------------------------- */
-  disapproveBtn?.addEventListener('click', () => {
+  disapproveBtn?.addEventListener('click', async () => {
     if (!selectedReqId || isSubmittingDecision) return;
     const currentReq = Store.getRequisitionById(selectedReqId);
+    if (isSelfApprovalRestricted(currentReq)) {
+      showBanner(
+        approverBanner,
+        'Self-approval is disabled. Another authorized approver or Admin must review your requisition.',
+        true
+      );
+      refreshActiveReviewInPlace(selectedReqId);
+      return;
+    }
     if (!currentReq || currentReq.status !== 'Pending Approval' || !matchesRoleAlias(currentReq.current_stage, ROLE)) {
       showBanner(
         approverBanner,
@@ -1645,7 +1990,8 @@
     isSubmittingDecision = true;
     disapproveBtn.disabled = true;
     try {
-      const updated = Store.disapproveRequisition({
+      const disapproveFn = Store.disapproveRequisitionAsync || Store.disapproveRequisition;
+      const updated = await disapproveFn({
         reqId: selectedReqId,
         roleKey: ROLE,
         remarks: comment,
@@ -1665,6 +2011,8 @@
         approverBanner,
         `${updated.rf_control_no} disapproved and returned to ${updated.requestor} with remark: "${comment}".`
       );
+    } catch (err) {
+      showBanner(approverBanner, err?.message || 'Failed to save disapproval to Cloud Firestore. Please try again.', true);
     } finally {
       isSubmittingDecision = false;
       disapproveBtn.disabled = false;
@@ -1688,6 +2036,15 @@
 
     const req = Store.getRequisitionById(selectedReqId);
     if (!req) return;
+    if (isSelfApprovalRestricted(req)) {
+      showBanner(
+        approverBanner,
+        'Self-approval is disabled. Another authorized approver or Admin must sign your requisition.',
+        true
+      );
+      refreshActiveReviewInPlace(selectedReqId);
+      return;
+    }
     if (req.status !== 'Pending Approval' || !matchesRoleAlias(req.current_stage, ROLE)) {
       showBanner(
         approverBanner,
@@ -1702,11 +2059,17 @@
 
     const nextStageIdx = Store.STAGE_FLOW.indexOf(normalizeRoleAlias(ROLE)) + 1;
     const nextStage = Store.STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+    const previewReq =
+      IS_WAREHOUSE_CHECK && Array.isArray(draftWarehouseItems) && draftWarehouseItems.length === (req.items || []).length
+        ? Object.assign({}, req, {
+            items: (req.items || []).map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
+          })
+        : req;
 
     if (liveSignInfo) {
       liveSignInfo.innerHTML = `
         <strong>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose)}</strong>
-        <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Total: ${formatPeso(Store.computeRequisitionTotal(req))}</small>
+        <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Purchase Total: ${formatPeso(Store.computeRequisitionTotal(previewReq))}</small>
         <small>Action: ${IS_FINAL_STAGE ? 'Final Internal Approval → Forward to BAC Canvassing' : `Sign FM-PUR-05 & Forward to ${escapeHtml(formatDisplayRole(nextStage))}`}</small>
       `;
     }
@@ -1761,7 +2124,8 @@
         return;
       }
 
-      const updated = Store.approveAndSignRequisition({
+      const approveFn = Store.approveAndSignRequisitionAsync || Store.approveAndSignRequisition;
+      const updated = await approveFn({
         reqId: selectedReqId,
         roleKey: ROLE,
         signatureDataUrl: liveSignPad.toDataURL(),
@@ -1788,7 +2152,7 @@
       inspectRequisition(updated.id, false);
 
       hideBanner(approverBanner);
-      // Notification Bell + Top Heads-Up Banner + Email are emitted by Store.approveAndSignRequisition
+      // Notification Bell + Top Heads-Up Banner + Email are emitted by Store.approveAndSignRequisitionAsync
       window.LeyecoUserPopover?.notifyBanner?.(
         `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}! Your signature now appears above your name on the form.`,
         false,
@@ -1798,6 +2162,8 @@
           ref: updated.rf_control_no,
         }
       );
+    } catch (err) {
+      showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
     } finally {
       isSubmittingDecision = false;
       confirmLiveSigBtn.disabled = false;
@@ -1888,6 +2254,7 @@
   Store.subscribeToStorage(() => {
     refreshProfileUI();
     syncCreateFormIdentity(false);
+    approverDraftControls?.refresh?.();
     renderTables();
     renderAllHistoryViews();
     renderMyChangeRequests();
@@ -1943,12 +2310,137 @@
   window.addEventListener('leyeco:user-updated', handleApproverIdentityUpdate);
   window.addEventListener('leyeco:firebase-auth-changed', handleApproverIdentityUpdate);
 
+  // Warehouse PO Receiving (Partial Delivery & Complete & Archive — Cloud Firestore-authoritative)
+  const poReceivingTableBody = document.getElementById('poReceivingTableBody');
+  const poReceivingSearch = document.getElementById('poReceivingSearch');
+  const menuPoReceivingCount = document.getElementById('menuPoReceivingCount');
+  const poDeliveryModal = document.getElementById('poDeliveryModal');
+  const poDeliveryModalTitle = document.getElementById('poDeliveryModalTitle');
+  const poDeliverySummary = document.getElementById('poDeliverySummary');
+  const poDeliveryRemarks = document.getElementById('poDeliveryRemarks');
+  const poDeliveryBanner = document.getElementById('poDeliveryBanner');
+  const closePoDeliveryModalBtn = document.getElementById('closePoDeliveryModalBtn');
+  const cancelPoDeliveryBtn = document.getElementById('cancelPoDeliveryBtn');
+  const confirmPoDeliveryBtn = document.getElementById('confirmPoDeliveryBtn');
+
+  let activeDeliveryPoId = null;
+  let activeDeliveryMode = 'partial';
+
+  function renderPoReceivingTable() {
+    if (!poReceivingTableBody && !menuPoReceivingCount) return;
+    const allPos = (Store.getPurchaseOrders?.() || []).filter((p) =>
+      ['PO Issued', 'Partially Delivered', 'Delivered', 'Completed'].includes(String(p?.status || ''))
+    );
+    const activeCount = allPos.filter((p) => p.status === 'PO Issued' || p.status === 'Partially Delivered').length;
+    if (menuPoReceivingCount) menuPoReceivingCount.textContent = String(activeCount);
+    if (!poReceivingTableBody) return;
+
+    const q = String(poReceivingSearch?.value || '').trim().toLowerCase();
+    const filtered = allPos.filter((p) => {
+      if (!q) return true;
+      return `${p.poNo || ''} ${p.reqNo || ''} ${p.supplier || ''} ${p.department || ''} ${p.status || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    if (!filtered.length) {
+      poReceivingTableBody.innerHTML =
+        '<tr><td colspan="5" style="text-align:center; opacity:0.75;">No issued Purchase Orders awaiting delivery yet.</td></tr>';
+      return;
+    }
+
+    poReceivingTableBody.innerHTML = filtered
+      .map((p) => {
+        const isDone = p.status === 'Completed' || p.status === 'Delivered';
+        const actionsHtml = isDone
+          ? `<span style="opacity:0.75; font-size:0.85rem;">Completed</span>`
+          : `
+            <button type="button" class="ghost-btn" data-po-delivery-mode="partial" data-po-delivery-id="${escapeHtml(String(p.id))}">Partial Delivery</button>
+            <button type="button" class="primary-btn" data-po-delivery-mode="complete" data-po-delivery-id="${escapeHtml(String(p.id))}">Complete &amp; Archive</button>
+          `;
+        return `
+          <tr>
+            <td><strong>${escapeHtml(p.poNo || 'Pending PO')}</strong><br/><small>${escapeHtml(p.reqNo || '')}</small></td>
+            <td>${escapeHtml(p.supplier || '—')}</td>
+            <td>${escapeHtml(p.department || '—')}</td>
+            <td>${escapeHtml(p.status || 'PO Issued')}</td>
+            <td style="display:flex; gap:6px; flex-wrap:wrap;">${actionsHtml}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function closePoDeliveryModal() {
+    poDeliveryModal?.classList.add('hidden');
+    activeDeliveryPoId = null;
+  }
+
+  closePoDeliveryModalBtn?.addEventListener('click', closePoDeliveryModal);
+  cancelPoDeliveryBtn?.addEventListener('click', closePoDeliveryModal);
+  poReceivingSearch?.addEventListener('input', renderPoReceivingTable);
+
+  poReceivingTableBody?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-po-delivery-id][data-po-delivery-mode]');
+    if (!btn) return;
+    const poId = Number(btn.getAttribute('data-po-delivery-id'));
+    const mode = btn.getAttribute('data-po-delivery-mode') === 'complete' ? 'complete' : 'partial';
+    const po = (Store.getPurchaseOrders?.() || []).find((p) => Number(p.id) === poId);
+    if (!po) return;
+    activeDeliveryPoId = poId;
+    activeDeliveryMode = mode;
+    poDeliveryBanner?.classList.add('hidden');
+    if (poDeliveryModalTitle) {
+      poDeliveryModalTitle.textContent = mode === 'complete' ? 'Complete Delivery & Archive' : 'Log Partial Delivery';
+    }
+    if (poDeliverySummary) {
+      poDeliverySummary.textContent = `${po.poNo || po.reqNo} — ${po.supplier || 'Supplier'} (${po.status})`;
+    }
+    if (poDeliveryRemarks) poDeliveryRemarks.value = '';
+    poDeliveryModal?.classList.remove('hidden');
+    poDeliveryRemarks?.focus();
+  });
+
+  confirmPoDeliveryBtn?.addEventListener('click', async () => {
+    if (!activeDeliveryPoId) return;
+    const remarks = String(poDeliveryRemarks?.value || '').trim();
+    const u = readSessionUserFallback() || {};
+    const receivedBy = u.full_name || u.name || u.email || 'Warehouse Head';
+    confirmPoDeliveryBtn.disabled = true;
+    try {
+      if (activeDeliveryMode === 'complete') {
+        const record = await (Store.completeDeliveryAndArchiveAsync
+          ? Store.completeDeliveryAndArchiveAsync({ poId: activeDeliveryPoId, remarks, receivedBy })
+          : Store.completeDeliveryAndArchive({ poId: activeDeliveryPoId, remarks, receivedBy }));
+        if (!record) throw new Error('Could not complete delivery in Cloud Firestore.');
+        showBanner(approverBanner, `${record.poNo || record.reqNo} marked Completed & Archived in Cloud Firestore.`);
+      } else {
+        const updated = await (Store.logPartialDeliveryAsync
+          ? Store.logPartialDeliveryAsync({ poId: activeDeliveryPoId, remarks, receivedBy })
+          : Store.logPartialDelivery({ poId: activeDeliveryPoId, remarks, receivedBy }));
+        if (!updated) throw new Error('Could not log partial delivery in Cloud Firestore.');
+        showBanner(approverBanner, `${updated.poNo || updated.reqNo} updated to Partially Delivered in Cloud Firestore.`);
+      }
+      renderPoReceivingTable();
+      renderTables();
+      closePoDeliveryModal();
+    } catch (err) {
+      showBanner(poDeliveryBanner, err?.message || 'Failed to update delivery in Cloud Firestore.', true);
+    } finally {
+      confirmPoDeliveryBtn.disabled = false;
+    }
+  });
+
   refreshProfileUI();
   syncCreateFormIdentity(true);
   renderTables();
   renderAllHistoryViews();
   renderMyChangeRequests();
+  renderPoReceivingTable();
   switchView('awaiting');
+  Store.subscribeToStorage?.(() => {
+    renderPoReceivingTable();
+  });
   const pendingApproverNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
   if (pendingApproverNav) applyApproverNotificationRoute(pendingApproverNav);
 
