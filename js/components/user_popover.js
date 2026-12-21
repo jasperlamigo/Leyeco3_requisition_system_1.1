@@ -128,8 +128,14 @@
   }
 
   let notifBellRingTimer = null;
+  let lastAutoBellAlertAt = 0;
 
   function triggerNotifBellEffect(mode = 'tap') {
+    const now = Date.now();
+    if (mode === 'alert') {
+      if (now - lastAutoBellAlertAt < 4000) return;
+      lastAutoBellAlertAt = now;
+    }
     const bellBtn = document.getElementById('notifBellBtn');
     if (bellBtn) {
       bellBtn.classList.remove('ringing', 'ringing-alert');
@@ -1821,7 +1827,9 @@
 
   function readCachedSessionUser() {
     if (sessionUserCache && typeof sessionUserCache === 'object') {
-      if (!sessionUserCache.role || (sessionUserCache.status && sessionUserCache.status !== 'active')) return null;
+      const roleTrimmed = String(sessionUserCache.role || '').trim();
+      const statusNorm = String(sessionUserCache.status || 'active').trim().toLowerCase();
+      if (!roleTrimmed || statusNorm !== 'active') return null;
       return sessionUserCache;
     }
     return null;
@@ -3717,8 +3725,26 @@
           const sigActorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || curIdentity.uid || '';
 
           (async () => {
-            let sigNotifMode = mode === 'setup' ? 'first_activation' : 'none';
-            if (mode !== 'setup' && typeof global.LeyecoFirebaseSDK?.determineCloudSignatureActivationMode === 'function') {
+            const actorKey = String(sigActorUid || sigActorEmail || sigActorRole || 'user').trim().toLowerCase();
+            const firstActStorageKey = `leyeco_sig_first_act_notified_${actorKey}`;
+            const welcomeBackSessionKey = `leyeco_sig_welcome_notified_${actorKey}`;
+            let alreadySentFirstActivation = false;
+            let alreadySentWelcomeBack = false;
+            try {
+              alreadySentFirstActivation =
+                localStorage.getItem(firstActStorageKey) === '1' ||
+                sessionStorage.getItem(firstActStorageKey) === '1';
+              alreadySentWelcomeBack = sessionStorage.getItem(welcomeBackSessionKey) === '1';
+            } catch (_e) {
+              // ignore storage read errors
+            }
+
+            let sigNotifMode = mode === 'setup' && !alreadySentFirstActivation ? 'first_activation' : 'none';
+            if (
+              mode !== 'setup' &&
+              !alreadySentWelcomeBack &&
+              typeof global.LeyecoFirebaseSDK?.determineCloudSignatureActivationMode === 'function'
+            ) {
               try {
                 const cloudMode = await global.LeyecoFirebaseSDK.determineCloudSignatureActivationMode(
                   sigActorUid,
@@ -3747,7 +3773,11 @@
               });
               if (evtRes && typeof evtRes.json === 'function') {
                 const evtData = await evtRes.json().catch(() => null);
-                if (sigNotifMode === 'none' && evtData?.signatureActivationMode === 'welcome_back') {
+                if (
+                  sigNotifMode === 'none' &&
+                  !alreadySentWelcomeBack &&
+                  evtData?.signatureActivationMode === 'welcome_back'
+                ) {
                   sigNotifMode = 'welcome_back';
                 }
               }
@@ -3755,47 +3785,47 @@
               // ignore event logging error
             }
 
-            if (sigNotifMode === 'first_activation') {
-              showHeadsUpNotification({
-                title: 'Your Account & Signature Are Activated',
-                message: 'Official signature confirmed and activated. Document signing is unlocked.',
-                type: 'signature',
-                playSound: false,
-                notifyDevice: false,
-              });
-            } else if (sigNotifMode === 'welcome_back') {
-              showHeadsUpNotification({
-                title: 'Welcome Back — Signature Active Again',
-                message: 'Welcome back! Your signature is active again for this session.',
-                type: 'signature',
-                playSound: false,
-                notifyDevice: false,
-              });
-            } else {
-              showHeadsUpNotification({
-                title: 'Signature Verified',
-                message: 'Signature verified for this session. Document signing is unlocked.',
-                type: 'signature',
-                playSound: false,
-                notifyDevice: false,
-              });
-            }
-
             if (sigNotifMode !== 'first_activation' && sigNotifMode !== 'welcome_back') {
+              // Already registered / already inside dashboard — unlock silently without notification spam
               return;
             }
 
             const isFirstActivation = sigNotifMode === 'first_activation';
             try {
+              if (isFirstActivation) {
+                localStorage.setItem(firstActStorageKey, '1');
+                sessionStorage.setItem(firstActStorageKey, '1');
+              } else {
+                sessionStorage.setItem(welcomeBackSessionKey, '1');
+              }
+            } catch (_e) {
+              // ignore storage write errors
+            }
+
+            const notifTitle = isFirstActivation
+              ? 'Your Account & Signature Are Activated'
+              : 'Welcome Back — Signature Active Again';
+
+            // Single quiet heads-up toast on initial activation / 30+ day return (no bell ring, no device popup)
+            showHeadsUpNotification({
+              title: notifTitle,
+              message: isFirstActivation
+                ? 'Official signature confirmed and activated. Document signing is unlocked.'
+                : 'Welcome back! Your signature is active again for this session.',
+              type: 'signature',
+              dedupeKey: `${isFirstActivation ? 'sig_first_act' : 'sig_welcome_back'}_${actorKey}`,
+              playSound: false,
+              notifyDevice: false,
+            });
+
+            try {
               if (Store?.addNotification) {
-                Store.addNotification(
+                const userNotif = Store.addNotification(
                   {
                     targetRole: 'User',
                     targetUid: sigActorUid,
                     targetEmail: sigActorEmail,
-                    title: isFirstActivation
-                      ? 'Your Account & Signature Are Activated'
-                      : 'Welcome Back — Signature Active Again',
+                    title: notifTitle,
                     message: isFirstActivation
                       ? `Hi ${sigActorName}, your account and official e-signature have been activated for your ${sigActorRole} portal. You can now sign and process documents.`
                       : `Welcome back, ${sigActorName}! Your e-signature is active again for your ${sigActorRole} portal after more than 30 days away.`,
@@ -3803,11 +3833,15 @@
                     ref: sigActorEmail || sigActorRole,
                   },
                   {
+                    silent: true,
                     extraEmails: sigActorEmail ? [sigActorEmail] : [],
                     stage: isFirstActivation ? 'Account & Signature Activated' : 'Signature Reactivated',
                     actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
                   }
                 );
+                if (userNotif?.id !== undefined) {
+                  knownUnreadNotifIds.add(String(userNotif.id));
+                }
                 if (String(sigActorRole).toLowerCase() !== 'admin') {
                   Store.addNotification(
                     {
@@ -5041,6 +5075,46 @@
   let hasInitializedNotifTracking = false;
   let knownUnreadNotifIds = new Set();
 
+  function getSeenNotifStorageKey(identity) {
+    const uid = String(global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || identity?.uid || '').trim().toLowerCase();
+    const em = String(identity?.email || '').trim().toLowerCase();
+    const role = String(identity?.roleKey || 'staff').trim().toLowerCase();
+    return `leyeco_seen_notif_ids_${role}_${uid || em || 'anon'}`;
+  }
+
+  function loadSeenNotifIds(identity) {
+    try {
+      const raw = sessionStorage.getItem(getSeenNotifStorageKey(identity));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return new Set(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch (_e) {
+      return new Set();
+    }
+  }
+
+  function saveSeenNotifIds(identity, idSet) {
+    try {
+      const arr = Array.from(idSet).slice(-120);
+      sessionStorage.setItem(getSeenNotifStorageKey(identity), JSON.stringify(arr));
+    } catch (_e) {
+      // ignore storage quota errors
+    }
+  }
+
+  function isQuietSelfActivationNotif(n) {
+    if (!n) return false;
+    const tRole = String(n.targetRole || '').trim().toLowerCase();
+    const title = String(n.title || '').trim().toLowerCase();
+    if (tRole === 'admin') return false;
+    return (
+      title.includes('your account & signature are activated') ||
+      title.includes('welcome back — signature active again') ||
+      title.includes('signature verified') ||
+      title.includes('account activated') ||
+      title.includes('welcome to leyeco')
+    );
+  }
+
   function renderTopbarNotifications() {
     const identity = resolveUserIdentity();
     const listEl = document.getElementById('notifPopoverList');
@@ -5053,25 +5127,39 @@
     const currentUnreadIds = new Set(
       unreadItems.map((n) => String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`))
     );
+    const persistedSeenIds = loadSeenNotifIds(identity);
     const brandNewUnreadItems = [];
-    if (hasInitializedNotifTracking) {
+
+    if (!hasInitializedNotifTracking) {
+      // On initial page load / first non-empty cloud hydration, seed existing unread IDs silently (no bell spam)
+      currentUnreadIds.forEach((id) => {
+        knownUnreadNotifIds.add(id);
+        persistedSeenIds.add(id);
+      });
+      if (allForRole.length > 0 || global.LeyecoRequisitionStore?.isServerHydrated?.()) {
+        hasInitializedNotifTracking = true;
+      }
+      saveSeenNotifIds(identity, persistedSeenIds);
+    } else {
       unreadItems.forEach((n) => {
         const idKey = String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`);
-        if (!knownUnreadNotifIds.has(idKey)) {
-          brandNewUnreadItems.push(n);
+        if (!knownUnreadNotifIds.has(idKey) && !persistedSeenIds.has(idKey)) {
+          if (!isQuietSelfActivationNotif(n)) {
+            brandNewUnreadItems.push(n);
+          }
         }
+        knownUnreadNotifIds.add(idKey);
+        persistedSeenIds.add(idKey);
       });
-    } else {
-      hasInitializedNotifTracking = true;
+      saveSeenNotifIds(identity, persistedSeenIds);
     }
-    knownUnreadNotifIds = currentUnreadIds;
 
     badgeEl.textContent = String(unreadItems.length);
     badgeEl.classList.toggle('hidden', unreadItems.length === 0);
 
     if (brandNewUnreadItems.length > 0) {
       triggerNotifBellEffect('alert');
-      brandNewUnreadItems.slice(0, 2).forEach((n) => {
+      brandNewUnreadItems.slice(0, 1).forEach((n) => {
         showHeadsUpNotification({
           title: n.title || 'New Notification',
           message: n.message || '',
@@ -5079,6 +5167,7 @@
           ref: n.ref || '',
           notif: n,
           dedupeKey: `notif_${n.id || ''}`,
+          playSound: false,
           notifyDevice: true,
         });
       });
@@ -6142,8 +6231,8 @@
         ref: opts.ref || '',
         notif: opts.notif || null,
         dedupeKey: opts.dedupeKey || '',
-        playSound: !isError && opts.playSound !== false,
-        notifyDevice: !isError && opts.notifyDevice !== false,
+        playSound: !isError && Boolean(opts.playSound),
+        notifyDevice: !isError && Boolean(opts.notifyDevice),
       }),
     sendEmailNotification,
     requestDeviceNotificationPermission,

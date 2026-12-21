@@ -246,7 +246,8 @@
   body:not(.printing-fm-modal) #viewMyTracker,
   body:not(.printing-fm-modal) #viewLiveTracker,
   body:not(.printing-fm-modal) #liveSignModal,
-  body:not(.printing-fm-modal) #fmPreviewModal {
+  body:not(.printing-fm-modal) #fmPreviewModal.hidden,
+  body:not(.printing-fm-modal) #fmPreviewModal:not(:has(.fm-pur-05-sheet)) {
     display: none !important;
   }
 

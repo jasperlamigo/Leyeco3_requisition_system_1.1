@@ -289,9 +289,27 @@ function roleOptionsHtml(selectedRole = '', allowNone = false) {
   return placeholder + options;
 }
 
+function isAdminUserEntry(u) {
+  if (!u) return false;
+  const r = String(u.role || '').trim().toLowerCase();
+  const sr = String(u.secondary_role || '').trim().toLowerCase();
+  return (
+    r === 'admin' ||
+    r === 'administrator' ||
+    r === 'super admin' ||
+    r === 'super_admin' ||
+    sr === 'admin' ||
+    sr === 'administrator' ||
+    sr === 'super admin' ||
+    sr === 'super_admin'
+  );
+}
+
 function renderStats(users) {
   const pendingCount = users.filter((u) => u.status === 'pending' || u.status === 'deactivated').length;
-  const activeCount = users.filter((u) => u.status === 'active').length;
+  const activeCount = users.filter(
+    (u) => u.status === 'active' && (!hideAdminUsers || !isAdminUserEntry(u))
+  ).length;
 
   const menuPendingEl = document.getElementById('menuPendingUsersCount');
   const menuActiveEl = document.getElementById('menuActiveUsersCount');
@@ -317,10 +335,13 @@ function filterUsers(users, queryText, deptCode, roleKey) {
 }
 
 function renderTables() {
+  syncAdminUserVisibilityBtn();
   renderStats(allUsers);
 
   const pendingBase = allUsers.filter((u) => u.status === 'pending' || u.status === 'deactivated');
-  const managedBase = allUsers.filter((u) => u.status !== 'pending' && u.status !== 'deactivated');
+  const managedAll = allUsers.filter((u) => u.status !== 'pending' && u.status !== 'deactivated');
+  const managedBase = hideAdminUsers ? managedAll.filter((u) => !isAdminUserEntry(u)) : managedAll;
+  const hiddenAdminUsersCount = managedAll.length - managedBase.length;
 
   renderOrgFilterBar(
     'pending',
@@ -395,14 +416,20 @@ function renderTables() {
   }
 
   if (!managed.length) {
+    const emptyUsersSub =
+      hiddenAdminUsersCount > 0 && hideAdminUsers && !(managedUserSearch?.value || '').trim()
+        ? `Admin account${hiddenAdminUsersCount > 1 ? 's' : ''} (${hiddenAdminUsersCount}) ${hiddenAdminUsersCount > 1 ? 'are' : 'is'} hidden. Click the eye icon above to view.`
+        : 'Try clearing your department/role filter or search query.';
     managedUsersBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
       ? StoreHelper.buildFriendlyEmptyRowHtml({
           colSpan: 5,
-          title: 'No matching accounts',
-          subtitle: 'Try clearing your department/role filter or search query.',
-          icon: 'search',
+          title: hiddenAdminUsersCount > 0 && hideAdminUsers && !(managedUserSearch?.value || '').trim()
+            ? 'No staff accounts found'
+            : 'No matching accounts',
+          subtitle: emptyUsersSub,
+          icon: hiddenAdminUsersCount > 0 && hideAdminUsers ? 'inbox' : 'search',
         })
-      : `<tr><td colspan="5" class="empty-cell">No active or managed accounts found.</td></tr>`;
+      : `<tr><td colspan="5" class="empty-cell">${escapeHtml(emptyUsersSub)}</td></tr>`;
   } else {
     managedUsersBody.innerHTML = managed
       .map((u) => {
@@ -728,6 +755,7 @@ async function deleteUserAccount(userId) {
         user_id: userId,
         email: targetUser.email || '',
         uid: targetUser.uid || '',
+        full_name: targetUser.full_name || '',
         role: targetUser.role || '',
       }),
     });
@@ -736,12 +764,32 @@ async function deleteUserAccount(userId) {
       showBanner(data.error || 'Unable to delete account.', true);
       return;
     }
+    const delEmail = String(targetUser.email || '').trim().toLowerCase();
+    const delUid = String(targetUser.uid || '').trim();
+    const delName = String(targetUser.full_name || '').trim().toLowerCase();
     allUsers = allUsers.filter(
       (u) =>
         Number(u.id) !== Number(userId) &&
-        !(targetUser.email && String(u.email || '').toLowerCase() === String(targetUser.email).toLowerCase())
+        !(delEmail && String(u.email || '').toLowerCase() === delEmail) &&
+        !(delUid && u.uid && String(u.uid) === delUid)
     );
+    if (Array.isArray(allLoginHistory)) {
+      allLoginHistory = allLoginHistory.filter((entry) => {
+        const eEmail = String(entry?.email || '').trim().toLowerCase();
+        const eUid = String(entry?.ownerUid || '').trim();
+        const eName = String(entry?.full_name || '').trim().toLowerCase();
+        return (
+          (!delUid || eUid !== delUid) &&
+          (!delEmail || eEmail !== delEmail) &&
+          (!delName || eName !== delName)
+        );
+      });
+    }
     renderTables();
+    renderLoginHistory();
+    renderSignatureRegistry();
+    renderAdminPipeline();
+    loadLoginHistory();
     showBanner(data.message || `Deleted account ${targetUser.full_name || targetUser.email} (${roleDisplay}).`);
   } catch (err) {
     showBanner('Server connection error while deleting account.', true);
@@ -843,6 +891,41 @@ toggleAdminLoginVisibilityBtn?.addEventListener('click', () => {
   }
   syncAdminLoginVisibilityBtn();
   renderLoginHistory();
+});
+
+const toggleAdminUserVisibilityBtn = document.getElementById('toggleAdminUserVisibilityBtn');
+const HIDE_ADMIN_USERS_KEY = 'leyeco_admin_hide_admin_users_v1';
+let hideAdminUsers = (() => {
+  try {
+    const saved = localStorage.getItem(HIDE_ADMIN_USERS_KEY);
+    return saved === null ? true : saved === '1';
+  } catch (_e) {
+    return true;
+  }
+})();
+
+function syncAdminUserVisibilityBtn() {
+  if (!toggleAdminUserVisibilityBtn) return;
+  const showing = !hideAdminUsers;
+  toggleAdminUserVisibilityBtn.classList.toggle('is-showing', showing);
+  toggleAdminUserVisibilityBtn.setAttribute('aria-pressed', showing ? 'true' : 'false');
+  const label = showing ? 'Hide Admin account' : 'Show Admin account';
+  toggleAdminUserVisibilityBtn.setAttribute('title', label);
+  toggleAdminUserVisibilityBtn.setAttribute('aria-label', label);
+  toggleAdminUserVisibilityBtn.innerHTML = showing ? EYE_ICON_SVG : EYE_OFF_ICON_SVG;
+}
+
+syncAdminUserVisibilityBtn();
+
+toggleAdminUserVisibilityBtn?.addEventListener('click', () => {
+  hideAdminUsers = !hideAdminUsers;
+  try {
+    localStorage.setItem(HIDE_ADMIN_USERS_KEY, hideAdminUsers ? '1' : '0');
+  } catch (_e) {
+    // ignore storage errors
+  }
+  syncAdminUserVisibilityBtn();
+  renderTables();
 });
 
 function updateHistoryTopBadgeCount() {
@@ -1065,10 +1148,25 @@ function updateSignatureRegistryStats() {
 
   const requests = Store.getChangeRequests();
   const pendingReqs = requests.filter((r) => r.status === 'pending');
-  const profiles = Store.getAllRegisteredUserSignatures
+  const rawProfiles = Store.getAllRegisteredUserSignatures
     ? Store.getAllRegisteredUserSignatures()
     : Object.values(Store.getProfiles());
-  const history = Store.getSigHistory();
+  const rawHistory = Store.getSigHistory();
+  const hasLoadedUsers = Array.isArray(allUsers) && allUsers.length > 0;
+  const userMatchesExisting = (item) => {
+    if (!hasLoadedUsers) return true;
+    const itemUid = String(item?.ownerUid || item?.uid || '').trim();
+    const itemEmail = String(item?.ownerEmail || item?.email || '').trim().toLowerCase();
+    const itemName = String(item?.approverName || item?.fullName || '').trim().toLowerCase();
+    return allUsers.some(
+      (u) =>
+        (itemUid && u?.uid && String(u.uid) === itemUid) ||
+        (itemEmail && String(u?.email || '').trim().toLowerCase() === itemEmail) ||
+        (itemName && String(u?.full_name || '').trim().toLowerCase() === itemName)
+    );
+  };
+  const profiles = rawProfiles.filter(userMatchesExisting);
+  const history = rawHistory.filter(userMatchesExisting);
   const { unifiedRows, groups } = buildGroupedSignatureRows(profiles, history);
 
   if (menuSigPendingCount) menuSigPendingCount.textContent = pendingReqs.length;
@@ -1411,6 +1509,506 @@ function getFallbackLoginHistory() {
   return [];
 }
 
+let renderedLoginHistoryItems = [];
+let lhSelectMode = false;
+const selectedLhKeys = new Set();
+let suppressNextLhClick = false;
+const lhBulkBar = document.getElementById('lhBulkBar');
+const reqBulkBar = document.getElementById('reqBulkBar');
+
+const SELECT_ALL_ICON_SVG =
+  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg>';
+const SELECT_OTHERS_ICON_SVG =
+  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><path d="m14 6 2 2 4-4"></path><rect x="13" y="13" width="8" height="8" rx="2"></rect><path d="m4 17 2 2 4-4"></path></svg>';
+const CHECKMARK_MINI_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+function getLoginHistoryRowKey(item) {
+  if (!item) return '';
+  const direct = String(item.docId || item.eventId || '').trim();
+  if (direct) return direct;
+  const numId = Number(item.id);
+  if (Number.isFinite(numId) && numId > 0) return `id_${numId}`;
+  return `${String(item.email || '').trim().toLowerCase()}|${String(item.timestamp || item.created_at || '').trim()}|${String(item.method || '').trim().toLowerCase()}`;
+}
+
+function exitLhSelectMode() {
+  lhSelectMode = false;
+  selectedLhKeys.clear();
+  if (lhBulkBar) {
+    lhBulkBar.classList.add('hidden');
+    lhBulkBar.innerHTML = '';
+  }
+  renderLoginHistory();
+}
+
+function updateLoginHistoryBulkBar() {
+  if (!lhBulkBar) return;
+  if (!lhSelectMode) {
+    lhBulkBar.classList.add('hidden');
+    lhBulkBar.innerHTML = '';
+    return;
+  }
+  const visibleItems = Array.isArray(renderedLoginHistoryItems) ? renderedLoginHistoryItems : [];
+  const selectedVisibleCount = visibleItems.filter((it) => selectedLhKeys.has(getLoginHistoryRowKey(it))).length;
+  lhBulkBar.classList.remove('hidden');
+  lhBulkBar.innerHTML = `
+    <div class="bulk-select-info">
+      <span class="bulk-select-count">${selectedVisibleCount} selected</span>
+      <span class="bulk-select-hint">Tap rows to select or unselect</span>
+    </div>
+    <div class="bulk-select-actions">
+      <button type="button" id="lhBulkSelectAllBtn" class="admin-modal-icon-btn tone-select" aria-label="Select All" title="Select All">
+        ${SELECT_ALL_ICON_SVG}
+      </button>
+      <button type="button" id="lhBulkSelectOthersBtn" class="admin-modal-icon-btn tone-multi" aria-label="Select Others" title="Select Others (Invert)">
+        ${SELECT_OTHERS_ICON_SVG}
+      </button>
+      <button type="button" id="lhBulkDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Selected" title="Delete Selected"${selectedVisibleCount === 0 ? ' disabled' : ''}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" id="lhBulkCancelBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel Selection" title="Cancel Selection">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  lhBulkBar.querySelector('#lhBulkSelectAllBtn')?.addEventListener('click', () => {
+    visibleItems.forEach((it) => {
+      const k = getLoginHistoryRowKey(it);
+      if (k) selectedLhKeys.add(k);
+    });
+    renderLoginHistory();
+  });
+  lhBulkBar.querySelector('#lhBulkSelectOthersBtn')?.addEventListener('click', () => {
+    visibleItems.forEach((it) => {
+      const k = getLoginHistoryRowKey(it);
+      if (!k) return;
+      if (selectedLhKeys.has(k)) selectedLhKeys.delete(k);
+      else selectedLhKeys.add(k);
+    });
+    renderLoginHistory();
+  });
+  lhBulkBar.querySelector('#lhBulkDeleteBtn')?.addEventListener('click', () => {
+    deleteSelectedLoginHistoryEntries();
+  });
+  lhBulkBar.querySelector('#lhBulkCancelBtn')?.addEventListener('click', () => {
+    exitLhSelectMode();
+  });
+}
+
+async function deleteSelectedLoginHistoryEntries() {
+  const visibleItems = Array.isArray(renderedLoginHistoryItems) ? renderedLoginHistoryItems : [];
+  const targets = visibleItems.filter((it) => selectedLhKeys.has(getLoginHistoryRowKey(it)));
+  if (!targets.length) return;
+
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Selected Login History?',
+    subtitle: `Permanently delete ${targets.length} selected login history record(s)? This cannot be undone.`,
+    confirmLabel: `Delete (${targets.length})`,
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payloadItems = targets.map((item) => ({
+      id: item.id,
+      docId: item.docId || '',
+      eventId: item.eventId || '',
+      email: item.email || '',
+      timestamp: item.timestamp || item.created_at || '',
+      method: item.method || '',
+    }));
+    const res = await window.LeyecoData.fetch('admin/delete_login_history_batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete selected login history records.', true);
+      return;
+    }
+    targets.forEach((item) => removeLoginHistoryItemLocally(item));
+    lhSelectMode = false;
+    selectedLhKeys.clear();
+    renderLoginHistory();
+    renderSignatureRegistry();
+    showBanner(`Deleted ${targets.length} login history record(s).`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting selected login history.', true);
+  }
+}
+
+function findMatchedUserForLoginItem(item) {
+  if (!item || !Array.isArray(allUsers)) return null;
+  const uid = String(item.uid || item.ownerUid || '').trim();
+  const email = String(item.email || '').trim().toLowerCase();
+  return (
+    allUsers.find(
+      (u) =>
+        (uid && u.uid && String(u.uid).trim() === uid) ||
+        (email && String(u.email || '').trim().toLowerCase() === email)
+    ) || null
+  );
+}
+
+function removeLoginHistoryItemLocally(target) {
+  if (!target || !Array.isArray(allLoginHistory)) return;
+  const targetDocId = String(target.docId || target.eventId || '').trim();
+  const targetId = Number(target.id);
+  const targetEmail = String(target.email || '').trim().toLowerCase();
+  const targetTs = String(target.timestamp || target.created_at || '').trim();
+  const targetMethod = String(target.method || '').trim().toLowerCase();
+
+  allLoginHistory = allLoginHistory.filter((h) => {
+    if (!h) return false;
+    const hDocId = String(h.docId || h.eventId || '').trim();
+    if (targetDocId && hDocId && hDocId === targetDocId) return false;
+    if (Number.isFinite(targetId) && targetId > 0 && Number(h.id) === targetId) return false;
+    const hEm = String(h.email || '').trim().toLowerCase();
+    const hTs = String(h.timestamp || h.created_at || '').trim();
+    const hMethod = String(h.method || '').trim().toLowerCase();
+    if (
+      targetEmail &&
+      targetTs &&
+      hEm === targetEmail &&
+      hTs === targetTs &&
+      (!targetMethod || hMethod === targetMethod)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+async function deleteLoginHistoryEntry(item) {
+  if (!item) return;
+  const displayName = item.full_name || item.email || 'Staff User';
+  const displayTime = item.timestamp || item.created_at || '-';
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Login History?',
+    subtitle: `Permanently delete login record for ${displayName} (${item.email || 'No email'}) on ${displayTime}?`,
+    confirmLabel: 'Confirm Delete',
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const res = await window.LeyecoData.fetch('admin/delete_login_history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: item.id,
+        docId: item.docId || '',
+        eventId: item.eventId || '',
+        email: item.email || '',
+        timestamp: item.timestamp || item.created_at || '',
+        method: item.method || '',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete login history record.', true);
+      return;
+    }
+    removeLoginHistoryItemLocally(item);
+    renderLoginHistory();
+    renderSignatureRegistry();
+    showBanner(`Deleted login history for ${displayName}.`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting login history.', true);
+  }
+}
+
+function openLoginHistoryInfoModal(item) {
+  if (!item) return;
+  document.getElementById('loginHistoryHoldModalBackdrop')?.remove();
+  document.getElementById('loginHistoryInfoModalBackdrop')?.remove();
+
+  const matchedUser = findMatchedUserForLoginItem(item);
+  const fullName = item.full_name || matchedUser?.full_name || item.email || 'Staff User';
+  const email = item.email || matchedUser?.email || '-';
+  const rawRole = item.role || matchedUser?.role || 'Staff';
+  const roleText = formatAdminDisplayRole(rawRole);
+  const rawSecRole = matchedUser?.secondary_role || '';
+  const secRoleText = rawSecRole ? formatAdminDisplayRole(rawSecRole) : 'None';
+  const rawDept = item.department || matchedUser?.department || '';
+  const deptText = rawDept ? formatAdminDisplayDepartment(rawDept) : 'Not specified';
+  const methodText = item.method || 'Credentials';
+  const statusText = item.status || 'Success';
+  const tsText = item.timestamp || item.created_at || '-';
+  const rawAccStatus = String(matchedUser?.status || '').trim();
+  const accStatusText = rawAccStatus
+    ? rawAccStatus.charAt(0).toUpperCase() + rawAccStatus.slice(1).toLowerCase()
+    : 'Not in active directory';
+  const stLower = statusText.toLowerCase();
+  const badgeCls = stLower === 'verified' || stLower === 'success' ? 'status-active' : 'status-pending';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'loginHistoryInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Login & User Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Login &amp; User Information</span>
+        <h3>${escapeHtml(fullName)}</h3>
+        <p>${escapeHtml(email)}</p>
+      </div>
+      <span class="status-badge ${badgeCls}">${escapeHtml(statusText)}</span>
+    </div>
+    <div class="lh-detail-grid">
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Date &amp; Time</span>
+        <strong class="lh-detail-val">${escapeHtml(tsText)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Login Method</span>
+        <strong class="lh-detail-val">${escapeHtml(methodText)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Primary Role</span>
+        <strong class="lh-detail-val">${escapeHtml(roleText)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Secondary Role</span>
+        <strong class="lh-detail-val">${escapeHtml(secRoleText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Department</span>
+        <strong class="lh-detail-val">${escapeHtml(deptText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Account Status</span>
+        <strong class="lh-detail-val">${escapeHtml(accStatusText)}</strong>
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <button type="button" id="lhInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Login History" title="Delete Login History">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" id="lhInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#lhInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#lhInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteLoginHistoryEntry(item);
+  });
+}
+
+function openLoginHistoryHoldModal(item) {
+  if (!item) return;
+  document.getElementById('loginHistoryHoldModalBackdrop')?.remove();
+
+  const fullName = item.full_name || item.email || 'Staff User';
+  const email = item.email || '';
+  const tsText = item.timestamp || item.created_at || '-';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'loginHistoryHoldModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Login Record Actions');
+  card.className = 'admin-decision-card tone-primary lh-hold-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Login History Record</span>
+        <h3>${escapeHtml(fullName)}</h3>
+        <p>${escapeHtml(email)}${email && tsText ? ' • ' : ''}${escapeHtml(tsText)}</p>
+      </div>
+      <button type="button" id="lhHoldCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="lh-hold-actions-row">
+      <button type="button" id="lhHoldViewBtn" class="lh-hold-action-tile tone-primary" aria-label="View all information" title="View all information">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </span>
+        <span class="lh-hold-tile-label">View Info</span>
+      </button>
+      <button type="button" id="lhHoldDeleteBtn" class="lh-hold-action-tile tone-danger" aria-label="Delete login history" title="Delete login history">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </span>
+        <span class="lh-hold-tile-label">Delete</span>
+      </button>
+      <button type="button" id="lhHoldSelectAllBtn" class="lh-hold-action-tile tone-select" aria-label="Select All" title="Select All">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_ALL_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select All</span>
+      </button>
+      <button type="button" id="lhHoldSelectOthersBtn" class="lh-hold-action-tile tone-multi" aria-label="Select Others" title="Select Others">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_OTHERS_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select Others</span>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#lhHoldCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#lhHoldViewBtn')?.addEventListener('click', () => {
+    closeModal();
+    openLoginHistoryInfoModal(item);
+  });
+  card.querySelector('#lhHoldDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteLoginHistoryEntry(item);
+  });
+  card.querySelector('#lhHoldSelectAllBtn')?.addEventListener('click', () => {
+    closeModal();
+    lhSelectMode = true;
+    selectedLhKeys.clear();
+    (Array.isArray(renderedLoginHistoryItems) ? renderedLoginHistoryItems : []).forEach((it) => {
+      const k = getLoginHistoryRowKey(it);
+      if (k) selectedLhKeys.add(k);
+    });
+    renderLoginHistory();
+  });
+  card.querySelector('#lhHoldSelectOthersBtn')?.addEventListener('click', () => {
+    closeModal();
+    lhSelectMode = true;
+    const heldKey = getLoginHistoryRowKey(item);
+    if (heldKey) selectedLhKeys.add(heldKey);
+    renderLoginHistory();
+  });
+}
+
+function bindLoginHistoryHoldGestures() {
+  if (!loginHistoryBody || loginHistoryBody.dataset.holdBound === '1') return;
+  loginHistoryBody.dataset.holdBound = '1';
+
+  let holdTimer = null;
+  let activeRow = null;
+  let startX = 0;
+  let startY = 0;
+  let triggeredByHold = false;
+
+  const clearHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (activeRow) {
+      activeRow.classList.remove('is-holding');
+      activeRow = null;
+    }
+  };
+
+  loginHistoryBody.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const row = e.target.closest('tr[data-lh-row-index]');
+    if (!row) return;
+    clearHold();
+    triggeredByHold = false;
+    activeRow = row;
+    startX = e.clientX || 0;
+    startY = e.clientY || 0;
+    row.classList.add('is-holding');
+
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      const idx = Number(row.getAttribute('data-lh-row-index'));
+      const item = Number.isInteger(idx) ? renderedLoginHistoryItems[idx] : null;
+      row.classList.remove('is-holding');
+      activeRow = null;
+      if (!item) return;
+      triggeredByHold = true;
+      suppressNextLhClick = true;
+      setTimeout(() => {
+        suppressNextLhClick = false;
+      }, 500);
+      try {
+        navigator.vibrate?.(18);
+      } catch (_v) {
+        // ignore vibration unsupported
+      }
+      openLoginHistoryHoldModal(item);
+    }, 420);
+  });
+
+  loginHistoryBody.addEventListener('pointermove', (e) => {
+    if (!holdTimer) return;
+    const dx = Math.abs((e.clientX || 0) - startX);
+    const dy = Math.abs((e.clientY || 0) - startY);
+    if (dx > 10 || dy > 10) {
+      clearHold();
+    }
+  });
+
+  loginHistoryBody.addEventListener('pointerup', clearHold);
+  loginHistoryBody.addEventListener('pointercancel', clearHold);
+  loginHistoryBody.addEventListener('pointerleave', clearHold);
+
+  loginHistoryBody.addEventListener('click', (e) => {
+    if (suppressNextLhClick) {
+      suppressNextLhClick = false;
+      return;
+    }
+    if (!lhSelectMode) return;
+    const row = e.target.closest('tr[data-lh-row-index]');
+    if (!row) return;
+    const idx = Number(row.getAttribute('data-lh-row-index'));
+    const item = Number.isInteger(idx) ? renderedLoginHistoryItems[idx] : null;
+    const key = getLoginHistoryRowKey(item);
+    if (!key) return;
+    if (selectedLhKeys.has(key)) selectedLhKeys.delete(key);
+    else selectedLhKeys.add(key);
+    row.classList.toggle('is-selected', selectedLhKeys.has(key));
+    const box = row.querySelector('.row-select-check');
+    if (box) box.innerHTML = selectedLhKeys.has(key) ? CHECKMARK_MINI_SVG : '';
+    updateLoginHistoryBulkBar();
+  });
+
+  loginHistoryBody.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('tr[data-lh-row-index]');
+    if (!row) return;
+    e.preventDefault();
+    if (triggeredByHold) {
+      triggeredByHold = false;
+      return;
+    }
+    clearHold();
+    const idx = Number(row.getAttribute('data-lh-row-index'));
+    const item = Number.isInteger(idx) ? renderedLoginHistoryItems[idx] : null;
+    if (item) openLoginHistoryHoldModal(item);
+  });
+}
+
+bindLoginHistoryHoldGestures();
+
 function renderLoginHistory() {
   syncAdminLoginVisibilityBtn();
   const fullList = Array.isArray(allLoginHistory) ? allLoginHistory : [];
@@ -1442,6 +2040,8 @@ function renderLoginHistory() {
   });
 
   if (!filtered.length) {
+    renderedLoginHistoryItems = [];
+    updateLoginHistoryBulkBar();
     const emptySub =
       hiddenAdminCount > 0 && hideAdminOwnLogins && !q
         ? `Your own Admin logins (${hiddenAdminCount}) are hidden. Click the eye icon above to view them.`
@@ -1457,13 +2057,20 @@ function renderLoginHistory() {
     return;
   }
 
+  renderedLoginHistoryItems = filtered;
   loginHistoryBody.innerHTML = filtered
-    .map((item) => {
+    .map((item, idx) => {
       const stLower = String(item.status || 'Success').toLowerCase();
       const badgeCls = stLower === 'verified' || stLower === 'success' ? 'status-active' : 'status-pending';
+      const rowKey = getLoginHistoryRowKey(item);
+      const isSelected = lhSelectMode && rowKey && selectedLhKeys.has(rowKey);
+      const tsHtml = escapeHtml(item.timestamp || item.created_at || '-');
+      const firstCellHtml = lhSelectMode
+        ? `<span class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span><span>${tsHtml}</span></span>`
+        : tsHtml;
       return `
-        <tr>
-          <td>${escapeHtml(item.timestamp || item.created_at || '-')}</td>
+        <tr class="login-history-hold-row${isSelected ? ' is-selected' : ''}" data-lh-row-index="${idx}" title="${lhSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+          <td>${firstCellHtml}</td>
           <td class="user-meta">
             <strong>${escapeHtml(item.full_name || item.email || 'Staff User')}</strong>
             <small>${escapeHtml(item.email || '')}</small>
@@ -1474,6 +2081,7 @@ function renderLoginHistory() {
         </tr>`;
     })
     .join('');
+  updateLoginHistoryBulkBar();
 }
 
 async function loadLoginHistory() {
@@ -1513,6 +2121,467 @@ const adminFmModalFormContainer = document.getElementById('adminFmModalFormConta
 const adminCloseFmModalBtn = document.getElementById('adminCloseFmModalBtn');
 const adminPrintFmBtn = document.getElementById('adminPrintFmBtn');
 let adminActiveFmReqId = null;
+
+let renderedPipelineRequisitions = [];
+let suppressNextPipelineClick = false;
+let reqSelectMode = false;
+const selectedReqKeys = new Set();
+
+function getPipelineRowKey(reqItem) {
+  if (!reqItem) return '';
+  return String(reqItem.reqId || reqItem.id || reqItem.rf_control_no || '').trim();
+}
+
+function exitReqSelectMode() {
+  reqSelectMode = false;
+  selectedReqKeys.clear();
+  if (reqBulkBar) {
+    reqBulkBar.classList.add('hidden');
+    reqBulkBar.innerHTML = '';
+  }
+  renderAdminPipeline();
+}
+
+function updatePipelineBulkBar() {
+  if (!reqBulkBar) return;
+  if (!reqSelectMode) {
+    reqBulkBar.classList.add('hidden');
+    reqBulkBar.innerHTML = '';
+    return;
+  }
+  const visibleItems = Array.isArray(renderedPipelineRequisitions) ? renderedPipelineRequisitions : [];
+  const selectedVisibleCount = visibleItems.filter((it) => selectedReqKeys.has(getPipelineRowKey(it))).length;
+  reqBulkBar.classList.remove('hidden');
+  reqBulkBar.innerHTML = `
+    <div class="bulk-select-info">
+      <span class="bulk-select-count">${selectedVisibleCount} selected</span>
+      <span class="bulk-select-hint">Tap rows to select or unselect</span>
+    </div>
+    <div class="bulk-select-actions">
+      <button type="button" id="reqBulkSelectAllBtn" class="admin-modal-icon-btn tone-select" aria-label="Select All" title="Select All">
+        ${SELECT_ALL_ICON_SVG}
+      </button>
+      <button type="button" id="reqBulkSelectOthersBtn" class="admin-modal-icon-btn tone-multi" aria-label="Select Others" title="Select Others (Invert)">
+        ${SELECT_OTHERS_ICON_SVG}
+      </button>
+      <button type="button" id="reqBulkDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Selected" title="Delete Selected"${selectedVisibleCount === 0 ? ' disabled' : ''}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" id="reqBulkCancelBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel Selection" title="Cancel Selection">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  reqBulkBar.querySelector('#reqBulkSelectAllBtn')?.addEventListener('click', () => {
+    visibleItems.forEach((it) => {
+      const k = getPipelineRowKey(it);
+      if (k) selectedReqKeys.add(k);
+    });
+    renderAdminPipeline();
+  });
+  reqBulkBar.querySelector('#reqBulkSelectOthersBtn')?.addEventListener('click', () => {
+    visibleItems.forEach((it) => {
+      const k = getPipelineRowKey(it);
+      if (!k) return;
+      if (selectedReqKeys.has(k)) selectedReqKeys.delete(k);
+      else selectedReqKeys.add(k);
+    });
+    renderAdminPipeline();
+  });
+  reqBulkBar.querySelector('#reqBulkDeleteBtn')?.addEventListener('click', () => {
+    deleteSelectedPipelineRequisitions();
+  });
+  reqBulkBar.querySelector('#reqBulkCancelBtn')?.addEventListener('click', () => {
+    exitReqSelectMode();
+  });
+}
+
+async function deleteSelectedPipelineRequisitions() {
+  const visibleItems = Array.isArray(renderedPipelineRequisitions) ? renderedPipelineRequisitions : [];
+  const targets = visibleItems.filter((it) => selectedReqKeys.has(getPipelineRowKey(it)));
+  if (!targets.length) return;
+
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Selected Requisitions?',
+    subtitle: `Permanently delete ${targets.length} selected requisition(s)? Linked canvassing, PO, and notification records for these requisitions will also be removed.`,
+    confirmLabel: `Delete (${targets.length})`,
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payloadItems = targets.map((reqItem) => ({
+      id: reqItem.id,
+      docId: reqItem.reqId || (reqItem.id ? `req_${reqItem.id}` : ''),
+      reqId: reqItem.reqId || '',
+      rf_control_no: reqItem.rf_control_no || '',
+    }));
+    const res = await window.LeyecoData.fetch('admin/delete_requisitions_batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete selected requisitions.', true);
+      return;
+    }
+    window.LeyecoRequisitionStore?.removeRequisitionsLocallyByAdminBatch?.(targets);
+    reqSelectMode = false;
+    selectedReqKeys.clear();
+    renderAdminPipeline();
+    updateSignatureRegistryStats();
+    window.LeyecoUserPopover?.refreshNotifications?.();
+    showBanner(`Deleted ${targets.length} requisition(s).`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting selected requisitions.', true);
+  }
+}
+
+async function deletePipelineRequisition(reqItem) {
+  if (!reqItem) return;
+  const rfNo = reqItem.rf_control_no || `RF-${reqItem.id || ''}`;
+  const reqName = reqItem.requestor || 'Requestor';
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Requisition?',
+    subtitle: `Permanently delete ${rfNo} by ${reqName} (${formatAdminDisplayDepartment(reqItem.department || '')})? Linked canvassing, PO, and notification records for this requisition will also be removed.`,
+    confirmLabel: 'Confirm Delete',
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const res = await window.LeyecoData.fetch('admin/delete_requisition', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: reqItem.id,
+        docId: reqItem.reqId || (reqItem.id ? `req_${reqItem.id}` : ''),
+        reqId: reqItem.reqId || '',
+        rf_control_no: reqItem.rf_control_no || '',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete requisition.', true);
+      return;
+    }
+    window.LeyecoRequisitionStore?.removeRequisitionLocallyByAdmin?.(reqItem);
+    renderAdminPipeline();
+    updateSignatureRegistryStats();
+    window.LeyecoUserPopover?.refreshNotifications?.();
+    showBanner(`Deleted requisition ${rfNo}.`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting requisition.', true);
+  }
+}
+
+function openPipelineInfoModal(reqItem) {
+  if (!reqItem) return;
+  document.getElementById('pipelineHoldModalBackdrop')?.remove();
+  document.getElementById('pipelineInfoModalBackdrop')?.remove();
+
+  const Store = window.LeyecoRequisitionStore;
+  const rfNo = reqItem.rf_control_no || `RF-${reqItem.id || ''}`;
+  const reqName = reqItem.requestor || 'Requestor';
+  const reqDate = reqItem.date || '-';
+  const deptText = formatAdminDisplayDepartment(reqItem.department || '') || 'Not specified';
+  const stageText = formatAdminDisplayRole(reqItem.current_stage || '') || '-';
+  const statusText = reqItem.status || 'Pending Approval';
+  const purposeText = reqItem.purpose || 'No purpose specified.';
+  const items = Array.isArray(reqItem.items) ? reqItem.items : [];
+  const totalAmount = Store?.computeRequisitionTotal
+    ? Number(Store.computeRequisitionTotal(reqItem) || 0)
+    : 0;
+  const totalFormatted = totalAmount > 0
+    ? `₱${totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : '';
+  const historyList = Array.isArray(reqItem.approval_history) ? reqItem.approval_history : [];
+  const latestAction = historyList.length ? historyList[historyList.length - 1] : null;
+  const latestTrailText = latestAction
+    ? `${latestAction.action || 'Updated'} by ${latestAction.approverName || latestAction.role || 'Staff'}${latestAction.timestamp ? ` (${latestAction.timestamp})` : ''}${latestAction.remarks ? ` — ${latestAction.remarks}` : ''}`
+    : 'Submitted via FM-PUR-05';
+
+  const badgeCls =
+    statusText === 'Approved' || statusText === 'Completed'
+      ? 'status-active'
+      : statusText === 'Returned' || statusText === 'Disapproved' || statusText === 'Cancelled'
+        ? 'status-deactivated'
+        : 'status-pending';
+
+  const itemsHtml = items.length
+    ? `<div class="req-info-items-list">${items
+        .map((it) => {
+          const qty = it?.qty !== undefined && it?.qty !== null ? it.qty : 1;
+          const unit = it?.unit ? ` ${it.unit}` : '';
+          const desc = it?.description || it?.desc || 'Item';
+          const unitCost = Number(it?.est_unit_cost ?? it?.cost ?? 0);
+          const lineTotal = unitCost > 0 ? unitCost * (Number(qty) || 1) : 0;
+          const costText = lineTotal > 0
+            ? `₱${lineTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : '';
+          return `<div class="req-info-item-row"><span class="req-info-item-main"><strong>${escapeHtml(`${qty}${unit}`)}</strong> — ${escapeHtml(desc)}</span>${costText ? `<span class="req-info-item-cost">${escapeHtml(costText)}</span>` : ''}</div>`;
+        })
+        .join('')}</div>`
+    : '<strong class="lh-detail-val">No items listed</strong>';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'pipelineInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Requisition Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Requisition Information</span>
+        <h3>${escapeHtml(rfNo)}</h3>
+        <p>${escapeHtml(reqName)}${reqDate ? ` • ${escapeHtml(reqDate)}` : ''}</p>
+      </div>
+      <span class="status-badge ${badgeCls}">${escapeHtml(statusText)}</span>
+    </div>
+    <div class="lh-detail-grid">
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Requestor</span>
+        <strong class="lh-detail-val">${escapeHtml(reqName)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Date Submitted</span>
+        <strong class="lh-detail-val">${escapeHtml(reqDate)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Department</span>
+        <strong class="lh-detail-val">${escapeHtml(deptText)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Current Stage</span>
+        <strong class="lh-detail-val">${escapeHtml(stageText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Purpose</span>
+        <strong class="lh-detail-val">${escapeHtml(purposeText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Requested Items (${items.length})${totalFormatted ? ` • Est. Total ${escapeHtml(totalFormatted)}` : ''}</span>
+        ${itemsHtml}
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Latest Activity</span>
+        <strong class="lh-detail-val">${escapeHtml(latestTrailText)}</strong>
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <button type="button" id="reqInfoFmBtn" class="admin-modal-icon-btn tone-primary" aria-label="View FM-PUR-05 Form" title="View FM-PUR-05 Form">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+      </button>
+      <button type="button" id="reqInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Requisition" title="Delete Requisition">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" id="reqInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#reqInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#reqInfoFmBtn')?.addEventListener('click', () => {
+    closeModal();
+    openAdminFmModal(reqItem.id);
+  });
+  card.querySelector('#reqInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deletePipelineRequisition(reqItem);
+  });
+}
+
+function openPipelineHoldModal(reqItem) {
+  if (!reqItem) return;
+  document.getElementById('pipelineHoldModalBackdrop')?.remove();
+
+  const rfNo = reqItem.rf_control_no || `RF-${reqItem.id || ''}`;
+  const reqName = reqItem.requestor || 'Requestor';
+  const reqDate = reqItem.date || '';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'pipelineHoldModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Requisition Record Actions');
+  card.className = 'admin-decision-card tone-primary lh-hold-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Requisition Record</span>
+        <h3>${escapeHtml(rfNo)}</h3>
+        <p>${escapeHtml(reqName)}${reqDate ? ` • ${escapeHtml(reqDate)}` : ''}</p>
+      </div>
+      <button type="button" id="reqHoldCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="lh-hold-actions-row">
+      <button type="button" id="reqHoldViewBtn" class="lh-hold-action-tile tone-primary" aria-label="View all information" title="View all information">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </span>
+        <span class="lh-hold-tile-label">View Info</span>
+      </button>
+      <button type="button" id="reqHoldDeleteBtn" class="lh-hold-action-tile tone-danger" aria-label="Delete requisition" title="Delete requisition">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </span>
+        <span class="lh-hold-tile-label">Delete</span>
+      </button>
+      <button type="button" id="reqHoldSelectAllBtn" class="lh-hold-action-tile tone-select" aria-label="Select All" title="Select All">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_ALL_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select All</span>
+      </button>
+      <button type="button" id="reqHoldSelectOthersBtn" class="lh-hold-action-tile tone-multi" aria-label="Select Others" title="Select Others">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_OTHERS_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select Others</span>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#reqHoldCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#reqHoldViewBtn')?.addEventListener('click', () => {
+    closeModal();
+    openPipelineInfoModal(reqItem);
+  });
+  card.querySelector('#reqHoldDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deletePipelineRequisition(reqItem);
+  });
+  card.querySelector('#reqHoldSelectAllBtn')?.addEventListener('click', () => {
+    closeModal();
+    reqSelectMode = true;
+    selectedReqKeys.clear();
+    (Array.isArray(renderedPipelineRequisitions) ? renderedPipelineRequisitions : []).forEach((it) => {
+      const k = getPipelineRowKey(it);
+      if (k) selectedReqKeys.add(k);
+    });
+    renderAdminPipeline();
+  });
+  card.querySelector('#reqHoldSelectOthersBtn')?.addEventListener('click', () => {
+    closeModal();
+    reqSelectMode = true;
+    const heldKey = getPipelineRowKey(reqItem);
+    if (heldKey) selectedReqKeys.add(heldKey);
+    renderAdminPipeline();
+  });
+}
+
+function bindPipelineHoldGestures() {
+  if (!adminPipelineBody || adminPipelineBody.dataset.holdBound === '1') return;
+  adminPipelineBody.dataset.holdBound = '1';
+
+  let holdTimer = null;
+  let activeRow = null;
+  let startX = 0;
+  let startY = 0;
+  let triggeredByHold = false;
+
+  const clearHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (activeRow) {
+      activeRow.classList.remove('is-holding');
+      activeRow = null;
+    }
+  };
+
+  adminPipelineBody.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.target.closest('button, a, input, select, [data-admin-open-fm-id]')) return;
+    const row = e.target.closest('tr[data-req-row-index]');
+    if (!row) return;
+    clearHold();
+    triggeredByHold = false;
+    activeRow = row;
+    startX = e.clientX || 0;
+    startY = e.clientY || 0;
+    row.classList.add('is-holding');
+
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      const idx = Number(row.getAttribute('data-req-row-index'));
+      const item = Number.isInteger(idx) ? renderedPipelineRequisitions[idx] : null;
+      row.classList.remove('is-holding');
+      activeRow = null;
+      if (!item) return;
+      triggeredByHold = true;
+      suppressNextPipelineClick = true;
+      setTimeout(() => {
+        suppressNextPipelineClick = false;
+      }, 500);
+      try {
+        navigator.vibrate?.(18);
+      } catch (_v) {
+        // ignore vibration unsupported
+      }
+      openPipelineHoldModal(item);
+    }, 420);
+  });
+
+  adminPipelineBody.addEventListener('pointermove', (e) => {
+    if (!holdTimer) return;
+    const dx = Math.abs((e.clientX || 0) - startX);
+    const dy = Math.abs((e.clientY || 0) - startY);
+    if (dx > 10 || dy > 10) {
+      clearHold();
+    }
+  });
+
+  adminPipelineBody.addEventListener('pointerup', clearHold);
+  adminPipelineBody.addEventListener('pointercancel', clearHold);
+  adminPipelineBody.addEventListener('pointerleave', clearHold);
+
+  adminPipelineBody.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('button, a, input, select, [data-admin-open-fm-id]')) return;
+    const row = e.target.closest('tr[data-req-row-index]');
+    if (!row) return;
+    e.preventDefault();
+    if (triggeredByHold) {
+      triggeredByHold = false;
+      return;
+    }
+    clearHold();
+    const idx = Number(row.getAttribute('data-req-row-index'));
+    const item = Number.isInteger(idx) ? renderedPipelineRequisitions[idx] : null;
+    if (item) openPipelineHoldModal(item);
+  });
+}
+
+bindPipelineHoldGestures();
 
 function getRequisitionRoleSignals(r) {
   const signals = [r.current_stage || ''];
@@ -1555,11 +2624,15 @@ function renderAdminPipeline() {
   });
 
   if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+    renderedPipelineRequisitions = [];
+    updatePipelineBulkBar();
     adminPipelineBody.innerHTML = Store.buildSkeletonRowsHtml(5, 4);
     return;
   }
 
   if (!filteredReqs.length) {
+    renderedPipelineRequisitions = [];
+    updatePipelineBulkBar();
     adminPipelineBody.innerHTML = Store.buildFriendlyEmptyRowHtml
       ? Store.buildFriendlyEmptyRowHtml({
           colSpan: 5,
@@ -1573,17 +2646,24 @@ function renderAdminPipeline() {
     return;
   }
 
+  renderedPipelineRequisitions = filteredReqs;
   adminPipelineBody.innerHTML = filteredReqs
-    .map((r) => {
+    .map((r, idx) => {
       const badgeClass =
         r.status === 'Approved' || r.status === 'Completed'
           ? 'status-active'
           : r.status === 'Returned' || r.status === 'Disapproved' || r.status === 'Cancelled'
             ? 'status-deactivated'
             : 'status-pending';
+      const rowKey = getPipelineRowKey(r);
+      const isSelected = reqSelectMode && rowKey && selectedReqKeys.has(rowKey);
+      const ctrlHtml = `<div><strong>${escapeHtml(r.rf_control_no)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(r.date)}</small></div>`;
+      const firstCellHtml = reqSelectMode
+        ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${ctrlHtml}</div>`
+        : `<strong>${escapeHtml(r.rf_control_no)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(r.date)}</small>`;
       return `
-        <tr>
-          <td><strong>${escapeHtml(r.rf_control_no)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(r.date)}</small></td>
+        <tr class="login-history-hold-row${isSelected ? ' is-selected' : ''}" data-req-row-index="${idx}" title="${reqSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+          <td>${firstCellHtml}</td>
           <td class="user-meta"><strong>${escapeHtml(r.requestor)}</strong><small>${escapeHtml(formatAdminDisplayDepartment(r.department))}</small></td>
           <td>${escapeHtml(r.purpose)}</td>
           <td>${escapeHtml(formatAdminDisplayRole(r.current_stage))}</td>
@@ -1596,6 +2676,7 @@ function renderAdminPipeline() {
         </tr>`;
     })
     .join('');
+  updatePipelineBulkBar();
 
   if (adminActiveFmReqId && adminFmFormModal && !adminFmFormModal.classList.contains('hidden')) {
     openAdminFmModal(adminActiveFmReqId);
@@ -1617,29 +2698,61 @@ function openAdminFmModal(reqId) {
 }
 
 adminPipelineBody?.addEventListener('click', (e) => {
+  if (suppressNextPipelineClick) {
+    suppressNextPipelineClick = false;
+    return;
+  }
   const btn = e.target.closest('[data-admin-open-fm-id]');
-  if (!btn) return;
-  const rawId = btn.dataset.adminOpenFmId;
-  const numId = Number(rawId);
-  openAdminFmModal(Number.isFinite(numId) && String(numId) === String(rawId) ? numId : rawId);
+  if (btn) {
+    const rawId = btn.dataset.adminOpenFmId;
+    const numId = Number(rawId);
+    openAdminFmModal(Number.isFinite(numId) && String(numId) === String(rawId) ? numId : rawId);
+    return;
+  }
+  if (!reqSelectMode) return;
+  const row = e.target.closest('tr[data-req-row-index]');
+  if (!row) return;
+  const idx = Number(row.getAttribute('data-req-row-index'));
+  const item = Number.isInteger(idx) ? renderedPipelineRequisitions[idx] : null;
+  const key = getPipelineRowKey(item);
+  if (!key) return;
+  if (selectedReqKeys.has(key)) selectedReqKeys.delete(key);
+  else selectedReqKeys.add(key);
+  row.classList.toggle('is-selected', selectedReqKeys.has(key));
+  const box = row.querySelector('.row-select-check');
+  if (box) box.innerHTML = selectedReqKeys.has(key) ? CHECKMARK_MINI_SVG : '';
+  updatePipelineBulkBar();
 });
 
 adminCloseFmModalBtn?.addEventListener('click', () => {
+  document.body.classList.remove('printing-fm-modal');
   adminFmFormModal?.classList.add('hidden');
   adminActiveFmReqId = null;
 });
 
 adminFmFormModal?.addEventListener('click', (e) => {
   if (e.target === adminFmFormModal) {
+    document.body.classList.remove('printing-fm-modal');
     adminFmFormModal.classList.add('hidden');
     adminActiveFmReqId = null;
   }
 });
 
-adminPrintFmBtn?.addEventListener('click', () => window.print());
+adminPrintFmBtn?.addEventListener('click', () => {
+  document.body.classList.add('printing-fm-modal');
+  window.addEventListener(
+    'afterprint',
+    () => {
+      document.body.classList.remove('printing-fm-modal');
+    },
+    { once: true }
+  );
+  window.print();
+});
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && adminFmFormModal && !adminFmFormModal.classList.contains('hidden')) {
+    document.body.classList.remove('printing-fm-modal');
     adminFmFormModal.classList.add('hidden');
     adminActiveFmReqId = null;
   }
@@ -1674,6 +2787,15 @@ function switchAdminView(viewKey) {
   Object.entries(ADMIN_VIEWS).forEach(([key, section]) => {
     section?.classList.toggle('hidden', key !== resolvedView);
   });
+
+  if (resolvedView !== 'requisitions' && reqSelectMode) {
+    reqSelectMode = false;
+    selectedReqKeys.clear();
+  }
+  if (resolvedView !== 'history' && lhSelectMode) {
+    lhSelectMode = false;
+    selectedLhKeys.clear();
+  }
 
   if (resolvedView === 'requisitions') {
     renderAdminPipeline();
@@ -1968,6 +3090,7 @@ function syncPendingCloudSigReviews() {
     if (!sigUrl) return;
     const pEmail = String(p.email || '').trim().toLowerCase();
     const matchedU = findMatchedUser({ uid: p.uid, email: pEmail, name: p.fullName });
+    if (usersArr.length > 0 && !matchedU) return;
     const resolvedUid = p.uid || matchedU?.uid || '';
     const resolvedEmail = pEmail || String(matchedU?.email || '').trim().toLowerCase();
     const roleKey = p.roleKey || p.key || p.role || matchedU?.role || 'Staff';
@@ -2110,7 +3233,8 @@ window.addEventListener('leyeco:users-live-changed', () => {
 
 window.addEventListener('leyeco:login-history-live-changed', (ev) => {
   const incomingList = Array.isArray(ev?.detail?.history) ? ev.detail.history : [];
-  if (!incomingList.length) return;
+  const isAuthoritativeFirestore = ev?.detail?.source === 'firestore';
+  if (!isAuthoritativeFirestore && !incomingList.length) return;
   const merged = [];
   const seen = new Set();
   const pushUnique = (lh) => {
@@ -2121,7 +3245,9 @@ window.addEventListener('leyeco:login-history-live-changed', (ev) => {
     merged.push(lh);
   };
   incomingList.forEach(pushUnique);
-  (Array.isArray(allLoginHistory) ? allLoginHistory : []).forEach(pushUnique);
+  if (!isAuthoritativeFirestore) {
+    (Array.isArray(allLoginHistory) ? allLoginHistory : []).forEach(pushUnique);
+  }
   merged.sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
   allLoginHistory = merged.slice(0, 300);
   renderLoginHistory();

@@ -22,6 +22,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
   getDoc,
   getDocFromServer,
@@ -217,12 +218,26 @@ function isApproverRoleName(roleVal) {
     'Canvassing',
     'Canvasser',
     'BAC Member',
+    'BAC Member 2',
     'BAC Vice-Chairperson',
     'BAC Vice -Chairperson',
     'BAC Chairperson',
     'BAC Secretary',
     'Admin',
   ].includes(r);
+}
+
+async function getDocFresh(docRef) {
+  try {
+    return await getDocFromServer(docRef);
+  } catch (err) {
+    const msg = String(err?.message || '').toLowerCase();
+    const code = String(err?.code || '').toLowerCase();
+    if (code === 'unavailable' || msg.includes('offline') || msg.includes('network')) {
+      return await getDoc(docRef);
+    }
+    throw err;
+  }
 }
 
 function normalizeStage(stage) {
@@ -282,13 +297,23 @@ function handleFirestoreError(error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+async function testConnection(retried = false) {
   if (!db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    const msg = error instanceof Error ? error.message : String(error || '');
+    const code = String(error?.code || '').toLowerCase();
+    if (msg.includes('the client is offline') || code === 'unavailable') {
+      if (!retried && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+        setTimeout(() => {
+          testConnection(true);
+        }, 1500);
+        return;
+      }
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
 }
@@ -306,9 +331,14 @@ async function initFirebaseSdk() {
 
   app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
-  db = firebaseConfig.firestoreDatabaseId
-    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-    : getFirestore(app);
+  const targetDbId = firebaseConfig.firestoreDatabaseId || undefined;
+  try {
+    db = targetDbId
+      ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, targetDbId)
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  } catch (_initErr) {
+    db = targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
+  }
 
   // Startup connectivity probe
   testConnection();
@@ -375,13 +405,13 @@ function mapUserDocToAppUser(data) {
   return {
     id: Number(data.numericId) || Date.now(),
     uid: data.uid,
-    full_name: data.fullName,
-    email: data.email,
-    department: data.department,
-    gender: data.gender || 'male',
-    role: data.role || '',
-    secondary_role: data.secondaryRole || '',
-    status: data.status || 'pending',
+    full_name: String(data.fullName || '').trim(),
+    email: String(data.email || '').trim().toLowerCase(),
+    department: String(data.department || '').trim(),
+    gender: String(data.gender || '').trim().toLowerCase() === 'female' ? 'female' : 'male',
+    role: String(data.role || '').trim(),
+    secondary_role: String(data.secondaryRole || '').trim(),
+    status: String(data.status || 'pending').trim().toLowerCase(),
     avatarDataUrl: data.avatarUrl || null,
     avatar_url: data.avatarUrl || null,
     created_at: formatTs(data.createdAt, ''),
@@ -460,10 +490,12 @@ function mapNotificationDocToApp(data) {
   };
 }
 
-function mapLoginHistoryDocToApp(data) {
+function mapLoginHistoryDocToApp(data, docId = '') {
+  const safeDocId = String(docId || data.eventId || '').trim();
   return {
     id: Number(data.numericId) || Date.now(),
-    eventId: data.eventId || '',
+    docId: safeDocId,
+    eventId: String(data.eventId || safeDocId || '').trim(),
     uid: data.ownerUid || '',
     full_name: data.fullName || data.email || 'Staff User',
     email: String(data.email || '').trim().toLowerCase(),
@@ -606,7 +638,7 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
   const userPath = `users/${uid}`;
   let userSnap = null;
   try {
-    userSnap = await getDoc(doc(db, 'users', uid));
+    userSnap = await getDocFresh(doc(db, 'users', uid));
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, userPath);
     return { ok: false, error: 'Unable to load your account profile from Firebase Firestore.' };
@@ -623,7 +655,7 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
   }
 
   const data = userSnap.data() || {};
-  const statusLower = String(data.status || '').toLowerCase();
+  const statusLower = String(data.status || '').trim().toLowerCase();
   if (statusLower === 'pending' || statusLower === 'deactivated' || (statusLower === 'active' && !String(data.role || '').trim())) {
     await signOutFirebase();
     return {
@@ -804,7 +836,7 @@ async function finalizeGoogleSignIn(fbUser) {
 
   let userSnap = null;
   try {
-    userSnap = await getDoc(doc(db, 'users', uid));
+    userSnap = await getDocFresh(doc(db, 'users', uid));
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, userPath);
   }
@@ -967,8 +999,10 @@ async function finalizeGoogleSignIn(fbUser) {
     };
   }
 
-  const data = userSnap.data();
-  if (data.status !== 'active' || !String(data.role || '').trim()) {
+  const data = userSnap.data() || {};
+  const userStatusLower = String(data.status || '').trim().toLowerCase();
+  const userRoleTrimmed = String(data.role || '').trim();
+  if (userStatusLower !== 'active' || !userRoleTrimmed) {
     try {
       const idToken = await fbUser.getIdToken();
       if (idToken) {
@@ -979,7 +1013,7 @@ async function finalizeGoogleSignIn(fbUser) {
           body: JSON.stringify({ idToken }),
         });
         const srvData = await srvResp.json().catch(() => null);
-        if (srvResp.ok && srvData?.sessionIssued && srvData.user?.status === 'active' && srvData.user?.role) {
+        if (srvResp.ok && srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active' && srvData.user?.role) {
           const serverAppUser = Object.assign({}, mapUserDocToAppUser(data), srvData.user, {
             uid,
             provider: 'Google',
@@ -1002,7 +1036,7 @@ async function finalizeGoogleSignIn(fbUser) {
     } catch (_err) {
       // ignore fallback check errors
     }
-    if (data.status === 'pending' || data.status === 'deactivated' || (data.status === 'active' && !String(data.role || '').trim())) {
+    if (userStatusLower === 'pending' || userStatusLower === 'deactivated' || (userStatusLower === 'active' && !userRoleTrimmed)) {
       await signOutFirebase();
       return {
         ok: false,
@@ -1010,13 +1044,13 @@ async function finalizeGoogleSignIn(fbUser) {
         email,
         fullName: String(data.fullName || fbUser.displayName || '').trim(),
         department: String(data.department || '').trim(),
-        role: String(data.role || '').trim(),
+        role: userRoleTrimmed,
         secondaryRole: String(data.secondaryRole || '').trim(),
-        status: data.status === 'deactivated' ? 'Deactivated' : 'Pending Approval',
+        status: userStatusLower === 'deactivated' ? 'Deactivated' : 'Pending Approval',
         error: 'Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.',
       };
     }
-    if (data.status === 'rejected') {
+    if (userStatusLower === 'rejected') {
       await signOutFirebase();
       return {
         ok: false,
@@ -1090,7 +1124,7 @@ async function verifyGoogleForRegistration() {
   const uid = fbUser.uid;
   const email = fbUser.email.trim().toLowerCase();
   try {
-    const userSnap = await getDoc(doc(db, 'users', uid));
+    const userSnap = await getDocFresh(doc(db, 'users', uid));
     if (userSnap.exists()) {
       const existing = userSnap.data() || {};
       const st = String(existing.status || '').toLowerCase();
@@ -1231,12 +1265,14 @@ async function registerCloudPendingUser(profile = {}) {
       // Proceed to authoritative Firestore transaction lock
     }
 
+    const recoveryToken = String(profile.admin_recreate_token || '').trim();
     const bootstrapRef = doc(db, 'system', 'admin_bootstrap');
     const legacyStatusRef = doc(db, 'system_meta', 'admin_status');
     const adminRef = doc(db, 'admins', uid);
     const userRef = doc(db, 'users', uid);
 
     try {
+      const candidateHash = recoveryToken ? await sha256HexBrowser(recoveryToken) : '';
       await runTransaction(db, async (tx) => {
         const [bootstrapSnap, legacySnap, existingUserSnap] = await Promise.all([
           tx.get(bootstrapRef),
@@ -1244,11 +1280,21 @@ async function registerCloudPendingUser(profile = {}) {
           tx.get(userRef),
         ]);
 
+        const bsData = bootstrapSnap.exists() ? bootstrapSnap.data() || {} : null;
+        const isRecoveryState = Boolean(bsData && bsData.adminExists === false && bsData.recoveryRequired === true);
+
         if (
-          (bootstrapSnap.exists() && bootstrapSnap.data()?.adminExists === true) ||
-          (legacySnap.exists() && legacySnap.data()?.adminExists === true)
+          (bsData && bsData.adminExists === true) ||
+          (!isRecoveryState && legacySnap.exists() && legacySnap.data()?.adminExists === true)
         ) {
           throw new Error('ADMIN_ALREADY_EXISTS');
+        }
+
+        if (isRecoveryState) {
+          const expectedHash = String(bsData.recoveryTokenHash || '').trim().toLowerCase();
+          if (!candidateHash || !expectedHash || candidateHash !== expectedHash) {
+            throw new Error('ADMIN_DEVICE_LOCKED');
+          }
         }
 
         if (existingUserSnap.exists()) {
@@ -1257,12 +1303,25 @@ async function registerCloudPendingUser(profile = {}) {
           if (exSt === 'pending' || exSt === 'deactivated') throw new Error('USER_ALREADY_PENDING');
         }
 
-        tx.set(bootstrapRef, {
-          adminExists: true,
-          claimedByUid: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        if (isRecoveryState) {
+          tx.update(bootstrapRef, {
+            adminExists: true,
+            claimedByUid: uid,
+            recoveryRequired: false,
+            recoveryTokenHash: '',
+            recoveryProof: recoveryToken,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          tx.set(bootstrapRef, {
+            adminExists: true,
+            claimedByUid: uid,
+            recoveryRequired: false,
+            recoveryTokenHash: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
 
         tx.set(adminRef, {
           uid,
@@ -1289,6 +1348,15 @@ async function registerCloudPendingUser(profile = {}) {
     } catch (err) {
       const msg = String(err?.message || '');
       const code = String(err?.code || '');
+      if (msg === 'ADMIN_DEVICE_LOCKED') {
+        await signOutFirebase();
+        return {
+          ok: false,
+          adminDeviceLocked: true,
+          recoveryRequired: true,
+          error: 'Admin role creation is locked to the original device used when the previous Admin account was deleted.',
+        };
+      }
       if (msg === 'ADMIN_ALREADY_EXISTS' || code === 'permission-denied' || code === 'failed-precondition') {
         await signOutFirebase();
         return {
@@ -1356,6 +1424,7 @@ async function registerCloudPendingUser(profile = {}) {
             role: 'Admin',
             secondary_role: '',
             isBootstrapAdmin: true,
+            admin_recreate_token: recoveryToken,
           }),
         });
       }
@@ -1367,6 +1436,7 @@ async function registerCloudPendingUser(profile = {}) {
     return {
       ok: true,
       adminCreated: true,
+      consumeRecoveryToken: true,
       hasDatabaseAdmin: true,
       uid,
       user_id: numericId,
@@ -1533,7 +1603,7 @@ async function fetchCurrentUserProfile() {
   const uid = auth.currentUser.uid;
   const path = `users/${uid}`;
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
+    const snap = await getDocFresh(doc(db, 'users', uid));
     if (!snap.exists()) return null;
     return mapUserDocToAppUser(snap.data());
   } catch (err) {
@@ -1644,7 +1714,241 @@ async function updateOwnProfile(patch) {
   return false;
 }
 
-async function deleteOwnUser() {
+async function cascadeDeleteUserRecords(uid, opts = {}) {
+  const isAdminAction = Boolean(opts.isAdminAction);
+  let cleanEmail = String(opts.email || '').trim().toLowerCase();
+  let cleanFullName = String(opts.fullName || '').trim().toLowerCase();
+
+  try {
+    const userSnap = await getDoc(doc(db, 'users', uid));
+    if (userSnap.exists()) {
+      const data = userSnap.data() || {};
+      if (!cleanEmail && data.email) cleanEmail = String(data.email).trim().toLowerCase();
+      if (!cleanFullName && data.fullName) cleanFullName = String(data.fullName).trim().toLowerCase();
+    }
+  } catch (_e) {
+    // Ignore if users/{uid} does not exist or cannot be read
+  }
+
+  if (isAdminAction && (!cleanEmail || !cleanFullName)) {
+    try {
+      const sigSnap = await getDoc(doc(db, 'user_signatures', uid));
+      if (sigSnap.exists()) {
+        const data = sigSnap.data() || {};
+        if (!cleanEmail && data.email) cleanEmail = String(data.email).trim().toLowerCase();
+        if (!cleanFullName && data.fullName) cleanFullName = String(data.fullName).trim().toLowerCase();
+      }
+    } catch (_e) {
+      // Ignore if user_signatures/{uid} does not exist
+    }
+  }
+
+  const deleteByQuery = async (buildQuery, filterFn = null) => {
+    for (let round = 0; round < 10; round++) {
+      try {
+        const snap = await getDocs(buildQuery());
+        if (snap.empty) break;
+        const targets = filterFn ? snap.docs.filter(filterFn) : snap.docs;
+        if (targets.length) {
+          await Promise.allSettled(targets.map((d) => deleteDoc(d.ref)));
+        }
+        if (snap.size < 100 || !targets.length) break;
+      } catch (_err) {
+        break;
+      }
+    }
+  };
+
+  // 1. Saved requisition drafts
+  await deleteByQuery(() =>
+    query(collection(db, 'drafts'), where('ownerUid', '==', uid), limit(100))
+  );
+
+  // 2. Direct & authored notifications
+  await deleteByQuery(() =>
+    query(collection(db, 'notifications'), where('targetUid', '==', uid), limit(100))
+  );
+  await deleteByQuery(() =>
+    query(collection(db, 'notifications'), where('createdByUid', '==', uid), limit(100))
+  );
+  if (isAdminAction && cleanEmail) {
+    await deleteByQuery(() =>
+      query(collection(db, 'notifications'), where('ref', '==', cleanEmail), limit(100))
+    );
+  }
+
+  // 3. Signature change requests
+  await deleteByQuery(() =>
+    query(collection(db, 'signature_change_requests'), where('ownerUid', '==', uid), limit(100))
+  );
+
+  // 4. Signature history
+  await deleteByQuery(() =>
+    query(collection(db, 'signature_history'), where('ownerUid', '==', uid), limit(100))
+  );
+  if (isAdminAction && cleanFullName) {
+    let adminOwnNameLower = String(auth.currentUser?.displayName || '').trim().toLowerCase();
+    if (auth.currentUser?.uid) {
+      try {
+        const adminSnap = await getDoc(doc(db, 'users', auth.currentUser.uid));
+        if (adminSnap.exists() && adminSnap.data()?.fullName) {
+          adminOwnNameLower = String(adminSnap.data().fullName).trim().toLowerCase();
+        }
+      } catch (_e) {
+        // ignore
+      }
+    }
+    const existingUsersCache = new Map();
+    const checkUserExists = async (checkUid) => {
+      if (!checkUid) return false;
+      if (existingUsersCache.has(checkUid)) return existingUsersCache.get(checkUid);
+      try {
+        const s = await getDoc(doc(db, 'users', checkUid));
+        const ex = s.exists();
+        existingUsersCache.set(checkUid, ex);
+        return ex;
+      } catch (_e) {
+        return true;
+      }
+    };
+    try {
+      const shSnap = await getDocs(
+        query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(150))
+      );
+      const toDelete = [];
+      for (const d of shSnap.docs) {
+        const data = d.data() || {};
+        const dOwnerUid = String(data.ownerUid || '').trim();
+        const dName = String(data.approverName || '').trim().toLowerCase();
+        if (dOwnerUid === uid) {
+          toDelete.push(d.ref);
+        } else if (dName && dName === cleanFullName) {
+          const isOrphanedFromAdminFallback =
+            !dOwnerUid ||
+            (auth.currentUser?.uid && dOwnerUid === auth.currentUser.uid && cleanFullName !== adminOwnNameLower) ||
+            !(await checkUserExists(dOwnerUid));
+          if (isOrphanedFromAdminFallback) {
+            toDelete.push(d.ref);
+          }
+        }
+      }
+      if (toDelete.length) {
+        await Promise.allSettled(toDelete.map((ref) => deleteDoc(ref)));
+      }
+    } catch (_e) {
+      // ignore
+    }
+  }
+
+  // 5. Login history
+  await deleteByQuery(() =>
+    query(collection(db, 'login_history'), where('ownerUid', '==', uid), limit(100))
+  );
+  if (isAdminAction) {
+    if (cleanEmail) {
+      await deleteByQuery(() =>
+        query(collection(db, 'login_history'), where('email', '==', cleanEmail), limit(100))
+      );
+    }
+    try {
+      const lhSnap = await getDocs(
+        query(collection(db, 'login_history'), orderBy('numericId', 'desc'), limit(150))
+      );
+      const matchingLh = lhSnap.docs.filter((d) => {
+        const data = d.data() || {};
+        const dUid = String(data.ownerUid || '').trim();
+        const dEmail = String(data.email || '').trim().toLowerCase();
+        const dName = String(data.fullName || '').trim().toLowerCase();
+        return (
+          (dUid && dUid === uid) ||
+          (cleanEmail && dEmail === cleanEmail) ||
+          (!dUid && cleanFullName && dName === cleanFullName)
+        );
+      });
+      if (matchingLh.length) {
+        await Promise.allSettled(matchingLh.map((d) => deleteDoc(d.ref)));
+      }
+    } catch (_e) {
+      // ignore
+    }
+  }
+
+  // 6. Requisitions (collect deleted IDs/reqNos so linked POs/AOCs are also cleaned up)
+  const deletedReqIds = new Set();
+  const deletedReqNos = new Set();
+  for (let round = 0; round < 10; round++) {
+    try {
+      const reqSnap = await getDocs(
+        query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(100))
+      );
+      if (reqSnap.empty) break;
+      reqSnap.docs.forEach((d) => {
+        const data = d.data() || {};
+        if (data.numericId !== undefined && data.numericId !== null) deletedReqIds.add(String(data.numericId));
+        if (data.reqNo) deletedReqNos.add(String(data.reqNo));
+      });
+      await Promise.allSettled(reqSnap.docs.map((d) => deleteDoc(d.ref)));
+      if (reqSnap.size < 100) break;
+    } catch (_e) {
+      break;
+    }
+  }
+
+  // 7. Purchase Orders & Canvassing tied to this user / their requisitions
+  await deleteByQuery(() =>
+    query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(100))
+  );
+  await deleteByQuery(
+    () => query(collection(db, 'purchase_orders'), where('ownerUid', '==', uid), limit(100)),
+    (d) => {
+      const data = d.data() || {};
+      const rUid = String(data.reqOwnerUid || '').trim();
+      return (
+        rUid === uid ||
+        rUid === '' ||
+        (isAdminAction &&
+          (deletedReqIds.has(String(data.reqId || '')) || deletedReqNos.has(String(data.reqNo || ''))))
+      );
+    }
+  );
+
+  // 8. BAC Abstracts / AOC tied to this user / their requisitions
+  await deleteByQuery(() =>
+    query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(100))
+  );
+  await deleteByQuery(
+    () => query(collection(db, 'bac_abstracts'), where('ownerUid', '==', uid), limit(100)),
+    (d) => {
+      const data = d.data() || {};
+      const rUid = String(data.reqOwnerUid || '').trim();
+      return (
+        rUid === uid ||
+        rUid === '' ||
+        (isAdminAction &&
+          (deletedReqIds.has(String(data.reqId || '')) || deletedReqNos.has(String(data.reqNo || ''))))
+      );
+    }
+  );
+
+  // 9. Approver profile registry slot if held by this user
+  if (cleanFullName) {
+    try {
+      const profSnap = await getDocs(
+        query(collection(db, 'approver_profiles'), where('roleKey', 'in', APPROVER_ROLE_KEYS), limit(20))
+      );
+      const matchingProfs = profSnap.docs.filter(
+        (d) => String(d.data()?.fullName || '').trim().toLowerCase() === cleanFullName
+      );
+      if (matchingProfs.length) {
+        await Promise.allSettled(matchingProfs.map((d) => deleteDoc(d.ref)));
+      }
+    } catch (_e) {
+      // ignore
+    }
+  }
+}
+
+async function deleteOwnUser(options = {}) {
   await readyPromise;
   if (!isSignedInVerified() || !auth?.currentUser) {
     return { ok: false, deletedFirestore: false, deletedAuth: false };
@@ -1655,7 +1959,57 @@ async function deleteOwnUser() {
   let deletedFirestore = false;
   let deletedAuth = false;
 
-  // 1. Delete primary user profile document in Firestore
+  // 1. Cascade-delete all user-owned collections BEFORE removing users/{uid} (while isActiveStaff() holds)
+  await cascadeDeleteUserRecords(uid, {
+    isAdminAction: Boolean(options?.isAdmin),
+    email: fbUser.email || '',
+    fullName: fbUser.displayName || '',
+  });
+
+  // 1b. If an Admin deletes their own account, release bootstrap lock with this device's SHA-256 recovery hash
+  const recoveryTokenHash = String(options?.recoveryTokenHash || '').trim().toLowerCase();
+  if (options?.isAdmin && /^[0-9a-f]{64}$/.test(recoveryTokenHash)) {
+    try {
+      const bootstrapRef = doc(db, 'system', 'admin_bootstrap');
+      const bsSnap = await getDocFromServer(bootstrapRef).catch(() => null);
+      if (bsSnap && bsSnap.exists()) {
+        await updateDoc(bootstrapRef, {
+          adminExists: false,
+          claimedByUid: 'released',
+          recoveryRequired: true,
+          recoveryTokenHash,
+          recoveryProof: '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(bootstrapRef, {
+          adminExists: false,
+          claimedByUid: 'released',
+          recoveryRequired: true,
+          recoveryTokenHash,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (bsErr) {
+      console.warn('Unable to release system/admin_bootstrap for device recovery:', bsErr?.message || bsErr);
+    }
+    try {
+      await setDoc(doc(db, 'system_meta', 'admin_status'), {
+        adminExists: false,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (_err) {
+      // Ignore if admin_status cannot be updated
+    }
+    try {
+      await deleteDoc(doc(db, 'admins', uid));
+    } catch (_err) {
+      // Ignore if admins/{uid} already absent
+    }
+  }
+
+  // 2. Delete primary user profile document in Firestore
   try {
     await deleteDoc(doc(db, 'users', uid));
     deletedFirestore = true;
@@ -1663,26 +2017,11 @@ async function deleteOwnUser() {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 
-  // 2. Delete user's registered official signature document (now permitted once users/{uid} is deleted)
+  // 3. Delete user's registered official signature document (now permitted once users/{uid} is deleted)
   try {
     await deleteDoc(doc(db, 'user_signatures', uid));
   } catch (err) {
     // Ignore if user never registered a personal signature document
-  }
-
-  // 3. Delete direct notifications addressed to this user (bounded query)
-  try {
-    const notifQ = query(
-      collection(db, 'notifications'),
-      where('targetUid', '==', uid),
-      limit(50)
-    );
-    const snap = await getDocs(notifQ);
-    if (!snap.empty) {
-      await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)));
-    }
-  } catch (err) {
-    // Non-fatal cleanup
   }
 
   // 4. Delete the Firebase Authentication account itself (re-authenticating if session is older)
@@ -1814,7 +2153,7 @@ function sanitizeApprovalHistory(hist) {
   }));
 }
 
-async function saveRequisition(req, mode = 'create') {
+async function saveRequisition(req, mode = 'create', opts = {}) {
   await readyPromise;
   if (!isSignedInVerified() || !req) return false;
   const numericId = Number(req.id) || Date.now();
@@ -1845,6 +2184,124 @@ async function saveRequisition(req, mode = 'create') {
       return true;
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  } else if (mode === 'approve' || mode === 'disapprove') {
+    const reqRef = doc(db, 'requisitions', reqId);
+    const expectedStage = opts?.expectedStage ? normalizeStage(opts.expectedStage) : '';
+    const slotKey = opts?.slotKey ? String(opts.slotKey).trim() : '';
+    const updateItems = opts?.updateItems === true || expectedStage === 'Warehouse Section Head';
+
+    try {
+      const txResult = await runTransaction(db, async (tx) => {
+        const existingSnap = await tx.get(reqRef);
+        if (!existingSnap.exists()) {
+          const isBootstrap = auth.currentUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+          if (!isBootstrap) return false;
+          const createPayload = {
+            reqId,
+            numericId,
+            rfControlNo: capStr(req.rf_control_no, 40, `RF-${numericId}`),
+            date: capStr(req.date, 40, displayNow().slice(0, 12)),
+            department: capStr(req.department, 120, 'Engineering'),
+            requestor: capStr(req.requestor, 120, 'Staff'),
+            ownerUid: req.ownerUid || auth.currentUser.uid,
+            purpose: capStr(req.purpose, 1000, 'Requisition request'),
+            currentStage: normalizeStage(req.current_stage),
+            status: normalizeStatus(req.status),
+            submittedByRole: safeStr(req.submitted_by_role || '', 60),
+            items: sanitizeItems(req.items),
+            signatories: sanitizeSignatories(req.signatories),
+            approvalHistory: sanitizeApprovalHistory(req.approval_history),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          tx.set(reqRef, createPayload);
+          return true;
+        }
+
+        const live = existingSnap.data() || {};
+        const liveStatus = normalizeStatus(live.status);
+        const liveStage = normalizeStage(live.currentStage);
+        const liveRfNo = live.rfControlNo || req.rf_control_no || reqId;
+
+        if (liveStatus !== 'Pending Approval') {
+          const conflictErr = new Error(
+            `First-to-Sign Wins: ${liveRfNo} is already ${liveStatus} (${liveStage}). Refreshing your view.`
+          );
+          conflictErr.isStageConflict = true;
+          conflictErr.latestReq = mapRequisitionDocToApp(live);
+          throw conflictErr;
+        }
+
+        if (expectedStage && liveStage !== expectedStage) {
+          const priorActorName = String(
+            (slotKey && live.signatories?.[slotKey]?.name) || ''
+          ).trim();
+          const conflictMsg = priorActorName
+            ? `First-to-Sign Wins: ${liveRfNo} was already acted on by ${priorActorName} and moved to ${liveStage}. Refreshing your view.`
+            : `First-to-Sign Wins: ${liveRfNo} is already at ${liveStage}. Refreshing your view.`;
+          const conflictErr = new Error(conflictMsg);
+          conflictErr.isStageConflict = true;
+          conflictErr.latestReq = mapRequisitionDocToApp(live);
+          throw conflictErr;
+        }
+
+        const liveSlot = slotKey ? live.signatories?.[slotKey] : null;
+        if (
+          mode === 'approve' &&
+          liveSlot &&
+          liveSlot.status === 'signed' &&
+          liveSlot.signature_data_url
+        ) {
+          const priorActorName = String(liveSlot.name || 'another approver').trim();
+          const conflictErr = new Error(
+            `First-to-Sign Wins: ${liveRfNo} was already signed by ${priorActorName}. Refreshing your view.`
+          );
+          conflictErr.isStageConflict = true;
+          conflictErr.latestReq = mapRequisitionDocToApp(live);
+          throw conflictErr;
+        }
+
+        const incomingSigs = sanitizeSignatories(req.signatories);
+        const mergedSigs = sanitizeSignatories(live.signatories);
+        if (slotKey && incomingSigs[slotKey]) {
+          mergedSigs[slotKey] = incomingSigs[slotKey];
+        } else if (!slotKey) {
+          Object.assign(mergedSigs, incomingSigs);
+        }
+        if (mode === 'approve' && expectedStage === 'Warehouse Section Head') {
+          ['budget_approved', 'checked_by', 'approved_by'].forEach((downKey) => {
+            if (incomingSigs[downKey]) {
+              mergedSigs[downKey] = incomingSigs[downKey];
+            }
+          });
+        }
+
+        const liveHistory = sanitizeApprovalHistory(live.approvalHistory);
+        const newEntries = opts?.historyEntry
+          ? sanitizeApprovalHistory([opts.historyEntry])
+          : [];
+        const mergedHistory = newEntries.length
+          ? liveHistory.concat(newEntries).slice(-30)
+          : sanitizeApprovalHistory(req.approval_history);
+
+        const updatePayload = {
+          items: updateItems ? sanitizeItems(req.items) : sanitizeItems(live.items),
+          signatories: mergedSigs,
+          approvalHistory: mergedHistory,
+          currentStage: normalizeStage(req.current_stage),
+          status: normalizeStatus(req.status),
+          updatedAt: serverTimestamp(),
+        };
+        tx.update(reqRef, updatePayload);
+        return true;
+      });
+      return txResult === true;
+    } catch (err) {
+      if (err?.isStageConflict) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, path);
     }
   } else {
     // Check if document exists in Firestore; if it was only local seed, skip remote update cleanly
@@ -1905,7 +2362,6 @@ async function saveRequisition(req, mode = 'create') {
         updatedAt: serverTimestamp(),
       };
     } else {
-      // approve / disapprove
       updatePayload = {
         items: sanitizeItems(req.items),
         signatories: sanitizeSignatories(req.signatories),
@@ -2110,11 +2566,211 @@ async function fetchLoginHistory() {
   try {
     const lhQuery = query(collection(db, 'login_history'), orderBy('numericId', 'desc'), limit(120));
     const snap = await getDocs(lhQuery);
-    return snap.docs.map((d) => mapLoginHistoryDocToApp(d.data()));
+    return snap.docs.map((d) => mapLoginHistoryDocToApp(d.data(), d.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'login_history');
   }
   return [];
+}
+
+async function deleteLoginHistoryEvent(entry = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return false;
+  const directIds = Array.from(
+    new Set(
+      [entry.docId, entry.eventId]
+        .map((v) => String(v || '').trim())
+        .filter((v) => v && /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+    )
+  );
+  const targetNumericId = Number(entry.id ?? entry.numericId);
+  const targetEmail = String(entry.email || '').trim().toLowerCase();
+  const targetTs = String(entry.timestamp || entry.created_at || '').trim();
+  const targetMethod = String(entry.method || '').trim().toLowerCase();
+
+  try {
+    const refsToDelete = new Map();
+    directIds.forEach((docId) => {
+      refsToDelete.set(docId, doc(db, 'login_history', docId));
+    });
+
+    if (Number.isFinite(targetNumericId) && targetNumericId > 0) {
+      const qByNum = query(
+        collection(db, 'login_history'),
+        where('numericId', '==', targetNumericId),
+        limit(20)
+      );
+      const snapNum = await getDocs(qByNum).catch(() => null);
+      if (snapNum && !snapNum.empty) {
+        snapNum.docs.forEach((d) => {
+          const data = d.data() || {};
+          const dEmail = String(data.email || '').trim().toLowerCase();
+          if (!targetEmail || !dEmail || dEmail === targetEmail) {
+            refsToDelete.set(d.id, d.ref);
+          }
+        });
+      }
+    }
+
+    if (!refsToDelete.size && targetEmail) {
+      const qByEmail = query(
+        collection(db, 'login_history'),
+        where('email', '==', targetEmail),
+        limit(50)
+      );
+      const snapEm = await getDocs(qByEmail).catch(() => null);
+      if (snapEm && !snapEm.empty) {
+        snapEm.docs.forEach((d) => {
+          const data = d.data() || {};
+          const dTs = String(data.timestamp || '').trim();
+          const dMethod = String(data.method || '').trim().toLowerCase();
+          if (targetTs && dTs === targetTs && (!targetMethod || dMethod === targetMethod)) {
+            refsToDelete.set(d.id, d.ref);
+          }
+        });
+      }
+    }
+
+    if (refsToDelete.size) {
+      await Promise.all(Array.from(refsToDelete.values()).map((ref) => deleteDoc(ref)));
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `login_history/${directIds[0] || targetNumericId || 'event'}`);
+    return false;
+  }
+}
+
+async function deleteRequisitionByAdmin(entry = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return false;
+  const targetNumericId = Number(entry.id ?? entry.numericId);
+  const hasNumId = Number.isFinite(targetNumericId) && targetNumericId > 0;
+  const targetRfNo = String(entry.rf_control_no || entry.rfControlNo || '').trim();
+  const directIds = Array.from(
+    new Set(
+      [entry.docId, entry.reqId, hasNumId ? `req_${targetNumericId}` : '']
+        .map((v) => String(v || '').trim())
+        .filter((v) => v && /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+    )
+  );
+  if (!directIds.length && !hasNumId && !targetRfNo) return false;
+
+  const targetPath = `requisitions/${directIds[0] || targetRfNo || 'unknown'}`;
+  try {
+    const reqRefs = new Map();
+    directIds.forEach((docId) => {
+      reqRefs.set(docId, doc(db, 'requisitions', docId));
+    });
+
+    if (hasNumId) {
+      const qByNum = query(
+        collection(db, 'requisitions'),
+        where('numericId', '==', targetNumericId),
+        limit(20)
+      );
+      const snapNum = await getDocs(qByNum).catch(() => null);
+      snapNum?.docs?.forEach((d) => reqRefs.set(d.id, d.ref));
+    }
+
+    if (targetRfNo) {
+      const qByRf = query(
+        collection(db, 'requisitions'),
+        where('rfControlNo', '==', targetRfNo),
+        limit(20)
+      );
+      const snapRf = await getDocs(qByRf).catch(() => null);
+      snapRf?.docs?.forEach((d) => reqRefs.set(d.id, d.ref));
+    }
+
+    if (reqRefs.size) {
+      await Promise.all(Array.from(reqRefs.values()).map((ref) => deleteDoc(ref)));
+    }
+
+    // Cascade-clean linked POs, BAC Abstracts, and Notifications referencing this requisition
+    const linkedDeletes = [];
+    if (targetRfNo) {
+      const poIdDirect = buildPoDocId(targetRfNo, hasNumId ? targetNumericId : Date.now());
+      if (/^[a-zA-Z0-9_-]{1,128}$/.test(poIdDirect)) {
+        linkedDeletes.push(deleteDoc(doc(db, 'purchase_orders', poIdDirect)).catch(() => {}));
+      }
+      const aocIdDirect = buildBacAbstractDocId(targetRfNo, hasNumId ? targetNumericId : Date.now());
+      if (/^[a-zA-Z0-9_-]{1,128}$/.test(aocIdDirect)) {
+        linkedDeletes.push(deleteDoc(doc(db, 'bac_abstracts', aocIdDirect)).catch(() => {}));
+      }
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'purchase_orders'), where('reqNo', '==', targetRfNo), limit(30)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'bac_abstracts'), where('reqNo', '==', targetRfNo), limit(30)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'notifications'), where('ref', '==', targetRfNo), limit(80)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+    }
+    if (hasNumId) {
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'purchase_orders'), where('reqId', '==', targetNumericId), limit(30)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'bac_abstracts'), where('reqId', '==', targetNumericId), limit(30)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+      linkedDeletes.push(
+        getDocs(query(collection(db, 'notifications'), where('ref', '==', String(targetNumericId)), limit(50)))
+          .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+          .catch(() => {})
+      );
+    }
+    if (linkedDeletes.length) {
+      await Promise.allSettled(linkedDeletes);
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, targetPath);
+    return false;
+  }
+}
+
+async function deleteLoginHistoryBatch(entries = []) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return { ok: false, deleted: 0 };
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  let deleted = 0;
+  for (let i = 0; i < list.length; i += 8) {
+    const chunk = list.slice(i, i + 8);
+    const results = await Promise.allSettled(chunk.map((item) => deleteLoginHistoryEvent(item)));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) deleted += 1;
+    });
+  }
+  return { ok: deleted > 0, deleted };
+}
+
+async function deleteRequisitionsByAdminBatch(entries = []) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return { ok: false, deleted: 0 };
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  let deleted = 0;
+  for (let i = 0; i < list.length; i += 6) {
+    const chunk = list.slice(i, i + 6);
+    const results = await Promise.allSettled(chunk.map((item) => deleteRequisitionByAdmin(item)));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) deleted += 1;
+    });
+  }
+  return { ok: deleted > 0, deleted };
 }
 
 let lastGeneratedNotifId = 0;
@@ -2267,14 +2923,14 @@ async function dismissRegistrationNotificationsForEmail(email) {
     const q = query(
       collection(db, 'notifications'),
       where('targetRole', '==', 'Admin'),
-      limit(60)
+      limit(150)
     );
     const snap = await getDocs(q);
     const toRemove = snap.docs.filter((d) => {
       const data = d.data() || {};
       const titleLower = String(data.title || '').toLowerCase();
       const refLower = String(data.ref || '').trim().toLowerCase();
-      return refLower === cleanEmail && titleLower.includes('registration');
+      return refLower === cleanEmail && (titleLower.includes('registration') || titleLower.includes('new account'));
     });
     if (toRemove.length) {
       await Promise.allSettled(toRemove.map((d) => deleteDoc(d.ref)));
@@ -2308,16 +2964,16 @@ async function dismissNotificationsByRef(ref, options = {}) {
 
   const queries = [];
   if (ownCreatedOnly) {
-    queries.push(query(collection(db, 'notifications'), where('createdByUid', '==', uid), limit(60)));
+    queries.push(query(collection(db, 'notifications'), where('createdByUid', '==', uid), limit(150)));
   }
   if (ownTargetOnly) {
-    queries.push(query(collection(db, 'notifications'), where('targetUid', '==', uid), limit(60)));
+    queries.push(query(collection(db, 'notifications'), where('targetUid', '==', uid), limit(150)));
   }
   targetRoleList.forEach((roleName) => {
-    queries.push(query(collection(db, 'notifications'), where('targetRole', '==', roleName), limit(60)));
+    queries.push(query(collection(db, 'notifications'), where('targetRole', '==', roleName), limit(150)));
   });
   if (!queries.length) {
-    queries.push(query(collection(db, 'notifications'), where('targetUid', '==', uid), limit(60)));
+    queries.push(query(collection(db, 'notifications'), where('targetUid', '==', uid), limit(150)));
   }
 
   try {
@@ -2472,6 +3128,8 @@ function mapPurchaseOrderDocToApp(d) {
     preparedByName: d.preparedByName || '',
     preparedBySignature: d.preparedBySignature || null,
     preparedBySignedAt: d.preparedBySignedAt || null,
+    supplierEmail: d.supplierEmail || '',
+    receivingRemarks: d.receivingRemarks || '',
     createdAt: d.createdAt?.toDate
       ? d.createdAt.toDate().toLocaleString('en-US', {
           year: 'numeric',
@@ -2519,6 +3177,8 @@ async function savePurchaseOrder(po) {
     preparedByName: safeStr(po.preparedByName || '', 120),
     preparedBySignature: po.preparedBySignature ? safeStr(po.preparedBySignature, 250000) : '',
     preparedBySignedAt: po.preparedBySignedAt ? safeStr(po.preparedBySignedAt, 64) : '',
+    supplierEmail: safeStr(po.supplierEmail || '', 200).trim().toLowerCase(),
+    receivingRemarks: safeStr(po.receivingRemarks || '', 1000),
   };
 
   if (!existingSnap || !existingSnap.exists()) {
@@ -2560,7 +3220,32 @@ async function savePurchaseOrder(po) {
   return false;
 }
 
-async function updatePurchaseOrderStatus(po, nextStatus) {
+async function updatePurchaseOrderStatus(po, nextStatus, opts = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !po || !po.reqNo) return false;
+  const numericId = Math.max(1, Number(po.id) || 0);
+  if (!numericId) return false;
+  const poId = buildPoDocId(po.reqNo, numericId);
+  const path = `purchase_orders/${poId}`;
+  const docRef = doc(db, 'purchase_orders', poId);
+  const payload = {
+    status: normalizePoStatus(nextStatus),
+    updatedAt: serverTimestamp(),
+  };
+  const rawRemarks = opts && opts.receivingRemarks !== undefined ? opts.receivingRemarks : po.receivingRemarks;
+  if (rawRemarks !== undefined && rawRemarks !== null) {
+    payload.receivingRemarks = safeStr(rawRemarks, 1000);
+  }
+  try {
+    await updateDoc(docRef, payload);
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+  return false;
+}
+
+async function updatePurchaseOrderSupplierEmail(po, supplierEmail) {
   await readyPromise;
   if (!isSignedInVerified() || !po || !po.reqNo) return false;
   const numericId = Math.max(1, Number(po.id) || 0);
@@ -2570,7 +3255,7 @@ async function updatePurchaseOrderStatus(po, nextStatus) {
   const docRef = doc(db, 'purchase_orders', poId);
   try {
     await updateDoc(docRef, {
-      status: normalizePoStatus(nextStatus),
+      supplierEmail: safeStr(supplierEmail || '', 200).trim().toLowerCase(),
       updatedAt: serverTimestamp(),
     });
     return true;
@@ -2924,10 +3609,17 @@ function isNotificationOwnedOrAllowed(notif, uid, email, isAdmin) {
   return true;
 }
 
-async function adminDeleteUser(uid) {
+async function adminDeleteUser(uid, opts = {}) {
   await readyPromise;
   if (!isSignedInVerified() || !uid) return false;
   if (auth.currentUser?.uid === uid) return false;
+
+  await cascadeDeleteUserRecords(uid, {
+    isAdminAction: true,
+    email: opts.email || '',
+    fullName: opts.fullName || '',
+  });
+
   try {
     await deleteDoc(doc(db, 'users', uid));
   } catch (err) {
@@ -3160,8 +3852,10 @@ async function fetchCloudState(activeUser) {
   return {
     success: true,
     driver: 'firebase-cloud',
-    profiles: Object.keys(profilesMap).length ? profilesMap : null,
-    userSignatures: Object.keys(userSignatures).length ? userSignatures : null,
+    profiles: profilesMap,
+    replaceProfiles: true,
+    userSignatures,
+    replaceUserSignatures: true,
     requisitions,
     aocs,
     purchaseOrders,
@@ -3267,15 +3961,12 @@ function startLiveSync(activeUser, onUpdate) {
   const unsubUserSigs = onSnapshot(
     uSigQuery,
     (snap) => {
-      if (snap.empty) return;
       const sigMap = {};
       snap.docs.forEach((d) => {
         const mapped = mapUserSignatureDocToApp(d.data());
         if (mapped.email) sigMap[mapped.email] = mapped;
       });
-      if (Object.keys(sigMap).length) {
-        onUpdate({ userSignatures: sigMap });
-      }
+      onUpdate({ userSignatures: sigMap, replaceUserSignatures: true });
     },
     (err) => {
       handleFirestoreError(err, OperationType.LIST, 'user_signatures');
@@ -3291,7 +3982,6 @@ function startLiveSync(activeUser, onUpdate) {
   const unsubProfiles = onSnapshot(
     profQuery,
     (snap) => {
-      if (snap.empty) return;
       const profilesMap = {};
       snap.docs.forEach((d) => {
         const data = d.data();
@@ -3307,7 +3997,7 @@ function startLiveSync(activeUser, onUpdate) {
           simulateFirstLogin: Boolean(data.simulateFirstLogin),
         };
       });
-      onUpdate({ profiles: profilesMap });
+      onUpdate({ profiles: profilesMap, replaceProfiles: true });
     },
     (err) => {
       handleFirestoreError(err, OperationType.LIST, 'approver_profiles');
@@ -3392,7 +4082,7 @@ function startLiveSync(activeUser, onUpdate) {
     const unsubLoginHist = onSnapshot(
       lhQuery,
       (snap) => {
-        const list = snap.docs.map((d) => mapLoginHistoryDocToApp(d.data()));
+        const list = snap.docs.map((d) => mapLoginHistoryDocToApp(d.data(), d.id));
         try {
           window.dispatchEvent(
             new CustomEvent('leyeco:login-history-live-changed', {
@@ -3460,13 +4150,29 @@ function startLiveSync(activeUser, onUpdate) {
   return stopLiveSync;
 }
 
-async function getAdminBootstrapStatus() {
+async function sha256HexBrowser(raw) {
+  const clean = String(raw || '');
+  if (!clean || !globalThis.crypto?.subtle) return '';
+  try {
+    const enc = new TextEncoder().encode(clean);
+    const buf = await globalThis.crypto.subtle.digest('SHA-256', enc);
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch (_e) {
+    return '';
+  }
+}
+
+async function getAdminBootstrapStatus(recoveryToken = '') {
   try {
     await readyPromise;
-    if (!db) return { known: false, adminExists: false };
+    if (!db) return { known: false, adminExists: false, recoveryRequired: false, recoveryTokenValid: false };
 
     let known = false;
     let adminExists = false;
+    let recoveryRequired = false;
+    let recoveryTokenValid = false;
 
     const [bootstrapRes, legacyRes] = await Promise.allSettled([
       getDocFromServer(doc(db, 'system', 'admin_bootstrap')),
@@ -3477,8 +4183,18 @@ async function getAdminBootstrapStatus() {
       known = true;
       const snap = bootstrapRes.value;
       if (snap.exists()) {
-        const data = snap.data();
-        if (data && (data.adminExists === true || Boolean(data.claimedByUid))) {
+        const data = snap.data() || {};
+        if (data.adminExists === true) {
+          adminExists = true;
+        } else if (data.recoveryRequired === true) {
+          recoveryRequired = true;
+          const expectedHash = String(data.recoveryTokenHash || '').trim().toLowerCase();
+          const cleanTok = String(recoveryToken || '').trim();
+          if (expectedHash && /^[0-9a-f]{64}$/i.test(cleanTok)) {
+            const actualHash = await sha256HexBrowser(cleanTok);
+            recoveryTokenValid = Boolean(actualHash && actualHash === expectedHash);
+          }
+        } else if (Boolean(data.claimedByUid) && data.claimedByUid !== 'released') {
           adminExists = true;
         }
       }
@@ -3489,15 +4205,15 @@ async function getAdminBootstrapStatus() {
       const snap = legacyRes.value;
       if (snap.exists()) {
         const data = snap.data();
-        if (data && data.adminExists === true) {
+        if (data && data.adminExists === true && !recoveryRequired) {
           adminExists = true;
         }
       }
     }
 
-    return { known, adminExists };
+    return { known, adminExists, recoveryRequired, recoveryTokenValid };
   } catch (err) {
-    return { known: false, adminExists: false };
+    return { known: false, adminExists: false, recoveryRequired: false, recoveryTokenValid: false };
   }
 }
 
@@ -3668,6 +4384,8 @@ window.LeyecoFirebaseSDK = {
   upsertApproverProfile,
   saveUserSignature,
   saveRequisition,
+  deleteRequisitionByAdmin,
+  deleteRequisitionsByAdminBatch,
   updateRequisitionStageStatus,
   saveRequisitionDraft,
   deleteRequisitionDraft,
@@ -3675,6 +4393,7 @@ window.LeyecoFirebaseSDK = {
   saveBacAbstract,
   savePurchaseOrder,
   updatePurchaseOrderStatus,
+  updatePurchaseOrderSupplierEmail,
   createSignatureChangeRequest,
   reviewSignatureChangeRequest,
   createSignatureHistory,
@@ -3688,9 +4407,18 @@ window.LeyecoFirebaseSDK = {
   deleteNotification,
   recordLoginEvent,
   fetchLoginHistory,
+  deleteLoginHistoryEvent,
+  deleteLoginHistoryBatch,
   fetchCloudState,
   startLiveSync,
   stopLiveSync,
   getAdminBootstrapStatus,
   markCloudAdminExists,
 };
+
+try {
+  window.dispatchEvent(new CustomEvent('leyeco:firebase-sdk-ready'));
+} catch (_e) {
+  // ignore event dispatch errors
+}
+

@@ -387,8 +387,11 @@
       sigDataTouched = true;
     }
     if (data.userSignatures && typeof data.userSignatures === 'object') {
-      const mergedUserSigs = Object.assign({}, getUserSignatures(), data.userSignatures);
-      writeJson(STORAGE_KEYS.USER_SIGNATURES, mergedUserSigs);
+      const nextUserSigs =
+        data.replaceUserSignatures || data.driver === 'firebase-cloud'
+          ? data.userSignatures
+          : Object.assign({}, getUserSignatures(), data.userSignatures);
+      writeJson(STORAGE_KEYS.USER_SIGNATURES, nextUserSigs);
       touched = true;
       sigDataTouched = true;
     }
@@ -431,10 +434,15 @@
       data.notifications.forEach((n) => {
         if (!n || !isNotificationOwnedBySession(n, curOwner)) return;
         const titleLower = String(n.title || '').trim().toLowerCase();
+        const tRoleLower = String(n.targetRole || '').trim().toLowerCase();
         const refKey = String(n.targetEmail || n.ref || curOwner.email || '').trim().toLowerCase();
         const key = titleLower.includes('account activated')
           ? `acct_activated:${refKey}`
-          : String(n.id || `${titleLower}|${refKey}|${n.timestamp || ''}`);
+          : tRoleLower !== 'admin' && titleLower.includes('your account & signature are activated')
+            ? `sig_first_act:${refKey}`
+            : tRoleLower !== 'admin' && titleLower.includes('welcome back — signature active again')
+              ? `sig_welcome_back:${refKey}`
+              : String(n.id || `${titleLower}|${refKey}|${n.timestamp || ''}`);
         if (!deduped.has(key)) deduped.set(key, n);
       });
       writeJson(STORAGE_KEYS.NOTIFICATIONS, Array.from(deduped.values()));
@@ -618,13 +626,63 @@
     }
   }
 
+  function hasFirebaseBridgeScript() {
+    try {
+      if (typeof document === 'undefined') return false;
+      if (document.readyState === 'loading') return true;
+      return Boolean(document.querySelector('script[src*="firebase-sdk-bridge"]'));
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  async function waitForCloudSdk(timeoutMs = 15000) {
+    if (global.LeyecoFirebaseSDK) return global.LeyecoFirebaseSDK;
+    if (!hasFirebaseBridgeScript()) return null;
+    return await new Promise((resolve) => {
+      let settled = false;
+      let pollId = null;
+      let timerId = null;
+      const finish = (sdk) => {
+        if (settled) return;
+        settled = true;
+        if (pollId) clearInterval(pollId);
+        if (timerId) clearTimeout(timerId);
+        try {
+          global.removeEventListener?.('leyeco:firebase-sdk-ready', onReadyEvent);
+        } catch (_e) {
+          // ignore
+        }
+        resolve(sdk || null);
+      };
+      const onReadyEvent = () => {
+        if (global.LeyecoFirebaseSDK) finish(global.LeyecoFirebaseSDK);
+      };
+      try {
+        global.addEventListener?.('leyeco:firebase-sdk-ready', onReadyEvent, { once: true });
+      } catch (_e) {
+        // ignore
+      }
+      pollId = setInterval(() => {
+        if (global.LeyecoFirebaseSDK) {
+          finish(global.LeyecoFirebaseSDK);
+        } else if (typeof document !== 'undefined' && document.readyState === 'complete' && !hasFirebaseBridgeScript()) {
+          finish(null);
+        }
+      }, 50);
+      timerId = setTimeout(() => finish(global.LeyecoFirebaseSDK || null), timeoutMs);
+    });
+  }
+
   function pushCloud(taskFn) {
-    const sdk = global.LeyecoFirebaseSDK;
-    if (!sdk || typeof taskFn !== 'function') return;
-    Promise.resolve(sdk.ready)
-      .then(() => {
-        if (!sdk.isSignedIn()) return;
-        return taskFn(sdk);
+    if (typeof taskFn !== 'function') return;
+    waitForCloudSdk()
+      .then((sdk) => {
+        if (!sdk) return null;
+        return Promise.resolve(sdk.ready).then(() => {
+          if (!sdk.isSignedIn()) return null;
+          return taskFn(sdk);
+        });
       })
       .catch((err) => {
         console.error('Cloud sync error:', err);
@@ -645,45 +703,29 @@
     sdk.startLiveSync(activeUser, (partial) => {
       if (!partial) return;
       const merged = {};
-      if (partial.profiles && Object.keys(partial.profiles).length) {
-        merged.profiles = Object.assign({}, getProfiles(), partial.profiles);
+      if (partial.profiles && typeof partial.profiles === 'object') {
+        merged.profiles = partial.replaceProfiles
+          ? partial.profiles
+          : Object.assign({}, getProfiles(), partial.profiles);
       }
-      if (partial.userSignatures && Object.keys(partial.userSignatures).length) {
-        merged.userSignatures = Object.assign({}, getUserSignatures(), partial.userSignatures);
+      if (partial.userSignatures && typeof partial.userSignatures === 'object') {
+        merged.userSignatures = partial.userSignatures;
+        merged.replaceUserSignatures = true;
       }
       if (Array.isArray(partial.requisitions)) {
         merged.requisitions = partial.requisitions;
       }
-      if (Array.isArray(partial.aocs) && partial.aocs.length) {
-        merged.aocs = mergeAocsWithCloud(
-          readJson(STORAGE_KEYS.AOCS, defaultAocs),
-          partial.aocs
-        );
+      if (Array.isArray(partial.aocs)) {
+        merged.aocs = partial.aocs;
       }
-      if (Array.isArray(partial.purchaseOrders) && partial.purchaseOrders.length) {
-        merged.purchaseOrders = mergePurchaseOrdersWithCloud(
-          readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders),
-          partial.purchaseOrders
-        );
+      if (Array.isArray(partial.purchaseOrders)) {
+        merged.purchaseOrders = partial.purchaseOrders;
       }
       if (Array.isArray(partial.changeRequests)) {
         merged.changeRequests = partial.changeRequests;
       }
       if (Array.isArray(partial.sigHistory)) {
-        const shMap = new Map();
-        getSigHistory().forEach((item) => {
-          if (item && item.id !== undefined) shMap.set(String(item.id), item);
-        });
-        partial.sigHistory.forEach((item) => {
-          if (!item || item.id === undefined) return;
-          const prev = shMap.get(String(item.id)) || {};
-          const mergedItem = Object.assign({}, prev, item);
-          if (prev.status === 'Archived' || item.status === 'Archived') {
-            mergedItem.status = 'Archived';
-          }
-          shMap.set(String(item.id), mergedItem);
-        });
-        merged.sigHistory = Array.from(shMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+        merged.sigHistory = partial.sigHistory.slice().sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
       }
       if (Array.isArray(partial.notifications)) {
         const curOwner = readSessionNotifIdentity();
@@ -694,10 +736,15 @@
         const pushNotif = (item) => {
           if (!item || !isNotificationOwnedBySession(item, curOwner)) return;
           const titleLower = String(item.title || '').trim().toLowerCase();
+          const tRoleLower = String(item.targetRole || '').trim().toLowerCase();
           const refKey = String(item.targetEmail || item.ref || curOwner.email || '').trim().toLowerCase();
           const key = titleLower.includes('account activated')
             ? `acct_activated:${refKey}`
-            : String(item.id || `${titleLower}|${refKey}|${item.timestamp || ''}`);
+            : tRoleLower !== 'admin' && titleLower.includes('your account & signature are activated')
+              ? `sig_first_act:${refKey}`
+              : tRoleLower !== 'admin' && titleLower.includes('welcome back — signature active again')
+                ? `sig_welcome_back:${refKey}`
+                : String(item.id || `${titleLower}|${refKey}|${item.timestamp || ''}`);
           if (!mergedNotifMap.has(key)) mergedNotifMap.set(key, item);
         };
         partial.notifications.forEach(pushNotif);
@@ -1372,21 +1419,11 @@
           signed_at: nowText,
           status: 'signed',
         },
-        recommending_approval: {
-          name: profiles['Department Head']?.fullName || '',
-        },
-        inventory_checked: {
-          name: profiles['Warehouse Section Head']?.fullName || '',
-        },
-        budget_approved: {
-          name: profiles['Budget Officer']?.fullName || '',
-        },
-        checked_by: {
-          name: profiles['Auditor']?.fullName || '',
-        },
-        approved_by: {
-          name: profiles['General Manager']?.fullName || '',
-        },
+        recommending_approval: { name: '' },
+        inventory_checked: { name: '' },
+        budget_approved: { name: '' },
+        checked_by: { name: '' },
+        approved_by: { name: '' },
       }),
       approval_history: [
         {
@@ -1523,12 +1560,15 @@
     const lowerForm = String(formLabel || '').toLowerCase();
 
     const dismissRoles = lowerForm.includes('abstract') || lowerForm.includes('bid')
-      ? ['BAC Abstract']
-      : ['BAC Canvassing', 'Canvasing', 'Canvassing', 'Canvasser'];
+      ? ['BAC Abstract', 'BAC Member', 'BAC Chair', 'BAC Chairman', 'BAC']
+      : ['BAC Canvassing', 'Canvasing', 'Canvassing', 'Canvasser', 'BAC'];
     const dismissTerms = lowerForm.includes('abstract') || lowerForm.includes('bid')
-      ? ['new requisition', 'resubmitted']
-      : ['approved by gm', 'new requisition', 'resubmitted'];
+      ? ['new requisition', 'resubmitted', 'approved by gm', 'ready for bac', 'signed (', 'aoc submitted']
+      : ['approved by gm', 'ready for bac', 'new requisition', 'resubmitted', 'signed ('];
     dismissNotificationsLocallyByRef(rfControlNo, dismissTerms, dismissRoles);
+
+    const adminDismissTerms = ['new requisition', 'resubmitted', 'signed ('];
+    dismissNotificationsLocallyByRef(rfControlNo, adminDismissTerms, ['Admin']);
 
     const reqNotif = addNotification(
       {
@@ -1565,16 +1605,26 @@
       { skipRemote: true, skipEmail: true, stage: formLabel }
     );
 
-    pushCloud((sdk) =>
-      Promise.all([
+    const callerIsAdmin = isUserAdmin();
+    pushCloud((sdk) => {
+      const ops = [
         sdk.dismissNotificationsByRef?.(rfControlNo, {
           targetRoles: dismissRoles,
           titleIncludes: dismissTerms,
         }),
         sdk.createNotification(reqNotif),
         sdk.createNotification(adminNotif),
-      ])
-    );
+      ];
+      if (callerIsAdmin && sdk.dismissNotificationsByRef) {
+        ops.push(
+          sdk.dismissNotificationsByRef(rfControlNo, {
+            targetRoles: ['Admin'],
+            titleIncludes: adminDismissTerms,
+          })
+        );
+      }
+      return Promise.all(ops);
+    });
     return reqNotif;
   }
 
@@ -1658,6 +1708,7 @@
             if (existingSlot && (existingSlot.signature_data_url || existingSlot.status === 'signed')) {
               clearedDownstream.push(existingSlot.role_label || downKey);
               req.signatories[downKey] = Object.assign({}, existingSlot, {
+                name: '',
                 signature_data_url: null,
                 signed_at: null,
                 status: 'pending',
@@ -1698,8 +1749,7 @@
       (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${nextStage}.`);
     const combinedRemark = warehouseReevalNote ? `${baseRemark} — ${warehouseReevalNote}` : baseRemark;
 
-    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
-    req.approval_history.push({
+    const historyEntry = {
       approverName: actorName,
       role: canonicalRole,
       slotKey,
@@ -1707,13 +1757,15 @@
       remarks: combinedRemark,
       timestamp: nowText,
       signatureDataUrl,
-    });
+    };
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
+    req.approval_history.push(historyEntry);
 
     req.current_stage = nextStage;
     if (isFinal) {
       req.status = 'Approved';
     }
-    return { req, canonicalRole, actorName, roleAliases, isFinal, nextStage };
+    return { req, canonicalRole, actorName, roleAliases, isFinal, nextStage, slotKey, historyEntry };
   }
 
   function finalizeApprovedRequisition(built, list, { skipMainReqSave = false } = {}) {
@@ -1721,12 +1773,13 @@
     const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
     if (idx >= 0) list[idx] = req;
     saveRequisitions(list);
-    const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
+    const handledTitleTerms = ['new requisition', 'resubmitted', 'signed (', 'ready for', 'returned', 'disapproved'];
     dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
+    const adminDismissTerms = ['new requisition', 'resubmitted', 'signed ('];
+    dismissNotificationsLocallyByRef(req.rf_control_no, adminDismissTerms, ['Admin']);
 
     const displayNextStage = nextStage === 'Warehouse Section Head' ? 'Warehouse Head' : nextStage;
     const displayActorRole = canonicalRole === 'Warehouse Section Head' ? 'Warehouse Head' : canonicalRole;
-    const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
     const notifStage = addNotification(
       {
         targetRole: nextStage,
@@ -1739,7 +1792,6 @@
       },
       { skipRemote: true, stage: displayNextStage }
     );
-    const actorEmail = String(resolveSessionUserObj()?.email || '').trim().toLowerCase();
     const notifReq = addNotification(
       {
         targetRole: req.ownerUid ? 'User' : 'Requestor',
@@ -1758,18 +1810,6 @@
         stage: displayNextStage,
       }
     );
-    const notifActor = addNotification(
-      {
-        targetRole: actorUid ? 'User' : canonicalRole,
-        targetUid: actorUid,
-        targetEmail: actorEmail,
-        title: isFinal ? `${req.rf_control_no} Final Approved` : `${req.rf_control_no} Signed & Forwarded`,
-        message: `${req.rf_control_no} signed on FM-PUR-05 and forwarded to ${displayNextStage}! Your signature now appears above your name on the form.`,
-        type: 'signature',
-        ref: req.rf_control_no,
-      },
-      { skipRemote: true, stage: displayNextStage }
-    );
     const notifAdmin = addNotification(
       {
         targetRole: 'Admin',
@@ -1782,6 +1822,7 @@
       },
       { skipRemote: true, skipEmail: true, stage: displayNextStage }
     );
+    const callerIsAdmin = isUserAdmin();
     pushCloud((sdk) => {
       const ops = [
         sdk.dismissNotificationsByRef?.(req.rf_control_no, {
@@ -1790,9 +1831,16 @@
         }),
         sdk.createNotification(notifStage),
         sdk.createNotification(notifReq),
-        sdk.createNotification(notifActor),
         sdk.createNotification(notifAdmin),
       ];
+      if (callerIsAdmin && sdk.dismissNotificationsByRef) {
+        ops.push(
+          sdk.dismissNotificationsByRef(req.rf_control_no, {
+            targetRoles: ['Admin'],
+            titleIncludes: adminDismissTerms,
+          })
+        );
+      }
       if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'approve'));
       return Promise.all(ops);
     });
@@ -1832,7 +1880,23 @@
       throw new Error('Self-approval is not allowed. Another authorized approver must sign your own requisition.');
     }
     const built = buildApprovedRequisition(existing, params);
-    const saved = await sdk.saveRequisition(built.req, 'approve');
+    let saved = false;
+    try {
+      saved = await sdk.saveRequisition(built.req, 'approve', {
+        expectedStage: canonicalRole,
+        slotKey: built.slotKey || ROLE_TO_SLOT[canonicalRole] || '',
+        updateItems: canonicalRole === 'Warehouse Section Head',
+        historyEntry: built.historyEntry,
+      });
+    } catch (err) {
+      if (err?.isStageConflict && err.latestReq) {
+        const nextList = getRequisitions().map((r) =>
+          Number(r.id) === Number(err.latestReq.id) ? err.latestReq : r
+        );
+        saveRequisitions(nextList);
+      }
+      throw err;
+    }
     if (!saved) {
       throw new Error('Cloud Firestore did not confirm saving your approval signature. Please try again.');
     }
@@ -1858,8 +1922,7 @@
       });
     }
 
-    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
-    req.approval_history.push({
+    const historyEntry = {
       approverName: actorName,
       role: canonicalRole,
       slotKey,
@@ -1867,11 +1930,13 @@
       remarks: (remarks || '').trim(),
       timestamp: nowText,
       signatureDataUrl: null,
-    });
+    };
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
+    req.approval_history.push(historyEntry);
 
     req.status = 'Returned';
     req.current_stage = 'Returned to Requestor';
-    return { req, canonicalRole, actorName, roleAliases, remarks: (remarks || '').trim() };
+    return { req, canonicalRole, actorName, roleAliases, remarks: (remarks || '').trim(), slotKey, historyEntry };
   }
 
   function finalizeDisapprovedRequisition(built, list, { skipMainReqSave = false } = {}) {
@@ -1879,12 +1944,12 @@
     const idx = list.findIndex((r) => Number(r.id) === Number(req.id));
     if (idx >= 0) list[idx] = req;
     saveRequisitions(list);
-    const handledTitleTerms = ['new requisition', 'resubmitted requisition', 'signed ('];
+    const handledTitleTerms = ['new requisition', 'resubmitted', 'signed (', 'ready for', 'returned', 'disapproved'];
     dismissNotificationsLocallyByRef(req.rf_control_no, handledTitleTerms, roleAliases);
+    const adminDismissTerms = ['new requisition', 'resubmitted', 'signed ('];
+    dismissNotificationsLocallyByRef(req.rf_control_no, adminDismissTerms, ['Admin']);
 
     const displayActorRole = canonicalRole === 'Warehouse Section Head' ? 'Warehouse Head' : canonicalRole;
-    const actorUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '';
-    const actorEmail = String(resolveSessionUserObj()?.email || '').trim().toLowerCase();
     const retNotif = addNotification(
       {
         targetRole: req.ownerUid ? 'User' : 'Requestor',
@@ -1901,18 +1966,6 @@
         stage: 'Returned to Requestor',
       }
     );
-    const retActorNotif = addNotification(
-      {
-        targetRole: actorUid ? 'User' : canonicalRole,
-        targetUid: actorUid,
-        targetEmail: actorEmail,
-        title: `${req.rf_control_no} Returned to Requestor`,
-        message: `${req.rf_control_no} disapproved and returned to Requestor${remarks ? `: ${remarks}` : '.'}`,
-        type: 'warning',
-        ref: req.rf_control_no,
-      },
-      { skipRemote: true, stage: 'Returned to Requestor' }
-    );
     const retAdminNotif = addNotification(
       {
         targetRole: 'Admin',
@@ -1923,6 +1976,7 @@
       },
       { skipRemote: true, skipEmail: true, stage: 'Returned to Requestor' }
     );
+    const callerIsAdmin = isUserAdmin();
     pushCloud((sdk) => {
       const ops = [
         sdk.dismissNotificationsByRef?.(req.rf_control_no, {
@@ -1930,9 +1984,16 @@
           titleIncludes: handledTitleTerms,
         }),
         sdk.createNotification(retNotif),
-        sdk.createNotification(retActorNotif),
         sdk.createNotification(retAdminNotif),
       ];
+      if (callerIsAdmin && sdk.dismissNotificationsByRef) {
+        ops.push(
+          sdk.dismissNotificationsByRef(req.rf_control_no, {
+            targetRoles: ['Admin'],
+            titleIncludes: adminDismissTerms,
+          })
+        );
+      }
       if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'disapprove'));
       return Promise.all(ops);
     });
@@ -1972,7 +2033,23 @@
       throw new Error('Self-disapproval is not allowed on your own requisition.');
     }
     const built = buildDisapprovedRequisition(existing, params);
-    const saved = await sdk.saveRequisition(built.req, 'disapprove');
+    let saved = false;
+    try {
+      saved = await sdk.saveRequisition(built.req, 'disapprove', {
+        expectedStage: canonicalRole,
+        slotKey: built.slotKey || ROLE_TO_SLOT[canonicalRole] || '',
+        updateItems: false,
+        historyEntry: built.historyEntry,
+      });
+    } catch (err) {
+      if (err?.isStageConflict && err.latestReq) {
+        const nextList = getRequisitions().map((r) =>
+          Number(r.id) === Number(err.latestReq.id) ? err.latestReq : r
+        );
+        saveRequisitions(nextList);
+      }
+      throw err;
+    }
     if (!saved) {
       throw new Error('Cloud Firestore did not confirm returning this requisition. Please try again.');
     }
@@ -2027,21 +2104,11 @@
         signed_at: nowText,
         status: 'signed',
       },
-      recommending_approval: {
-        name: profiles['Department Head']?.fullName || '',
-      },
-      inventory_checked: {
-        name: profiles['Warehouse Section Head']?.fullName || '',
-      },
-      budget_approved: {
-        name: profiles['Budget Officer']?.fullName || '',
-      },
-      checked_by: {
-        name: profiles['Auditor']?.fullName || '',
-      },
-      approved_by: {
-        name: profiles['General Manager']?.fullName || '',
-      },
+      recommending_approval: { name: '' },
+      inventory_checked: { name: '' },
+      budget_approved: { name: '' },
+      checked_by: { name: '' },
+      approved_by: { name: '' },
     });
 
     const archiveNotice = priorSigners.length
@@ -2067,6 +2134,8 @@
     else list.unshift(req);
     saveRequisitions(list);
     dismissNotificationsLocallyByRef(req.rf_control_no, ['returned', 'disapproved']);
+    const adminDismissTerms = ['new requisition', 'resubmitted', 'signed (', 'returned', 'disapproved'];
+    dismissNotificationsLocallyByRef(req.rf_control_no, adminDismissTerms, ['Admin']);
     const resubNotif = addNotification(
       {
         targetRole: 'Department Head',
@@ -2087,6 +2156,7 @@
       },
       { skipRemote: true, skipEmail: true, stage: 'Department Head' }
     );
+    const callerIsAdmin = isUserAdmin();
     pushCloud((sdk) => {
       const ops = [
         sdk.createNotification(resubNotif),
@@ -2099,6 +2169,14 @@
             })
           : Promise.resolve(),
       ];
+      if (callerIsAdmin && typeof sdk.dismissNotificationsByRef === 'function') {
+        ops.push(
+          sdk.dismissNotificationsByRef(req.rf_control_no, {
+            targetRoles: ['Admin'],
+            titleIncludes: adminDismissTerms,
+          })
+        );
+      }
       if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(req, 'resubmit'));
       return Promise.all(ops);
     });
@@ -2227,6 +2305,83 @@
       throw new Error('Cloud Firestore did not confirm cancelling your requisition. Please try again.');
     }
     return finalizeCancelledRequisition(cancelled, list, { skipMainReqSave: true });
+  }
+
+  function removeRequisitionLocallyByAdmin(entry = {}) {
+    const targetId = Number(entry?.id ?? entry?.numericId);
+    const hasNumId = Number.isFinite(targetId) && targetId > 0;
+    const targetRfNo = String(entry?.rf_control_no || entry?.rfControlNo || '').trim();
+    const targetRfLower = targetRfNo.toLowerCase();
+    const targetReqId = String(entry?.reqId || entry?.docId || '').trim();
+
+    const curReqs = getRequisitions();
+    const matched = curReqs.find((r) => {
+      if (!r) return false;
+      if (hasNumId && Number(r.id) === targetId) return true;
+      if (targetReqId && String(r.reqId || '').trim() === targetReqId) return true;
+      if (targetRfLower && String(r.rf_control_no || '').trim().toLowerCase() === targetRfLower) return true;
+      return false;
+    });
+    const resolvedRfLower = (matched?.rf_control_no || targetRfNo || '').trim().toLowerCase();
+    const resolvedId = Number(matched?.id ?? targetId);
+
+    const nextReqs = curReqs.filter((r) => {
+      if (!r) return false;
+      if (Number.isFinite(resolvedId) && resolvedId > 0 && Number(r.id) === resolvedId) return false;
+      if (targetReqId && String(r.reqId || '').trim() === targetReqId) return false;
+      if (resolvedRfLower && String(r.rf_control_no || '').trim().toLowerCase() === resolvedRfLower) return false;
+      return true;
+    });
+    saveRequisitions(nextReqs);
+
+    const aocs = readJson(STORAGE_KEYS.AOCS, defaultAocs);
+    const nextAocs = aocs.filter((a) => {
+      if (!a) return false;
+      if (Number.isFinite(resolvedId) && resolvedId > 0 && Number(a.reqId) === resolvedId) return false;
+      if (resolvedRfLower && String(a.reqNo || '').trim().toLowerCase() === resolvedRfLower) return false;
+      return true;
+    });
+    if (nextAocs.length !== aocs.length) {
+      writeJson(STORAGE_KEYS.AOCS, nextAocs);
+    }
+
+    const pos = readJson(STORAGE_KEYS.PURCHASE_ORDERS, defaultPurchaseOrders);
+    const nextPos = pos.filter((p) => {
+      if (!p) return false;
+      if (Number.isFinite(resolvedId) && resolvedId > 0 && Number(p.reqId) === resolvedId) return false;
+      if (resolvedRfLower && String(p.reqNo || '').trim().toLowerCase() === resolvedRfLower) return false;
+      return true;
+    });
+    if (nextPos.length !== pos.length) {
+      writeJson(STORAGE_KEYS.PURCHASE_ORDERS, nextPos);
+    }
+
+    const arch = readJson(STORAGE_KEYS.ARCHIVE, defaultArchiveRecords);
+    const nextArch = arch.filter((ar) => {
+      if (!ar) return false;
+      if (Number.isFinite(resolvedId) && resolvedId > 0 && Number(ar.reqId) === resolvedId) return false;
+      if (resolvedRfLower && String(ar.reqNo || '').trim().toLowerCase() === resolvedRfLower) return false;
+      return true;
+    });
+    if (nextArch.length !== arch.length) {
+      writeJson(STORAGE_KEYS.ARCHIVE, nextArch);
+    }
+
+    if (resolvedRfLower) {
+      dismissNotificationsLocallyByRef(resolvedRfLower);
+    }
+    if (Number.isFinite(resolvedId) && resolvedId > 0) {
+      dismissNotificationsLocallyByRef(String(resolvedId));
+    }
+    notifyStoreListeners(STORAGE_KEYS.REQUISITIONS);
+    return true;
+  }
+
+  function removeRequisitionsLocallyByAdminBatch(entries = []) {
+    const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    if (!list.length) return false;
+    list.forEach((entry) => removeRequisitionLocallyByAdmin(entry));
+    return true;
   }
 
   /* --------------------------------------------------------------------------
@@ -2608,10 +2763,93 @@
     );
   }
 
+  function isNotificationResolvedForBell(notification, roleList, reqByRef, aocByRef, newestAdminNotifIdByRef) {
+    if (!notification || notification.read) return false;
+    const refKey = String(notification.ref || '').trim().toLowerCase();
+    if (!refKey) return false;
+    const tRoleRaw = String(notification.targetRole || '').trim();
+    const tRoleLower = tRoleRaw.toLowerCase();
+    const titleLower = String(notification.title || '').trim().toLowerCase();
+    const isPendingStageTitle =
+      titleLower.includes('new requisition') ||
+      titleLower.includes('resubmitted') ||
+      titleLower.includes('signed (');
+
+    // 1. Sequential approver stage notifications vanish once moved past that stage or resolved
+    const SEQUENTIAL_APPROVER_ROLES = [
+      'Department Head',
+      'Warehouse Section Head',
+      'Budget Officer',
+      'Auditor',
+      'General Manager',
+    ];
+    const canonicalTarget = normalizeApproverRoleKey(tRoleRaw);
+    if (SEQUENTIAL_APPROVER_ROLES.includes(canonicalTarget) && isPendingStageTitle) {
+      const req = reqByRef.get(refKey);
+      if (req) {
+        const reqStatus = String(req.status || '').trim().toLowerCase();
+        if (reqStatus && reqStatus !== 'pending approval') return true;
+        if (req.current_stage && normalizeApproverRoleKey(req.current_stage) !== canonicalTarget) {
+          return true;
+        }
+      }
+    }
+
+    // 2. Admin earlier intermediate requisition alerts vanish once superseded or resolved
+    if (tRoleLower === 'admin' && isPendingStageTitle) {
+      const req = reqByRef.get(refKey);
+      const newestId = newestAdminNotifIdByRef.get(refKey) || 0;
+      const myId = Number(notification.id || 0);
+      if (newestId && myId && myId < newestId) return true;
+      if (req) {
+        const reqStatus = String(req.status || '').trim().toLowerCase();
+        if (['approved', 'completed', 'cancelled', 'returned', 'disapproved'].includes(reqStatus)) {
+          return true;
+        }
+      }
+    }
+
+    // 3. BAC AOC Submitted notifications vanish once AOC is finalized or returned
+    if (titleLower.includes('aoc submitted') && (tRoleLower.includes('bac') || tRoleLower.includes('canvas'))) {
+      const aoc = aocByRef.get(refKey);
+      if (aoc) {
+        const aocStatus = String(aoc.status || '').trim().toLowerCase();
+        if (aocStatus.includes('finalized') || aocStatus.includes('returned')) return true;
+      }
+    }
+
+    return false;
+  }
+
   function getNotifications(roleFilter = null) {
     ensureScopedNotificationCache();
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
-    return list.filter((n) => matchesRoleFilter(n, roleFilter));
+    const matching = list.filter((n) => matchesRoleFilter(n, roleFilter));
+    if (!matching.some((n) => !n.read && n.ref)) return matching;
+
+    const reqByRef = new Map();
+    getRequisitions().forEach((r) => {
+      if (r && r.rf_control_no) reqByRef.set(String(r.rf_control_no).trim().toLowerCase(), r);
+    });
+    const aocByRef = new Map();
+    readJson(STORAGE_KEYS.AOCS, defaultAocs).forEach((a) => {
+      if (a && a.reqNo) aocByRef.set(String(a.reqNo).trim().toLowerCase(), a);
+    });
+    const newestAdminNotifIdByRef = new Map();
+    list.forEach((n) => {
+      if (!n) return;
+      if (String(n.targetRole || '').trim().toLowerCase() !== 'admin') return;
+      const rKey = String(n.ref || '').trim().toLowerCase();
+      if (!rKey) return;
+      const nId = Number(n.id || 0);
+      if (nId > (newestAdminNotifIdByRef.get(rKey) || 0)) {
+        newestAdminNotifIdByRef.set(rKey, nId);
+      }
+    });
+
+    return matching.filter(
+      (n) => !isNotificationResolvedForBell(n, matching, reqByRef, aocByRef, newestAdminNotifIdByRef)
+    );
   }
 
   function markNotificationRead(id) {
@@ -2696,6 +2934,12 @@
       writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
       global.LeyecoUserPopover?.refreshNotifications?.();
     }
+  }
+
+  function dismissRegistrationNotificationsLocally(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return;
+    dismissNotificationsLocallyByRef(cleanEmail, ['registration', 'new account'], ['Admin']);
   }
 
   /* --------------------------------------------------------------------------
@@ -3746,6 +3990,14 @@
     saveAocs(aocs);
 
     if (done) {
+      const aocDismissRoles = ['BAC Member', 'BAC Abstract', 'BAC', 'BAC Chair', 'BAC Chairman'];
+      dismissNotificationsLocallyByRef(reqNo, ['aoc submitted'], aocDismissRoles);
+      pushCloud((sdk) =>
+        sdk.dismissNotificationsByRef?.(reqNo, {
+          targetRoles: aocDismissRoles,
+          titleIncludes: ['aoc submitted'],
+        })
+      );
       syncAocWinnersToPoQueue(aoc);
       const reqs = getRequisitions();
       const hitReq = reqs.find((r) => r.rf_control_no === reqNo);
@@ -4617,8 +4869,8 @@
     return normalizePoRecord(item);
   }
 
-  async function ensureCloudReady() {
-    const sdk = global.LeyecoFirebaseSDK;
+  async function ensureCloudReady(timeoutMs = 15000) {
+    const sdk = global.LeyecoFirebaseSDK || (await waitForCloudSdk(timeoutMs));
     if (!sdk) return null;
     try {
       await sdk.ready;
@@ -4693,6 +4945,20 @@
     const pos = getPurchaseOrders();
     const item = pos.find((p) => Number(p.id) === Number(poId)) || pos.find((p) => p.reqNo === String(options.reqNo || ''));
     const supplierEmail = String(options.supplierEmail || item?.supplierEmail || '').trim().toLowerCase();
+    if (item && supplierEmail) {
+      item.supplierEmail = supplierEmail;
+      savePurchaseOrders(pos);
+      try {
+        const sdk = await ensureCloudReady();
+        if (sdk?.updatePurchaseOrderSupplierEmail) {
+          await sdk.updatePurchaseOrderSupplierEmail(item, supplierEmail);
+        } else if (sdk?.savePurchaseOrder) {
+          await sdk.savePurchaseOrder(item);
+        }
+      } catch (err) {
+        console.warn('Could not persist supplierEmail to Cloud Firestore:', err);
+      }
+    }
     const amount = item
       ? (item.items || []).reduce((sum, it) => sum + Number(it.qty || it.orderedQty || 0) * Number(it.unitPrice || 0), 0)
       : Number(options.amount || 0);
@@ -4827,7 +5093,7 @@
     pushCloud((sdk) => {
       const ops = [
         sdk.updatePurchaseOrderStatus
-          ? sdk.updatePurchaseOrderStatus(item, item.status)
+          ? sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
           : sdk.savePurchaseOrder(item),
       ];
       if (hitReq) {
@@ -4856,7 +5122,7 @@
     const { pos, item, archive, record, reqs, hitReq } = built;
 
     const poSaved = sdk.updatePurchaseOrderStatus
-      ? await sdk.updatePurchaseOrderStatus(item, item.status)
+      ? await sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
       : await sdk.savePurchaseOrder(item);
     if (!poSaved) {
       throw new Error('Cloud Firestore rejected completing this Purchase Order delivery.');
@@ -4970,7 +5236,7 @@
     pushCloud((sdk) => {
       const ops = [
         sdk.updatePurchaseOrderStatus
-          ? sdk.updatePurchaseOrderStatus(item, item.status)
+          ? sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
           : sdk.savePurchaseOrder(item),
       ];
       if (hitReq) {
@@ -5000,7 +5266,7 @@
     const { pos, item, reqs, hitReq, receiverName, backorderCount } = built;
 
     const poSaved = sdk.updatePurchaseOrderStatus
-      ? await sdk.updatePurchaseOrderStatus(item, item.status)
+      ? await sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
       : await sdk.savePurchaseOrder(item);
     if (!poSaved) {
       throw new Error('Cloud Firestore rejected updating this Purchase Order delivery.');
@@ -5150,17 +5416,18 @@
   syncFromServer();
   connectLiveWorkflowEvents();
 
-  if (global.LeyecoFirebaseSDK?.ready) {
-    Promise.resolve(global.LeyecoFirebaseSDK.ready)
-      .then(() => {
-        if (global.LeyecoFirebaseSDK?.isSignedIn?.()) {
+  waitForCloudSdk()
+    .then((sdk) => {
+      if (!sdk?.ready) return;
+      return Promise.resolve(sdk.ready).then(() => {
+        if (sdk.isSignedIn?.()) {
           syncFromServer();
           startCloudLiveSyncIfSignedIn();
         }
         connectLiveWorkflowEvents();
-      })
-      .catch(() => {});
-  }
+      });
+    })
+    .catch(() => {});
 
   window.addEventListener('leyeco:firebase-auth-changed', (ev) => {
     if (ev?.detail?.user) {
@@ -6136,6 +6403,8 @@
     resubmitRequisitionAsync,
     cancelRequisition,
     cancelRequisitionAsync,
+    removeRequisitionLocallyByAdmin,
+    removeRequisitionsLocallyByAdminBatch,
     getChangeRequests,
     submitChangeRequest,
     reviewChangeRequest,
@@ -6143,10 +6412,13 @@
     getSignatureHistory: getSigHistory,
     getNotifications,
     addNotification,
+    isServerHydrated: () => Boolean(serverHydrated),
     markNotificationRead,
     markAllNotificationsRead,
     clearReadNotifications,
     deleteNotificationById,
+    dismissNotificationsLocallyByRef,
+    dismissRegistrationNotificationsLocally,
     getAocs,
     saveAocs,
     ensureAocForReq,

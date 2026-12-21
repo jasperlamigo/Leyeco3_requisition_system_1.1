@@ -131,8 +131,56 @@
   /* --------------------------------------------------------------------------
    * Firebase Modular SDK Bridge Helper
    * ----------------------------------------------------------------------- */
-  async function getCloudSdk() {
-    const sdk = global.LeyecoFirebaseSDK;
+  function hasFirebaseBridgeScript() {
+    try {
+      if (typeof document === 'undefined') return false;
+      if (document.readyState === 'loading') return true;
+      return Boolean(document.querySelector('script[src*="firebase-sdk-bridge"]'));
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  async function waitForSdkAttachment(timeoutMs = 15000) {
+    if (global.LeyecoFirebaseSDK) return global.LeyecoFirebaseSDK;
+    if (!hasFirebaseBridgeScript()) return null;
+    return await new Promise((resolve) => {
+      let settled = false;
+      let pollId = null;
+      let timerId = null;
+      const finish = (sdk) => {
+        if (settled) return;
+        settled = true;
+        if (pollId) clearInterval(pollId);
+        if (timerId) clearTimeout(timerId);
+        try {
+          global.removeEventListener?.('leyeco:firebase-sdk-ready', onReadyEvent);
+        } catch (_e) {
+          // ignore
+        }
+        resolve(sdk || null);
+      };
+      const onReadyEvent = () => {
+        if (global.LeyecoFirebaseSDK) finish(global.LeyecoFirebaseSDK);
+      };
+      try {
+        global.addEventListener?.('leyeco:firebase-sdk-ready', onReadyEvent, { once: true });
+      } catch (_e) {
+        // ignore
+      }
+      pollId = setInterval(() => {
+        if (global.LeyecoFirebaseSDK) {
+          finish(global.LeyecoFirebaseSDK);
+        } else if (typeof document !== 'undefined' && document.readyState === 'complete' && !hasFirebaseBridgeScript()) {
+          finish(null);
+        }
+      }, 50);
+      timerId = setTimeout(() => finish(global.LeyecoFirebaseSDK || null), timeoutMs);
+    });
+  }
+
+  async function getCloudSdk(timeoutMs = 15000) {
+    const sdk = global.LeyecoFirebaseSDK || (await waitForSdkAttachment(timeoutMs));
     if (!sdk) return null;
     try {
       await sdk.ready;
@@ -180,6 +228,100 @@
 
   let memoryDb = null;
   let memorySessionUser = null;
+  let sessionHydrationPromise = null;
+
+  function readStoredLoginSessionId() {
+    try {
+      return String(global.sessionStorage?.getItem('leyeco_login_session_id') || '').trim();
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  async function hydrateSessionUserFromCloud(db) {
+    const existingLocalSess = getSessionUser(db);
+    const preservedLoginSessionId = existingLocalSess?.loginSessionId || readStoredLoginSessionId() || undefined;
+    const sdk = await getCloudSdk();
+    if (sdk && sdk.isSignedIn()) {
+      try {
+        const cloudUser = await sdk.fetchCurrentUserProfile();
+        const cloudStatus = String(cloudUser?.status || '').trim().toLowerCase();
+        const cloudRole = String(cloudUser?.role || '').trim();
+        if (cloudUser && cloudStatus === 'active' && cloudRole) {
+          const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
+          const srvUser = srvSess.ok && srvSess.data?.authenticated ? srvSess.data.user : null;
+          const srvOutOfSync =
+            !srvUser ||
+            String(srvUser.role || '').trim() !== cloudRole ||
+            String(srvUser.secondary_role || '').trim() !== String(cloudUser.secondary_role || '').trim() ||
+            String(srvUser.email || '').trim().toLowerCase() !== String(cloudUser.email || '').trim().toLowerCase() ||
+            String(srvUser.status || '').trim().toLowerCase() !== 'active';
+          if (srvOutOfSync) {
+            const idToken = await sdk.getAuthUser()?.getIdToken?.().catch(() => null);
+            if (idToken) {
+              await callServerDb('auth/firebase-session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+                body: JSON.stringify({ idToken }),
+              }).catch(() => {});
+            }
+          }
+          if (preservedLoginSessionId && !cloudUser.loginSessionId) {
+            cloudUser.loginSessionId = preservedLoginSessionId;
+          }
+          setSessionUser(cloudUser);
+          return cloudUser;
+        }
+        // Signed in on Firebase Auth, but Firestore profile is missing/pending/inactive
+        setSessionUser(null);
+        return null;
+      } catch (_e) {
+        // Fall through to server session verification (or direct Firebase ID token exchange) on transient Firestore read errors
+      }
+      const idToken = await sdk.getAuthUser()?.getIdToken?.().catch(() => null);
+      if (idToken) {
+        const exchanged = await callServerDb('auth/firebase-session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken }),
+        });
+        if (exchanged.ok && exchanged.res.ok && exchanged.data?.sessionIssued && exchanged.data.user) {
+          const restoredUser = Object.assign({}, exchanged.data.user, {
+            authSource: 'firebase',
+            loginSessionId: preservedLoginSessionId,
+          });
+          setSessionUser(restoredUser);
+          return restoredUser;
+        }
+      }
+    }
+
+    const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
+    if (srvSess.ok && srvSess.res.ok && srvSess.data?.authenticated && srvSess.data.user) {
+      const dbUser = Object.assign({}, srvSess.data.user, {
+        loginSessionId: preservedLoginSessionId,
+      });
+      setSessionUser(dbUser);
+      return dbUser;
+    }
+
+    setSessionUser(null);
+    return null;
+  }
+
+  async function ensureActiveSessionUser(db, options = {}) {
+    if (!options.forceRefresh) {
+      const cached = getSessionUser(db);
+      if (cached) return cached;
+    }
+    if (sessionHydrationPromise) {
+      return await sessionHydrationPromise;
+    }
+    sessionHydrationPromise = hydrateSessionUserFromCloud(db).finally(() => {
+      sessionHydrationPromise = null;
+    });
+    return await sessionHydrationPromise;
+  }
 
   function purgeLegacyMirror() {
     try {
@@ -402,89 +544,81 @@
 
     // ---- AUTH ROUTES --------------------------------------------------------
     if (route === 'auth/admin_status') {
+      const ADMIN_RECREATE_TOKEN_KEY = 'leyeco_admin_recreate_token_v1';
+      let localToken = '';
+      try {
+        localToken = String(
+          init?.headers?.['X-Admin-Recovery-Token'] ||
+            init?.headers?.['x-admin-recovery-token'] ||
+            global.localStorage?.getItem?.(ADMIN_RECREATE_TOKEN_KEY) ||
+            ''
+        ).trim();
+      } catch (_e) {
+        localToken = '';
+      }
+
       let cloudHasAdmin = false;
       let cloudKnown = false;
+      let cloudRecoveryRequired = false;
+      let cloudRecoveryTokenValid = false;
       const sdk = await getCloudSdk();
       if (sdk && typeof sdk.getAdminBootstrapStatus === 'function') {
-        const st = await sdk.getAdminBootstrapStatus().catch(() => ({ known: false, adminExists: false }));
+        const st = await sdk
+          .getAdminBootstrapStatus(localToken)
+          .catch(() => ({ known: false, adminExists: false, recoveryRequired: false, recoveryTokenValid: false }));
         if (st?.known) {
           cloudKnown = true;
           cloudHasAdmin = Boolean(st.adminExists);
+          cloudRecoveryRequired = Boolean(st.recoveryRequired);
+          cloudRecoveryTokenValid = Boolean(st.recoveryTokenValid);
         }
       }
 
       let serverHasAdmin = false;
       let serverKnown = false;
+      let serverRecoveryRequired = false;
+      let serverRecoveryTokenValid = false;
       if (!cloudHasAdmin) {
-        const srv = await callServerDb('auth/admin-status', { method: 'GET', cache: 'no-store' });
+        const hdrs = localToken ? { 'X-Admin-Recovery-Token': localToken } : undefined;
+        const srv = await callServerDb('auth/admin-status', { method: 'GET', cache: 'no-store', headers: hdrs });
         if (srv.ok && srv.res.ok && srv.data?.success) {
           serverKnown = true;
           serverHasAdmin = Boolean(srv.data.hasDatabaseAdmin);
+          serverRecoveryRequired = Boolean(srv.data.recoveryRequired);
+          serverRecoveryTokenValid = Boolean(srv.data.recoveryTokenValid);
         }
       }
 
       // Fail-closed: if neither Firestore nor server confirmed admin status, keep Admin registration blocked
       const hasDatabaseAdmin = cloudKnown || serverKnown ? Boolean(cloudHasAdmin || serverHasAdmin) : true;
+      const recoveryRequired = Boolean(!hasDatabaseAdmin && (cloudRecoveryRequired || serverRecoveryRequired));
+      const recoveryTokenValid = Boolean(
+        recoveryRequired &&
+          ((cloudRecoveryRequired && cloudRecoveryTokenValid) ||
+            (!cloudRecoveryRequired && serverRecoveryRequired && serverRecoveryTokenValid))
+      );
+      const canShowAdminRole = Boolean(!hasDatabaseAdmin && (!recoveryRequired || recoveryTokenValid));
       return jsonRes(200, {
         success: true,
         hasDatabaseAdmin,
+        recoveryRequired,
+        recoveryTokenValid,
+        canShowAdminRole,
         serverKnown,
         cloudKnown,
       });
     }
 
     if (route === 'auth/session') {
-      const existingLocalSess = getSessionUser(db);
-      const sdk = await getCloudSdk();
-      if (sdk && sdk.isSignedIn()) {
-        try {
-          const cloudUser = await sdk.fetchCurrentUserProfile();
-          if (cloudUser && cloudUser.status === 'active' && String(cloudUser.role || '').trim()) {
-            const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
-            if (!srvSess.ok || !srvSess.data?.authenticated) {
-              const idToken = await sdk.getAuthUser()?.getIdToken?.().catch(() => null);
-              if (idToken) {
-                await callServerDb('auth/firebase-session', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-                  body: JSON.stringify({ idToken }),
-                }).catch(() => {});
-              }
-            }
-            if (existingLocalSess?.loginSessionId && !cloudUser.loginSessionId) {
-              cloudUser.loginSessionId = existingLocalSess.loginSessionId;
-            }
-            setSessionUser(cloudUser);
-            return jsonRes(200, {
-              success: true,
-              authenticated: true,
-              user: cloudUser,
-              redirect: global.LeyecoData.roleRedirect(cloudUser.role),
-            });
-          }
-          // Signed in on Firebase Auth, but Firestore profile is missing/pending/inactive
-          setSessionUser(null);
-          return jsonRes(200, { success: true, authenticated: false, user: null, redirect: '../auth/index.html' });
-        } catch (e) {
-          // Do not trust unverified localStorage session on Firestore error
-        }
-      }
-
-      const srvSess = await callServerDb('auth/session', { method: 'GET', cache: 'no-store' });
-      if (srvSess.ok && srvSess.res.ok && srvSess.data?.authenticated && srvSess.data.user) {
-        const dbUser = Object.assign({}, srvSess.data.user, {
-          loginSessionId: existingLocalSess?.loginSessionId || undefined,
-        });
-        setSessionUser(dbUser);
+      const activeUser = await ensureActiveSessionUser(db, { forceRefresh: true });
+      if (activeUser && activeUser.status === 'active' && String(activeUser.role || '').trim()) {
         return jsonRes(200, {
           success: true,
           authenticated: true,
-          user: dbUser,
-          redirect: srvSess.data.redirect || global.LeyecoData.roleRedirect(dbUser.role),
+          user: activeUser,
+          redirect: global.LeyecoData.roleRedirect(activeUser.role),
         });
       }
-
-      // Strictly clear any stale local session when neither Firebase Auth nor server cookie is authenticated
       setSessionUser(null);
       return jsonRes(200, { success: true, authenticated: false, user: null, redirect: '../auth/index.html' });
     }
@@ -754,7 +888,10 @@
     }
 
     // ---- AUTHENTICATED SESSION CHECK FOR ADMIN & WORKFLOW ROUTES -----------
-    const currentUser = getSessionUser(db);
+    let currentUser = getSessionUser(db);
+    if (!currentUser) {
+      currentUser = await ensureActiveSessionUser(db);
+    }
     if (!currentUser) {
       return jsonRes(401, {
         success: false,
@@ -772,12 +909,39 @@
         const targetEmail = String(currentUser.email || '').trim().toLowerCase();
         const targetId = Number(currentUser.id);
         const targetUid = String(currentUser.uid || '').trim();
+        const deletedRoleLower = String(currentUser.role || '').trim().toLowerCase();
+        const isSelfDeletingAdmin = deletedRoleLower === 'admin' || deletedRoleLower === 'super_admin';
+
+        // If Admin deletes their own account, generate a one-time recovery token bound to THIS device only
+        let recoveryTokenRaw = '';
+        let recoveryTokenHash = '';
+        if (isSelfDeletingAdmin && global.crypto?.getRandomValues && global.crypto?.subtle) {
+          try {
+            const bytes = new Uint8Array(32);
+            global.crypto.getRandomValues(bytes);
+            recoveryTokenRaw = Array.from(bytes)
+              .map((b) => b.toString(16).padStart(2, '0'))
+              .join('');
+            const enc = new TextEncoder().encode(recoveryTokenRaw);
+            const digest = await global.crypto.subtle.digest('SHA-256', enc);
+            recoveryTokenHash = Array.from(new Uint8Array(digest))
+              .map((b) => b.toString(16).padStart(2, '0'))
+              .join('');
+            global.localStorage?.setItem?.('leyeco_admin_recreate_token_v1', recoveryTokenRaw);
+          } catch (_e) {
+            recoveryTokenRaw = '';
+            recoveryTokenHash = '';
+          }
+        }
 
         // 1. Delete from Server Accounts DB (sessions, resets, login history, user record)
         await callServerDb('auth/profile', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'delete_account' }),
+          body: JSON.stringify({
+            action: 'delete_account',
+            admin_recreate_token_hash: recoveryTokenHash || undefined,
+          }),
         }).catch(() => {});
 
         // 2. Delete all matching records from local mirror DB (users, login history, resets, signatures)
@@ -811,6 +975,61 @@
             }
           });
         }
+        const targetNameLower = String(currentUser.full_name || '').trim().toLowerCase();
+        if (Array.isArray(db.drafts)) {
+          db.drafts = db.drafts.filter((d) => String(d?.ownerUid || '').trim() !== targetUid);
+        }
+        if (Array.isArray(db.notifications)) {
+          db.notifications = db.notifications.filter((n) => {
+            const nUid = String(n?.targetUid || '').trim();
+            const cUid = String(n?.createdByUid || '').trim();
+            const nRef = String(n?.ref || '').trim().toLowerCase();
+            return (
+              (!targetUid || (nUid !== targetUid && cUid !== targetUid)) &&
+              (!targetEmail || nRef !== targetEmail)
+            );
+          });
+        }
+        if (Array.isArray(db.audit_logs)) {
+          db.audit_logs = db.audit_logs.filter((h) => {
+            const hUid = String(h?.ownerUid || '').trim();
+            const hEm = String(h?.ownerEmail || h?.email || '').trim().toLowerCase();
+            return (!targetUid || hUid !== targetUid) && (!targetEmail || hEm !== targetEmail);
+          });
+        }
+        if (Array.isArray(db.signature_change_requests)) {
+          db.signature_change_requests = db.signature_change_requests.filter((cr) => {
+            const cUid = String(cr?.ownerUid || '').trim();
+            const cEm = String(cr?.ownerEmail || cr?.email || '').trim().toLowerCase();
+            return (!targetUid || cUid !== targetUid) && (!targetEmail || cEm !== targetEmail);
+          });
+        }
+        if (Array.isArray(db.requisitions)) {
+          db.requisitions = db.requisitions.filter(
+            (r) => String(r?.ownerUid || '').trim() !== targetUid
+          );
+        }
+        if (Array.isArray(db.purchase_orders)) {
+          db.purchase_orders = db.purchase_orders.filter((p) => {
+            const rUid = String(p?.reqOwnerUid || '').trim();
+            const oUid = String(p?.ownerUid || '').trim();
+            return rUid !== targetUid && !(oUid === targetUid && !rUid);
+          });
+        }
+        if (Array.isArray(db.aocs)) {
+          db.aocs = db.aocs.filter((a) => {
+            const rUid = String(a?.reqOwnerUid || '').trim();
+            const oUid = String(a?.ownerUid || '').trim();
+            return rUid !== targetUid && !(oUid === targetUid && !rUid);
+          });
+        }
+        if (db.specimen_signatures && typeof db.specimen_signatures === 'object' && targetNameLower) {
+          Object.keys(db.specimen_signatures).forEach((k) => {
+            if (String(db.specimen_signatures[k]?.fullName || '').trim().toLowerCase() === targetNameLower) {
+              delete db.specimen_signatures[k];
+            }
+          });
+        }
         saveDb(db);
 
         // 3. Delete from Cloud Firestore (users/{uid}, user_signatures/{uid}, direct notifications) AND Firebase Auth
@@ -822,7 +1041,9 @@
           const matchesSignedInFirebaseUser =
             (!targetEmail || fbEmail === targetEmail) || (targetUid && fbUid === targetUid);
           if (matchesSignedInFirebaseUser) {
-            cloudDeleteResult = await sdk.deleteOwnUser().catch(() => null);
+            cloudDeleteResult = await sdk
+              .deleteOwnUser({ isAdmin: isSelfDeletingAdmin, recoveryTokenHash })
+              .catch(() => null);
           }
           await sdk.signOutFirebase().catch(() => {});
         }
@@ -975,6 +1196,206 @@
       }
     }
 
+    if (route === 'admin/delete_login_history') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteLoginHistoryEvent !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete login history from Cloud Firestore.',
+        });
+      }
+      const targetId = Number(body.id ?? body.numericId);
+      const targetDocId = String(body.docId || body.eventId || '').trim();
+      const targetEmail = String(body.email || '').trim().toLowerCase();
+      const targetTs = String(body.timestamp || '').trim();
+      const targetMethod = String(body.method || '').trim().toLowerCase();
+
+      const deletedCloud = await sdk.deleteLoginHistoryEvent({
+        id: targetId,
+        docId: targetDocId,
+        eventId: String(body.eventId || '').trim(),
+        email: targetEmail,
+        timestamp: targetTs,
+        method: body.method || '',
+      });
+      if (!deletedCloud) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete login history record from Cloud Firestore.',
+        });
+      }
+
+      if (Array.isArray(db.login_history)) {
+        db.login_history = db.login_history.filter((h) => {
+          if (!h) return false;
+          const hDocId = String(h.docId || h.eventId || '').trim();
+          if (targetDocId && hDocId && hDocId === targetDocId) return false;
+          if (Number.isFinite(targetId) && targetId > 0 && Number(h.id) === targetId) return false;
+          const hEm = String(h.email || '').trim().toLowerCase();
+          const hTs = String(h.timestamp || h.created_at || '').trim();
+          const hMethod = String(h.method || '').trim().toLowerCase();
+          if (targetEmail && targetTs && hEm === targetEmail && hTs === targetTs && (!targetMethod || hMethod === targetMethod)) {
+            return false;
+          }
+          return true;
+        });
+        saveDb(db);
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-login-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            idToken: idToken || '',
+            id: Number.isFinite(targetId) ? targetId : undefined,
+            docId: targetDocId,
+            eventId: String(body.eventId || '').trim(),
+            email: targetEmail,
+            timestamp: targetTs,
+            method: body.method || '',
+          }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, message: 'Login history entry deleted.' });
+    }
+
+    if (route === 'admin/delete_requisition') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteRequisitionByAdmin !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete requisitions from Cloud Firestore.',
+        });
+      }
+      const targetId = Number(body.id ?? body.numericId);
+      const targetDocId = String(body.docId || body.reqId || '').trim();
+      const targetRfNo = String(body.rf_control_no || body.rfControlNo || '').trim();
+
+      const deletedCloud = await sdk.deleteRequisitionByAdmin({
+        id: targetId,
+        docId: targetDocId,
+        reqId: String(body.reqId || '').trim(),
+        rf_control_no: targetRfNo,
+      });
+      if (!deletedCloud) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete requisition from Cloud Firestore.',
+        });
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-requisition', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            idToken: idToken || '',
+            id: Number.isFinite(targetId) ? targetId : undefined,
+            docId: targetDocId,
+            reqId: String(body.reqId || '').trim(),
+            rf_control_no: targetRfNo,
+          }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, message: 'Requisition deleted.' });
+    }
+
+    if (route === 'admin/delete_login_history_batch') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteLoginHistoryBatch !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete login history from Cloud Firestore.',
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+      if (!items.length) {
+        return jsonRes(400, { success: false, error: 'No login history records selected.' });
+      }
+      const result = await sdk.deleteLoginHistoryBatch(items);
+      if (!result?.ok) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete selected login history records from Cloud Firestore.',
+        });
+      }
+
+      if (Array.isArray(db.login_history)) {
+        const matchEntry = (h) => items.some((target) => {
+          const targetId = Number(target.id ?? target.numericId);
+          const targetDocId = String(target.docId || target.eventId || '').trim();
+          const targetEmail = String(target.email || '').trim().toLowerCase();
+          const targetTs = String(target.timestamp || '').trim();
+          const targetMethod = String(target.method || '').trim().toLowerCase();
+          const hDocId = String(h?.docId || h?.eventId || '').trim();
+          if (targetDocId && hDocId && hDocId === targetDocId) return true;
+          if (Number.isFinite(targetId) && targetId > 0 && Number(h?.id) === targetId) return true;
+          const hEm = String(h?.email || '').trim().toLowerCase();
+          const hTs = String(h?.timestamp || h?.created_at || '').trim();
+          const hMethod = String(h?.method || '').trim().toLowerCase();
+          return Boolean(targetEmail && targetTs && hEm === targetEmail && hTs === targetTs && (!targetMethod || hMethod === targetMethod));
+        });
+        db.login_history = db.login_history.filter((h) => h && !matchEntry(h));
+        saveDb(db);
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-login-history-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken: idToken || '', items }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, deleted: result.deleted, message: `Deleted ${result.deleted} login record(s).` });
+    }
+
+    if (route === 'admin/delete_requisitions_batch') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteRequisitionsByAdminBatch !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete requisitions from Cloud Firestore.',
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+      if (!items.length) {
+        return jsonRes(400, { success: false, error: 'No requisitions selected.' });
+      }
+      const result = await sdk.deleteRequisitionsByAdminBatch(items);
+      if (!result?.ok) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete selected requisitions from Cloud Firestore.',
+        });
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-requisitions-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken: idToken || '', items }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, deleted: result.deleted, message: `Deleted ${result.deleted} requisition(s).` });
+    }
+
     if (route === 'admin/approve_user') {
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
@@ -1031,9 +1452,20 @@
           ref: targetEmail,
         }).catch(() => {});
       }
-      if (typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
-        const lowerNext = nextStatus.toLowerCase();
-        if (targetEmail && (lowerNext === 'active' || lowerNext === 'rejected')) {
+      const lowerNext = nextStatus.toLowerCase();
+      if (targetEmail && (lowerNext === 'active' || lowerNext === 'rejected')) {
+        const cleanTargetEmail = targetEmail.toLowerCase();
+        if (Array.isArray(db.notifications)) {
+          db.notifications = db.notifications.filter((n) => {
+            if (!n) return false;
+            const refLower = String(n.ref || '').trim().toLowerCase();
+            const titleLower = String(n.title || '').toLowerCase();
+            return !(refLower === cleanTargetEmail && (titleLower.includes('registration') || titleLower.includes('new account')));
+          });
+          saveDb(db);
+        }
+        global.LeyecoRequisitionStore?.dismissRegistrationNotificationsLocally?.(cleanTargetEmail);
+        if (typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
           sdk.dismissRegistrationNotificationsForEmail(targetEmail).catch(() => {});
         }
       }
@@ -1050,6 +1482,25 @@
       if (existingIdx >= 0) {
         lastMergedAdminUsers[existingIdx] = Object.assign({}, lastMergedAdminUsers[existingIdx], updatedUser);
       }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/sync-firestore-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            action: 'upsert',
+            idToken: idToken || '',
+            uid: targetUid,
+            email: targetEmail,
+            full_name: targetName,
+            department: resolvedTarget?.department || '',
+            gender: resolvedTarget?.gender || 'male',
+            status: nextStatus,
+            role: nextRole,
+            secondary_role: nextSecRole,
+          }),
+        }).catch(() => {});
+      }).catch(() => {});
 
       if (targetEmail) {
         const roleLabel = `${nextRole || 'Staff'}${nextSecRole ? ' + ' + nextSecRole : ''}`;
@@ -1153,6 +1604,24 @@
         });
       }
 
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/sync-firestore-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            action: 'upsert',
+            idToken: idToken || '',
+            uid: targetUid,
+            email: targetEmail,
+            full_name: targetName,
+            department: resolvedTarget?.department || '',
+            status: resolvedTarget?.status || 'active',
+            role: nextRole,
+            secondary_role: nextSecRole,
+          }),
+        }).catch(() => {});
+      }).catch(() => {});
+
       if (targetEmail) {
         dispatchNotificationEmail({
           to: [targetEmail],
@@ -1185,7 +1654,8 @@
       const resolvedTarget = await resolveAdminTargetUser(body, sdk);
       const targetUid = String(body.uid || resolvedTarget?.uid || '').trim();
       const targetEmail = String(body.email || resolvedTarget?.email || '').trim().toLowerCase();
-      const targetName = String(resolvedTarget?.full_name || targetEmail || 'User').trim();
+      const targetName = String(body.full_name || resolvedTarget?.full_name || targetEmail || 'User').trim();
+      const targetNameLower = String(body.full_name || resolvedTarget?.full_name || '').trim().toLowerCase();
       if (!targetUid) {
         return jsonRes(404, { success: false, error: 'User account was not found in Cloud Firestore.' });
       }
@@ -1198,7 +1668,11 @@
       }
 
       try {
-        const deleted = await sdk.adminDeleteUser(targetUid);
+        const deleted = await sdk.adminDeleteUser(targetUid, {
+          email: targetEmail,
+          fullName: body.full_name || resolvedTarget?.full_name || '',
+          role: resolvedTarget?.role || body.role || '',
+        });
         if (!deleted) {
           return jsonRes(500, { success: false, error: 'Unable to delete account from Cloud Firestore.' });
         }
@@ -1221,11 +1695,148 @@
           )
       );
 
+      db.users = (db.users || []).filter(
+        (x) =>
+          !(
+            (targetUid && String(x?.uid || '').trim() === targetUid) ||
+            (targetEmail && String(x?.email || '').trim().toLowerCase() === targetEmail)
+          )
+      );
+      if (Array.isArray(db.login_history)) {
+        db.login_history = db.login_history.filter((h) => {
+          const hEmail = String(h?.email || '').trim().toLowerCase();
+          const hUid = String(h?.ownerUid || '').trim();
+          const hName = String(h?.full_name || '').trim().toLowerCase();
+          return (
+            (!targetUid || hUid !== targetUid) &&
+            (!targetEmail || hEmail !== targetEmail) &&
+            (!targetNameLower || hName !== targetNameLower)
+          );
+        });
+      }
+      if (db.user_signatures && typeof db.user_signatures === 'object') {
+        Object.keys(db.user_signatures).forEach((k) => {
+          const entry = db.user_signatures[k];
+          const kLower = String(k || '').trim().toLowerCase();
+          const eEmail = String(entry?.email || '').trim().toLowerCase();
+          const eUid = String(entry?.uid || '').trim();
+          const eName = String(entry?.fullName || '').trim().toLowerCase();
+          if (
+            (targetEmail && (kLower === targetEmail || eEmail === targetEmail)) ||
+            (targetUid && (k === targetUid || eUid === targetUid)) ||
+            (targetNameLower && eName === targetNameLower)
+          ) {
+            delete db.user_signatures[k];
+          }
+        });
+      }
+      if (db.specimen_signatures && typeof db.specimen_signatures === 'object' && targetNameLower) {
+        Object.keys(db.specimen_signatures).forEach((k) => {
+          if (String(db.specimen_signatures[k]?.fullName || '').trim().toLowerCase() === targetNameLower) {
+            delete db.specimen_signatures[k];
+          }
+        });
+      }
+      if (Array.isArray(db.audit_logs)) {
+        db.audit_logs = db.audit_logs.filter((h) => {
+          const hUid = String(h?.ownerUid || '').trim();
+          const hEm = String(h?.ownerEmail || h?.email || '').trim().toLowerCase();
+          const hNm = String(h?.approverName || '').trim().toLowerCase();
+          return (
+            (!targetUid || hUid !== targetUid) &&
+            (!targetEmail || hEm !== targetEmail) &&
+            (!targetNameLower || hNm !== targetNameLower)
+          );
+        });
+      }
+      if (Array.isArray(db.signature_change_requests)) {
+        db.signature_change_requests = db.signature_change_requests.filter((cr) => {
+          const cUid = String(cr?.ownerUid || '').trim();
+          const cEm = String(cr?.ownerEmail || cr?.email || '').trim().toLowerCase();
+          const cNm = String(cr?.approverName || '').trim().toLowerCase();
+          return (
+            (!targetUid || cUid !== targetUid) &&
+            (!targetEmail || cEm !== targetEmail) &&
+            (!targetNameLower || cNm !== targetNameLower)
+          );
+        });
+      }
+      const deletedReqIds = new Set();
+      const deletedReqNos = new Set();
+      if (Array.isArray(db.requisitions)) {
+        db.requisitions = db.requisitions.filter((r) => {
+          const rUid = String(r?.ownerUid || '').trim();
+          const rEm = String(r?.requestor_email || '').trim().toLowerCase();
+          const match = (targetUid && rUid === targetUid) || (targetEmail && rEm === targetEmail);
+          if (match) {
+            if (r?.id !== undefined && r?.id !== null) deletedReqIds.add(String(r.id));
+            if (r?.rf_control_no) deletedReqNos.add(String(r.rf_control_no));
+          }
+          return !match;
+        });
+      }
+      if (Array.isArray(db.purchase_orders)) {
+        db.purchase_orders = db.purchase_orders.filter((p) => {
+          const rUid = String(p?.reqOwnerUid || '').trim();
+          const oUid = String(p?.ownerUid || '').trim();
+          return !(
+            (targetUid && (rUid === targetUid || (oUid === targetUid && !rUid))) ||
+            deletedReqIds.has(String(p?.reqId || '')) ||
+            deletedReqNos.has(String(p?.reqNo || ''))
+          );
+        });
+      }
+      if (Array.isArray(db.aocs)) {
+        db.aocs = db.aocs.filter((a) => {
+          const rUid = String(a?.reqOwnerUid || '').trim();
+          const oUid = String(a?.ownerUid || '').trim();
+          return !(
+            (targetUid && (rUid === targetUid || (oUid === targetUid && !rUid))) ||
+            deletedReqIds.has(String(a?.reqId || '')) ||
+            deletedReqNos.has(String(a?.reqNo || ''))
+          );
+        });
+      }
+      if (Array.isArray(db.notifications)) {
+        db.notifications = db.notifications.filter((n) => {
+          const nUid = String(n?.targetUid || '').trim();
+          const cUid = String(n?.createdByUid || '').trim();
+          const nRef = String(n?.ref || '').trim().toLowerCase();
+          return (
+            (!targetUid || (nUid !== targetUid && cUid !== targetUid)) &&
+            (!targetEmail || nRef !== targetEmail)
+          );
+        });
+      }
+      saveDb(db);
+      try {
+        global.LeyecoRequisitionStore?.syncFromServer?.();
+      } catch (_e) {
+        // ignore store refresh error
+      }
+
+      try {
+        const idToken = await sdk.getAuthUser()?.getIdToken?.();
+        await callServerDb('admin/sync-firestore-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            action: 'delete',
+            idToken: idToken || '',
+            uid: targetUid,
+            email: targetEmail,
+            full_name: body.full_name || resolvedTarget?.full_name || '',
+          }),
+        });
+      } catch (_e) {
+        // Non-fatal if server mirror sync fails after Firestore deletion
+      }
+
       return jsonRes(200, {
         success: true,
         source: 'firestore',
         deletedUser: resolvedTarget || { uid: targetUid, email: targetEmail, full_name: targetName },
-        message: `Deleted account ${targetName} from Cloud Firestore.`,
+        message: `Deleted account ${targetName} and all associated records from Cloud Firestore.`,
       });
     }
 
@@ -1257,60 +1868,41 @@
 
       const mergePayloadIntoDb = (sourceState) => {
         if (!sourceState || typeof sourceState !== 'object') return;
-        if (sourceState.profiles && Object.keys(sourceState.profiles).length) {
-          db.specimen_signatures = Object.assign({}, db.specimen_signatures, sourceState.profiles);
+        const isAuthoritativeCloud = sourceState.driver === 'firebase-cloud';
+        if (sourceState.profiles && typeof sourceState.profiles === 'object') {
+          db.specimen_signatures =
+            sourceState.replaceProfiles || isAuthoritativeCloud
+              ? sourceState.profiles
+              : Object.assign({}, db.specimen_signatures, sourceState.profiles);
         }
         if (sourceState.userSignatures && typeof sourceState.userSignatures === 'object') {
-          db.user_signatures = Object.assign({}, db.user_signatures || {}, sourceState.userSignatures);
+          db.user_signatures =
+            sourceState.replaceUserSignatures || isAuthoritativeCloud
+              ? sourceState.userSignatures
+              : Object.assign({}, db.user_signatures || {}, sourceState.userSignatures);
         }
-        if (Array.isArray(sourceState.requisitions) && sourceState.requisitions.length) {
-          db.requisitions = mergeRequisitions(db.requisitions, sourceState.requisitions);
+        if (Array.isArray(sourceState.requisitions)) {
+          db.requisitions = isAuthoritativeCloud
+            ? sourceState.requisitions.slice().sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0))
+            : mergeRequisitions(db.requisitions, sourceState.requisitions);
         }
-        if (Array.isArray(sourceState.aocs) && sourceState.aocs.length) {
-          const aocByReqNo = new Map();
-          (Array.isArray(db.aocs) ? db.aocs : []).forEach((a) => {
-            if (a && a.reqNo) aocByReqNo.set(String(a.reqNo), a);
-          });
-          sourceState.aocs.forEach((ca) => {
-            if (!ca || !ca.reqNo) return;
-            const key = String(ca.reqNo);
-            const prev = aocByReqNo.get(key) || {};
-            aocByReqNo.set(key, Object.assign({}, prev, ca));
-          });
-          db.aocs = Array.from(aocByReqNo.values());
+        if (Array.isArray(sourceState.aocs)) {
+          db.aocs = sourceState.aocs.slice();
         }
-        if (Array.isArray(sourceState.purchaseOrders) && sourceState.purchaseOrders.length) {
-          const poByReqNo = new Map();
-          (Array.isArray(db.purchase_orders) ? db.purchase_orders : []).forEach((p) => {
-            if (p && p.reqNo) poByReqNo.set(String(p.reqNo), p);
-          });
-          sourceState.purchaseOrders.forEach((cp) => {
-            if (!cp || !cp.reqNo) return;
-            const key = String(cp.reqNo);
-            const prev = poByReqNo.get(key) || {};
-            poByReqNo.set(key, Object.assign({}, prev, cp, { isCanvassDraft: cp.isCanvassDraft !== false }));
-          });
-          db.purchase_orders = Array.from(poByReqNo.values());
+        if (Array.isArray(sourceState.purchaseOrders)) {
+          db.purchase_orders = sourceState.purchaseOrders.map((cp) =>
+            Object.assign({}, cp, { isCanvassDraft: cp?.isCanvassDraft !== false })
+          );
         }
-        if (Array.isArray(sourceState.changeRequests) && sourceState.changeRequests.length) {
-          const crMap = new Map();
-          (Array.isArray(db.signature_change_requests) ? db.signature_change_requests : []).forEach((x) => {
-            if (x && x.id !== undefined) crMap.set(String(x.id), x);
-          });
-          sourceState.changeRequests.forEach((x) => {
-            if (x && x.id !== undefined) crMap.set(String(x.id), Object.assign({}, crMap.get(String(x.id)) || {}, x));
-          });
-          db.signature_change_requests = Array.from(crMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+        if (Array.isArray(sourceState.changeRequests)) {
+          db.signature_change_requests = sourceState.changeRequests
+            .slice()
+            .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
         }
-        if (Array.isArray(sourceState.sigHistory) && sourceState.sigHistory.length) {
-          const shMap = new Map();
-          (Array.isArray(db.audit_logs) ? db.audit_logs : []).forEach((x) => {
-            if (x && x.id !== undefined) shMap.set(String(x.id), x);
-          });
-          sourceState.sigHistory.forEach((x) => {
-            if (x && x.id !== undefined) shMap.set(String(x.id), Object.assign({}, shMap.get(String(x.id)) || {}, x));
-          });
-          db.audit_logs = Array.from(shMap.values()).sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+        if (Array.isArray(sourceState.sigHistory)) {
+          db.audit_logs = sourceState.sigHistory
+            .slice()
+            .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
         }
       };
 
@@ -1347,8 +1939,9 @@
         };
         if (Array.isArray(cloudNotifications)) {
           cloudNotifications.forEach(addIfOwned);
+        } else {
+          (db.notifications || []).forEach(addIfOwned);
         }
-        (db.notifications || []).forEach(addIfOwned);
         db.notifications = Array.from(mergedMap.values())
           .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
           .slice(0, 80);

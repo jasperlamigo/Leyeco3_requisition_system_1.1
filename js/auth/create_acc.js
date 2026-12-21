@@ -251,29 +251,55 @@ function applyAdminRoleVisibility(hasDbAdmin) {
   }
 }
 
+const ADMIN_RECREATE_TOKEN_KEY = "leyeco_admin_recreate_token_v1";
+
+function readAdminRecreateToken() {
+  try {
+    return String(localStorage.getItem(ADMIN_RECREATE_TOKEN_KEY) || "").trim();
+  } catch (_e) {
+    return "";
+  }
+}
+
+function clearAdminRecreateToken() {
+  try {
+    localStorage.removeItem(ADMIN_RECREATE_TOKEN_KEY);
+  } catch (_e) {
+    // ignore
+  }
+}
+
 async function syncAdminRoleVisibility() {
   if (!regRoleSelect) return true;
-  let hasDbAdmin = true;
+  let blockAdmin = true;
   try {
     if (window.LeyecoData?.fetch) {
+      const localToken = readAdminRecreateToken();
+      const headers = localToken ? { "X-Admin-Recovery-Token": localToken } : undefined;
       const res = await window.LeyecoData.fetch("auth/admin_status", {
         method: "GET",
         cache: "no-store",
+        headers,
       });
       const ct = res.headers?.get?.("content-type") || "";
       if (res.ok && ct.includes("application/json")) {
         const data = await res.json();
-        hasDbAdmin = data?.cloudKnown || data?.serverKnown ? Boolean(data?.hasDatabaseAdmin) : true;
-        applyAdminRoleVisibility(hasDbAdmin);
-        return hasDbAdmin;
+        const known = Boolean(data?.cloudKnown || data?.serverKnown);
+        const canShow =
+          typeof data?.canShowAdminRole === "boolean"
+            ? data.canShowAdminRole
+            : !Boolean(data?.hasDatabaseAdmin) && (!Boolean(data?.recoveryRequired) || Boolean(data?.recoveryTokenValid));
+        blockAdmin = known ? !canShow : true;
+        applyAdminRoleVisibility(blockAdmin);
+        return blockAdmin;
       }
     }
   } catch (e) {
     // Fail-closed: keep Admin option hidden if Firebase/server status check fails
   }
 
-  applyAdminRoleVisibility(hasDbAdmin);
-  return hasDbAdmin;
+  applyAdminRoleVisibility(blockAdmin);
+  return blockAdmin;
 }
 
 if (regRoleSelect) {
@@ -476,18 +502,39 @@ window.addEventListener("leyeco:google-reg-verified", (ev) => {
   applyGoogleVerifiedRegistration(ev?.detail || {});
 });
 
-async function waitForCloudAuthSdk(timeoutMs = 6000) {
+async function waitForCloudAuthSdk(timeoutMs = 15000) {
   if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function") {
     return window.LeyecoFirebaseSDK;
   }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function") {
-      return window.LeyecoFirebaseSDK;
+  return await new Promise((resolve) => {
+    let settled = false;
+    let pollId = null;
+    let timerId = null;
+    const finish = (sdk) => {
+      if (settled) return;
+      settled = true;
+      if (pollId) clearInterval(pollId);
+      if (timerId) clearTimeout(timerId);
+      try {
+        window.removeEventListener("leyeco:firebase-sdk-ready", onReady);
+      } catch (_e) {
+        // ignore
+      }
+      resolve(sdk || window.LeyecoFirebaseSDK || null);
+    };
+    const onReady = () => {
+      if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function") {
+        finish(window.LeyecoFirebaseSDK);
+      }
+    };
+    try {
+      window.addEventListener("leyeco:firebase-sdk-ready", onReady, { once: true });
+    } catch (_e) {
+      // ignore
     }
-  }
-  return window.LeyecoFirebaseSDK || null;
+    pollId = setInterval(onReady, 80);
+    timerId = setTimeout(() => finish(window.LeyecoFirebaseSDK || null), timeoutMs);
+  });
 }
 
 if (regGoogleVerifyBtn) {
@@ -497,7 +544,7 @@ if (regGoogleVerifyBtn) {
     labelSpan.textContent = "Connecting to Google...";
     setEmailVerifyStatus("Opening Google verification popup...", "info");
     try {
-      const sdk = await waitForCloudAuthSdk(6000);
+      const sdk = await waitForCloudAuthSdk(15000);
       if (!sdk || typeof sdk.verifyGoogleForRegistration !== "function") {
         const msg = "Google verification is unavailable right now. Please refresh or use Send Code.";
         setEmailVerifyStatus(msg, "error");
@@ -837,9 +884,9 @@ if (createAccForm) {
         showMessage("Admin cannot be assigned as a Secondary Role.", true);
         return;
       }
-      const alreadyHasAdmin = await syncAdminRoleVisibility();
-      if (alreadyHasAdmin) {
-        showMessage("An Administrator account already exists. Registration with Primary Role = Admin is blocked.", true);
+      const adminBlocked = await syncAdminRoleVisibility();
+      if (adminBlocked) {
+        showMessage("Admin account creation is locked — either an Administrator already exists or you are not on the original Admin device.", true);
         return;
       }
     }
@@ -854,7 +901,7 @@ if (createAccForm) {
 
     try {
       if (isGoogleVerified) {
-        const sdk = await waitForCloudAuthSdk(6000);
+        const sdk = await waitForCloudAuthSdk(15000);
         if (!sdk || typeof sdk.registerCloudPendingUser !== "function") {
           showMessage("Firebase registration service is unavailable right now. Please refresh and try again.", true);
           return;
@@ -868,6 +915,7 @@ if (createAccForm) {
           email,
           password,
           avatarUrl: googleVerifiedProfile?.photoURL || "",
+          admin_recreate_token: role === "Admin" ? readAdminRecreateToken() : "",
         });
         if (!cloudRes?.ok) {
           if (cloudRes?.pendingApproval || cloudRes?.alreadyPending) {
@@ -892,6 +940,9 @@ if (createAccForm) {
         clearRegistrationDraft();
         createAccForm.reset();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
+        if (cloudRes.adminCreated || cloudRes.consumeRecoveryToken) {
+          clearAdminRecreateToken();
+        }
         await syncAdminRoleVisibility();
         if (cloudRes.adminCreated) {
           showMessage(cloudRes.message || "First Administrator account created. You may now sign in with Google.", false);
@@ -925,6 +976,7 @@ if (createAccForm) {
           email,
           password,
           email_verification_token: emailVerificationToken,
+          admin_recreate_token: role === "Admin" ? readAdminRecreateToken() : "",
         }),
       });
 
@@ -943,6 +995,9 @@ if (createAccForm) {
         clearRegistrationDraft();
         createAccForm.reset();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
+        if (data.adminCreated) {
+          clearAdminRecreateToken();
+        }
         await syncAdminRoleVisibility();
         if (data.adminCreated) {
           showMessage(data.message || "First Administrator account created. You may now sign in.", false);

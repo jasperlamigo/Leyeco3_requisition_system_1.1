@@ -1930,6 +1930,14 @@
   bindSafeBackdropClose(fmPreviewModal, closeFmPreviewModal);
 
   printFmPreviewBtn?.addEventListener('click', () => {
+    document.body.classList.add('printing-fm-modal');
+    window.addEventListener(
+      'afterprint',
+      () => {
+        document.body.classList.remove('printing-fm-modal');
+      },
+      { once: true }
+    );
     window.print();
   });
 
@@ -1947,6 +1955,7 @@
   });
 
   printReviewFmBtn?.addEventListener('click', () => {
+    document.body.classList.remove('printing-fm-modal');
     window.print();
   });
 
@@ -2012,6 +2021,11 @@
         `${updated.rf_control_no} disapproved and returned to ${updated.requestor} with remark: "${comment}".`
       );
     } catch (err) {
+      if (err?.isStageConflict) {
+        renderTables();
+        renderAllHistoryViews();
+        refreshActiveReviewInPlace(selectedReqId);
+      }
       showBanner(approverBanner, err?.message || 'Failed to save disapproval to Cloud Firestore. Please try again.', true);
     } finally {
       isSubmittingDecision = false;
@@ -2163,7 +2177,15 @@
         }
       );
     } catch (err) {
-      showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+      if (err?.isStageConflict) {
+        liveSignModal?.classList.add('hidden');
+        renderTables();
+        renderAllHistoryViews();
+        refreshActiveReviewInPlace(selectedReqId);
+        showBanner(approverBanner, err.message, true);
+      } else {
+        showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+      }
     } finally {
       isSubmittingDecision = false;
       confirmLiveSigBtn.disabled = false;
@@ -2358,12 +2380,18 @@
             <button type="button" class="ghost-btn" data-po-delivery-mode="partial" data-po-delivery-id="${escapeHtml(String(p.id))}">Partial Delivery</button>
             <button type="button" class="primary-btn" data-po-delivery-mode="complete" data-po-delivery-id="${escapeHtml(String(p.id))}">Complete &amp; Archive</button>
           `;
+        const remarksHtml = p.receivingRemarks
+          ? `<br/><small style="opacity:0.78;">${escapeHtml(p.receivingRemarks)}</small>`
+          : '';
+        const emailHtml = p.supplierEmail
+          ? `<br/><small style="opacity:0.75;">${escapeHtml(p.supplierEmail)}</small>`
+          : '';
         return `
           <tr>
             <td><strong>${escapeHtml(p.poNo || 'Pending PO')}</strong><br/><small>${escapeHtml(p.reqNo || '')}</small></td>
-            <td>${escapeHtml(p.supplier || '—')}</td>
+            <td>${escapeHtml(p.supplier || '—')}${emailHtml}</td>
             <td>${escapeHtml(p.department || '—')}</td>
-            <td>${escapeHtml(p.status || 'PO Issued')}</td>
+            <td><strong>${escapeHtml(p.status || 'PO Issued')}</strong>${remarksHtml}</td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">${actionsHtml}</td>
           </tr>
         `;

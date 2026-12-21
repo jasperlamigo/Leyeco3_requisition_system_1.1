@@ -5,6 +5,12 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  initializeApp as initFirebaseAdminApp,
+  getApps as getFirebaseAdminApps,
+  getApp as getFirebaseAdminApp,
+} from 'firebase-admin/app';
+import { getAuth as getFirebaseAdminAuth } from 'firebase-admin/auth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,6 +83,7 @@ app.get('/js/vendor/docx.min.js', (_req, res) => {
 app.get('/firebase-applet-config.json', (_req, res) => {
   const configPath = path.join(__dirname, 'firebase-applet-config.json');
   if (fs.existsSync(configPath)) {
+    res.setHeader('Cache-Control', 'no-store');
     return res.sendFile(configPath);
   }
   return res.status(404).type('text/plain').send('Not found');
@@ -538,6 +545,7 @@ const ALLOWED_PRIMARY_ROLES = new Set([
   'Canvassing',
   'Canvasser',
   'BAC Member',
+  'BAC Member 2',
   'BAC Vice-Chairperson',
   'BAC Vice -Chairperson',
   'BAC Chairperson',
@@ -1425,27 +1433,131 @@ async function sendServerNotificationEmail(req, { to, title, message, ref = '', 
   }
 }
 
-let cachedFirebaseApiKey = null;
-function getFirebaseWebApiKey() {
-  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey;
+let cachedFirebaseConfig = null;
+function loadFirebaseConfigFromDisk() {
+  if (cachedFirebaseConfig !== null) return cachedFirebaseConfig;
+  let cfg = {};
   try {
     const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-      cachedFirebaseApiKey = String(cfg?.apiKey || '').trim();
-      return cachedFirebaseApiKey;
+      cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) || {};
     }
   } catch {
-    // ignore read failure
+    cfg = {};
   }
-  cachedFirebaseApiKey = String(process.env.FIREBASE_API_KEY || '').trim();
-  return cachedFirebaseApiKey;
+  const apiKey = String(cfg?.apiKey || process.env.FIREBASE_API_KEY || '').trim();
+  const projectIdRaw = String(cfg?.projectId || '').trim();
+  const projectId = /^[a-z0-9-]+$/i.test(projectIdRaw) ? projectIdRaw : '';
+  const dbIdRaw = String(cfg?.firestoreDatabaseId || '(default)').trim() || '(default)';
+  const databaseId = /^[a-z0-9()-]+$/i.test(dbIdRaw) ? dbIdRaw : '(default)';
+  cachedFirebaseConfig = { apiKey, projectId, databaseId };
+  return cachedFirebaseConfig;
+}
+
+function getFirebaseWebApiKey() {
+  return loadFirebaseConfigFromDisk().apiKey;
+}
+
+function decodeFirestoreRestValue(v) {
+  if (!v || typeof v !== 'object') return undefined;
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return String(v.timestampValue);
+  if ('arrayValue' in v) {
+    const vals = Array.isArray(v.arrayValue?.values) ? v.arrayValue.values : [];
+    return vals.map(decodeFirestoreRestValue);
+  }
+  if ('mapValue' in v) {
+    const obj = {};
+    const fields = v.mapValue?.fields || {};
+    for (const [k, fv] of Object.entries(fields)) {
+      obj[k] = decodeFirestoreRestValue(fv);
+    }
+    return obj;
+  }
+  return undefined;
+}
+
+const ALLOWED_FIRESTORE_REST_COLLECTIONS = new Set(['users', 'admins']);
+
+async function fetchFirestoreDocByRest(collectionName, docId, idToken) {
+  if (!ALLOWED_FIRESTORE_REST_COLLECTIONS.has(collectionName)) return null;
+  const cleanId = String(docId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanId)) return null;
+  const token = String(idToken || '').trim();
+  const cfg = loadFirebaseConfigFromDisk();
+  if (!token || !cfg.projectId || !cfg.databaseId) return null;
+
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${encodeURIComponent(cfg.databaseId)}/documents/${collectionName}/${encodeURIComponent(cleanId)}`;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      const fields = json?.fields;
+      if (!fields || typeof fields !== 'object') return null;
+      const decoded = {};
+      for (const [k, v] of Object.entries(fields)) {
+        decoded[k] = decodeFirestoreRestValue(v);
+      }
+      return decoded;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
+function getAdminSdkApp() {
+  const cfg = loadFirebaseConfigFromDisk();
+  if (!cfg.projectId) return null;
+  try {
+    return getFirebaseAdminApps().length
+      ? getFirebaseAdminApp()
+      : initFirebaseAdminApp({ projectId: cfg.projectId });
+  } catch {
+    return null;
+  }
 }
 
 async function verifyFirebaseIdToken(idToken) {
   const token = String(idToken || '').trim();
   const apiKey = getFirebaseWebApiKey();
-  if (!token || !apiKey) return null;
+  if (!token) return null;
+
+  // Prefer cryptographic verification via Firebase Admin SDK (no IAM role required)
+  const adminApp = getAdminSdkApp();
+  if (adminApp) {
+    try {
+      const decoded = await getFirebaseAdminAuth(adminApp).verifyIdToken(token);
+      if (decoded?.uid && decoded?.email && decoded?.email_verified === true) {
+        return {
+          uid: String(decoded.uid).trim(),
+          email: String(decoded.email).trim().toLowerCase(),
+          displayName: String(decoded.name || '').trim(),
+          photoUrl: String(decoded.picture || '').trim(),
+          emailVerified: true,
+        };
+      }
+      return null;
+    } catch {
+      // Fall through to REST lookup only if Admin verification wasn't applicable
+    }
+  }
+
+  if (!apiKey) return null;
   try {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
@@ -1479,18 +1591,40 @@ async function verifyFirebaseIdToken(idToken) {
 }
 
 let adminBootstrapLockInProgress = false;
+const HEX_64_RE = /^[0-9a-f]{64}$/i;
+
+function sha256Hex(raw) {
+  return crypto.createHash('sha256').update(String(raw || ''), 'utf8').digest('hex').toLowerCase();
+}
+
+function isValidAdminRecoveryToken(rawToken, db) {
+  const storedHash = String(db?.admin_bootstrap?.recoveryTokenHash || '').trim().toLowerCase();
+  const cleanToken = String(rawToken || '').trim();
+  if (!HEX_64_RE.test(storedHash) || !HEX_64_RE.test(cleanToken)) return false;
+  const candidateHash = sha256Hex(cleanToken);
+  const a = Buffer.from(candidateHash, 'utf8');
+  const b = Buffer.from(storedHash, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 function isServerAdminBootstrapLocked(db) {
   return Boolean(db?.admin_bootstrap?.locked) || getActiveDbAdmins(db).length > 0;
 }
 
-app.get('/api/db/auth/admin-status', (_req, res) => {
+app.get('/api/db/auth/admin-status', (req, res) => {
   const db = loadAccountsDb();
   const activeAdmins = getActiveDbAdmins(db);
   const locked = Boolean(db?.admin_bootstrap?.locked) || activeAdmins.length > 0;
+  const recoveryRequired = Boolean(db?.admin_bootstrap?.recoveryRequired) && !locked;
+  const providedToken = String(req.get('X-Admin-Recovery-Token') || '').trim();
+  const recoveryTokenValid = recoveryRequired ? isValidAdminRecoveryToken(providedToken, db) : false;
   res.status(200).json({
     success: true,
     hasDatabaseAdmin: locked,
+    recoveryRequired,
+    recoveryTokenValid,
+    canShowAdminRole: Boolean(!locked && (!recoveryRequired || recoveryTokenValid)),
     adminCount: activeAdmins.length,
     bootstrapLocked: Boolean(db?.admin_bootstrap?.locked),
     dbConnected: true,
@@ -1943,6 +2077,8 @@ app.post('/api/db/auth/register', async (req, res) => {
   }
 
   const adminExists = isServerAdminBootstrapLocked(db);
+  const recoveryRequired = Boolean(db?.admin_bootstrap?.recoveryRequired) && !adminExists;
+  const suppliedRecoveryToken = String(body.admin_recreate_token || '').trim();
 
   if (requestedAdmin && (adminExists || adminBootstrapLockInProgress)) {
     return res.status(403).json({
@@ -1950,6 +2086,15 @@ app.post('/api/db/auth/register', async (req, res) => {
       adminAlreadyExists: true,
       hasDatabaseAdmin: true,
       error: 'An Administrator account already exists in the database. Admin registration is disabled.',
+    });
+  }
+
+  if (requestedAdmin && recoveryRequired && !isValidAdminRecoveryToken(suppliedRecoveryToken, db)) {
+    return res.status(403).json({
+      success: false,
+      adminDeviceLocked: true,
+      recoveryRequired: true,
+      error: 'Admin role creation is locked to the original device used when the previous Admin account was deleted.',
     });
   }
 
@@ -2000,6 +2145,8 @@ app.post('/api/db/auth/register', async (req, res) => {
     if (isBootstrapAdmin) {
       db.admin_bootstrap = {
         locked: true,
+        recoveryRequired: false,
+        recoveryTokenHash: '',
         claimedByEmail: email,
         claimedAt: dbNowIso(),
       };
@@ -2105,10 +2252,13 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
   const gender = String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
   const rawRole = String(body.role || 'Requestor').trim();
   const db = loadAccountsDb();
+  const recoveryRequired = Boolean(db?.admin_bootstrap?.recoveryRequired) && !isServerAdminBootstrapLocked(db);
+  const recoveryOk = !recoveryRequired || isValidAdminRecoveryToken(body.admin_recreate_token, db);
   const requestedBootstrapAdmin =
     Boolean(body.isBootstrapAdmin) &&
     rawRole.toLowerCase() === 'admin' &&
     !isServerAdminBootstrapLocked(db) &&
+    recoveryOk &&
     !adminBootstrapLockInProgress;
 
   const role = requestedBootstrapAdmin
@@ -2160,6 +2310,8 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
         }
         db.admin_bootstrap = {
           locked: true,
+          recoveryRequired: false,
+          recoveryTokenHash: '',
           claimedByEmail: email,
           claimedAt: dbNowIso(),
         };
@@ -2281,10 +2433,81 @@ app.post('/api/db/auth/firebase-session', async (req, res) => {
   }
 
   const db = loadAccountsDb();
-  let user = db.users.find((u) => String(u?.email || '').toLowerCase() === verified.email);
-
+  let user = db.users.find(
+    (u) =>
+      (verified.uid && u?.uid && String(u.uid) === verified.uid) ||
+      String(u?.email || '').toLowerCase() === verified.email
+  );
+  let dbDirty = false;
   let prevLoginAt = user?.last_login_at || null;
-  if (!user && verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+
+  // Cloud Firestore is authoritative for ALL roles (Requestor, Approver, BAC, and Admin)
+  const firestoreUser = verified.uid
+    ? await fetchFirestoreDocByRest('users', verified.uid, body.idToken)
+    : null;
+
+  if (firestoreUser) {
+    const validStatuses = new Set(['pending', 'active', 'inactive', 'deactivated', 'rejected']);
+    const rawFsStatus = String(firestoreUser.status || '').trim().toLowerCase();
+    const fsStatus = validStatuses.has(rawFsStatus) ? rawFsStatus : 'pending';
+    const rawFsRole = String(firestoreUser.role || '').trim();
+    let fsRole = ALLOWED_PRIMARY_ROLES.has(rawFsRole) ? rawFsRole : '';
+    if (fsRole.toLowerCase() === 'admin' && verified.email !== BOOTSTRAP_ADMIN_EMAIL) {
+      const adminDoc = await fetchFirestoreDocByRest('admins', verified.uid, body.idToken);
+      if (!adminDoc) {
+        fsRole = '';
+      }
+    }
+    const rawFsSec = String(firestoreUser.secondaryRole || '').trim();
+    const fsSec = ALLOWED_SECONDARY_ROLES.has(rawFsSec) && rawFsSec !== fsRole ? rawFsSec : '';
+    const fsFullName = String(firestoreUser.fullName || verified.displayName || verified.email.split('@')[0])
+      .trim()
+      .slice(0, 120);
+    const fsDept = String(firestoreUser.department || 'Administration').trim().slice(0, 120);
+    const fsGender = String(firestoreUser.gender || '').trim().toLowerCase() === 'female' ? 'female' : 'male';
+    const fsAvatar = firestoreUser.avatarUrl
+      ? String(firestoreUser.avatarUrl).slice(0, 150000)
+      : verified.photoUrl
+        ? String(verified.photoUrl).slice(0, 150000)
+        : null;
+
+    if (!user) {
+      prevLoginAt = null;
+      user = {
+        id: Number(firestoreUser.numericId) || Date.now() + Math.floor(Math.random() * 1000),
+        uid: verified.uid,
+        full_name: fsFullName,
+        email: verified.email,
+        email_verified: true,
+        email_verified_at: dbNowIso(),
+        password_hash: '',
+        department: fsDept,
+        gender: fsGender,
+        role: fsRole,
+        secondary_role: fsSec,
+        status: fsStatus,
+        avatar_url: fsAvatar,
+        created_at: dbNowIso(),
+        updated_at: dbNowIso(),
+        last_login_at: dbNowIso(),
+      };
+      db.users.push(user);
+      dbDirty = true;
+    } else {
+      user.uid = verified.uid || user.uid || null;
+      user.email = verified.email;
+      user.full_name = fsFullName || user.full_name;
+      user.department = fsDept || user.department;
+      user.gender = fsGender;
+      user.role = fsRole;
+      user.secondary_role = fsSec;
+      user.status = fsStatus;
+      if (fsAvatar) user.avatar_url = fsAvatar;
+      user.updated_at = dbNowIso();
+      user.last_login_at = dbNowIso();
+      dbDirty = true;
+    }
+  } else if (!user && verified.email === BOOTSTRAP_ADMIN_EMAIL && !db?.admin_bootstrap?.recoveryRequired) {
     prevLoginAt = null;
     user = {
       id: Date.now() + Math.floor(Math.random() * 1000),
@@ -2305,20 +2528,23 @@ app.post('/api/db/auth/firebase-session', async (req, res) => {
       last_login_at: dbNowIso(),
     };
     db.users.push(user);
+    dbDirty = true;
   } else if (user) {
     if (!user.uid && verified.uid) user.uid = verified.uid;
     user.last_login_at = dbNowIso();
+    dbDirty = true;
   }
 
-  if (!user || String(user.status || '').toLowerCase() !== 'active' || !String(user.role || '').trim()) {
-    const statusStr = user ? String(user.status || 'pending').toLowerCase() : null;
+  if (!user || String(user.status || '').trim().toLowerCase() !== 'active' || !String(user.role || '').trim()) {
+    if (dbDirty) saveAccountsDb(db);
+    const statusStr = user ? String(user.status || 'pending').trim().toLowerCase() : null;
     const isPending = Boolean(
       user && (statusStr === 'pending' || statusStr === 'deactivated' || (statusStr === 'active' && !String(user.role || '').trim()))
     );
     return res.status(200).json({
       success: true,
       sessionIssued: false,
-      status: user ? String(user.status || 'pending') : null,
+      status: user ? String(user.status || 'pending').trim().toLowerCase() : null,
       pendingApproval: isPending,
       pendingUser: isPending
         ? {
@@ -2562,10 +2788,22 @@ app.post('/api/db/auth/profile', dbLargeJsonParser, (req, res) => {
   if (action === 'delete_account') {
     const targetId = Number(user.id);
     const targetEmail = String(user.email || '').trim().toLowerCase();
+    const deletedUserRole = String(user.role || '').trim().toLowerCase();
+    const deletedWasAdmin = deletedUserRole === 'admin' || deletedUserRole === 'super_admin';
 
     db.users = (db.users || []).filter(
       (u) => Number(u?.id) !== targetId && String(u?.email || '').trim().toLowerCase() !== targetEmail
     );
+
+    if (deletedWasAdmin && getActiveDbAdmins(db).length === 0) {
+      const providedHash = String(body.admin_recreate_token_hash || '').trim().toLowerCase();
+      db.admin_bootstrap = {
+        locked: false,
+        recoveryRequired: true,
+        recoveryTokenHash: HEX_64_RE.test(providedHash) ? providedHash : '',
+        releasedAt: dbNowIso(),
+      };
+    }
 
     if (db.sessions && typeof db.sessions === 'object') {
       for (const [sidKey, sess] of Object.entries(db.sessions)) {
@@ -2744,6 +2982,291 @@ app.get('/api/db/admin/login-history', (req, res) => {
     success: true,
     history: Array.isArray(db.loginHistory) ? db.loginHistory : [],
   });
+});
+
+app.post('/api/db/admin/delete-login-history', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let actor = resolveDbSessionUser(req, db);
+  if (!actor && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken).catch(() => null);
+    if (verified?.email) {
+      const matched = (db.users || []).find(
+        (u) => String(u?.email || '').trim().toLowerCase() === verified.email
+      );
+      if (matched && String(matched.status || '').toLowerCase() === 'active') {
+        actor = matched;
+      } else if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actor = { email: verified.email, role: 'Admin', status: 'active' };
+      }
+    }
+  }
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const targetId = Number(body.id ?? body.numericId);
+  const targetDocId = String(body.docId || body.eventId || '').trim();
+  const targetEmail = String(body.email || '').trim().toLowerCase();
+  const targetTs = String(body.timestamp || '').trim();
+  const targetMethod = String(body.method || '').trim().toLowerCase();
+
+  if (Array.isArray(db.loginHistory)) {
+    db.loginHistory = db.loginHistory.filter((h) => {
+      if (!h) return false;
+      const hDocId = String(h.docId || h.eventId || '').trim();
+      if (targetDocId && hDocId && hDocId === targetDocId) return false;
+      if (Number.isFinite(targetId) && targetId > 0 && Number(h.id) === targetId) return false;
+      const hEm = String(h.email || '').trim().toLowerCase();
+      const hTs = String(h.timestamp || h.created_at || '').trim();
+      const hMethod = String(h.method || '').trim().toLowerCase();
+      if (targetEmail && targetTs && hEm === targetEmail && hTs === targetTs && (!targetMethod || hMethod === targetMethod)) {
+        return false;
+      }
+      return true;
+    });
+    saveAccountsDb(db);
+  }
+
+  return res.status(200).json({ success: true, message: 'Login history entry deleted.' });
+});
+
+app.post('/api/db/admin/delete-requisition', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let actor = resolveDbSessionUser(req, db);
+  if (!actor && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken).catch(() => null);
+    if (verified?.email) {
+      const matched = (db.users || []).find(
+        (u) => String(u?.email || '').trim().toLowerCase() === verified.email
+      );
+      if (matched && String(matched.status || '').toLowerCase() === 'active') {
+        actor = matched;
+      } else if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actor = { email: verified.email, role: 'Admin', status: 'active' };
+      }
+    }
+  }
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const targetId = Number(body.id ?? body.numericId);
+  const hasNumId = Number.isFinite(targetId) && targetId > 0;
+  const targetDocId = String(body.docId || body.reqId || '').trim();
+  const targetRfNo = String(body.rf_control_no || body.rfControlNo || '').trim().toLowerCase();
+
+  const wf = loadWorkflowDb();
+  let wfChanged = false;
+  if (Array.isArray(wf.requisitions)) {
+    const prev = wf.requisitions.length;
+    wf.requisitions = wf.requisitions.filter((r) => {
+      if (!r) return false;
+      if (hasNumId && Number(r.id) === targetId) return false;
+      if (targetDocId && String(r.reqId || '').trim() === targetDocId) return false;
+      if (targetRfNo && String(r.rf_control_no || '').trim().toLowerCase() === targetRfNo) return false;
+      return true;
+    });
+    if (wf.requisitions.length !== prev) wfChanged = true;
+  }
+  if (Array.isArray(wf.aocs)) {
+    const prev = wf.aocs.length;
+    wf.aocs = wf.aocs.filter((a) => {
+      if (!a) return false;
+      if (hasNumId && Number(a.reqId) === targetId) return false;
+      if (targetRfNo && String(a.reqNo || '').trim().toLowerCase() === targetRfNo) return false;
+      return true;
+    });
+    if (wf.aocs.length !== prev) wfChanged = true;
+  }
+  if (Array.isArray(wf.purchaseOrders)) {
+    const prev = wf.purchaseOrders.length;
+    wf.purchaseOrders = wf.purchaseOrders.filter((p) => {
+      if (!p) return false;
+      if (hasNumId && Number(p.reqId) === targetId) return false;
+      if (targetRfNo && String(p.reqNo || '').trim().toLowerCase() === targetRfNo) return false;
+      return true;
+    });
+    if (wf.purchaseOrders.length !== prev) wfChanged = true;
+  }
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+  }
+
+  if (Array.isArray(db.notifications)) {
+    const prevNotifs = db.notifications.length;
+    db.notifications = db.notifications.filter((n) => {
+      if (!n) return false;
+      const nRef = String(n.ref || '').trim().toLowerCase();
+      if (targetRfNo && nRef === targetRfNo) return false;
+      if (hasNumId && nRef === String(targetId)) return false;
+      return true;
+    });
+    if (db.notifications.length !== prevNotifs) saveAccountsDb(db);
+  }
+
+  if (wfChanged) {
+    broadcastWorkflowEvent('workflow_changed', { reason: 'requisition_deleted', rfControlNo: body.rf_control_no || '' });
+  }
+  return res.status(200).json({ success: true, message: 'Requisition deleted.' });
+});
+
+app.post('/api/db/admin/delete-login-history-batch', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let actor = resolveDbSessionUser(req, db);
+  if (!actor && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken).catch(() => null);
+    if (verified?.email) {
+      const matched = (db.users || []).find(
+        (u) => String(u?.email || '').trim().toLowerCase() === verified.email
+      );
+      if (matched && String(matched.status || '').toLowerCase() === 'active') {
+        actor = matched;
+      } else if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actor = { email: verified.email, role: 'Admin', status: 'active' };
+      }
+    }
+  }
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+  if (items.length && Array.isArray(db.loginHistory)) {
+    const isMatched = (h) => items.some((target) => {
+      const targetId = Number(target.id ?? target.numericId);
+      const targetDocId = String(target.docId || target.eventId || '').trim();
+      const targetEmail = String(target.email || '').trim().toLowerCase();
+      const targetTs = String(target.timestamp || '').trim();
+      const targetMethod = String(target.method || '').trim().toLowerCase();
+      const hDocId = String(h?.docId || h?.eventId || '').trim();
+      if (targetDocId && hDocId && hDocId === targetDocId) return true;
+      if (Number.isFinite(targetId) && targetId > 0 && Number(h?.id) === targetId) return true;
+      const hEm = String(h?.email || '').trim().toLowerCase();
+      const hTs = String(h?.timestamp || h?.created_at || '').trim();
+      const hMethod = String(h?.method || '').trim().toLowerCase();
+      return Boolean(targetEmail && targetTs && hEm === targetEmail && hTs === targetTs && (!targetMethod || hMethod === targetMethod));
+    });
+    const prev = db.loginHistory.length;
+    db.loginHistory = db.loginHistory.filter((h) => h && !isMatched(h));
+    if (db.loginHistory.length !== prev) saveAccountsDb(db);
+  }
+  return res.status(200).json({ success: true, message: 'Selected login history entries deleted.' });
+});
+
+app.post('/api/db/admin/delete-requisitions-batch', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let actor = resolveDbSessionUser(req, db);
+  if (!actor && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken).catch(() => null);
+    if (verified?.email) {
+      const matched = (db.users || []).find(
+        (u) => String(u?.email || '').trim().toLowerCase() === verified.email
+      );
+      if (matched && String(matched.status || '').toLowerCase() === 'active') {
+        actor = matched;
+      } else if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actor = { email: verified.email, role: 'Admin', status: 'active' };
+      }
+    }
+  }
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+  if (!items.length) {
+    return res.status(200).json({ success: true, message: 'No requisitions provided.' });
+  }
+  const targetIds = new Set();
+  const targetDocIds = new Set();
+  const targetRfs = new Set();
+  items.forEach((it) => {
+    const nid = Number(it.id ?? it.numericId);
+    if (Number.isFinite(nid) && nid > 0) targetIds.add(nid);
+    const did = String(it.docId || it.reqId || '').trim();
+    if (did) targetDocIds.add(did);
+    const rf = String(it.rf_control_no || it.rfControlNo || '').trim().toLowerCase();
+    if (rf) targetRfs.add(rf);
+  });
+
+  const wf = loadWorkflowDb();
+  let wfChanged = false;
+  if (Array.isArray(wf.requisitions)) {
+    const prev = wf.requisitions.length;
+    wf.requisitions = wf.requisitions.filter((r) => {
+      if (!r) return false;
+      if (targetIds.has(Number(r.id))) return false;
+      if (r.reqId && targetDocIds.has(String(r.reqId).trim())) return false;
+      if (r.rf_control_no && targetRfs.has(String(r.rf_control_no).trim().toLowerCase())) return false;
+      return true;
+    });
+    if (wf.requisitions.length !== prev) wfChanged = true;
+  }
+  if (Array.isArray(wf.aocs)) {
+    const prev = wf.aocs.length;
+    wf.aocs = wf.aocs.filter((a) => {
+      if (!a) return false;
+      if (targetIds.has(Number(a.reqId))) return false;
+      if (a.reqNo && targetRfs.has(String(a.reqNo).trim().toLowerCase())) return false;
+      return true;
+    });
+    if (wf.aocs.length !== prev) wfChanged = true;
+  }
+  if (Array.isArray(wf.purchaseOrders)) {
+    const prev = wf.purchaseOrders.length;
+    wf.purchaseOrders = wf.purchaseOrders.filter((p) => {
+      if (!p) return false;
+      if (targetIds.has(Number(p.reqId))) return false;
+      if (p.reqNo && targetRfs.has(String(p.reqNo).trim().toLowerCase())) return false;
+      return true;
+    });
+    if (wf.purchaseOrders.length !== prev) wfChanged = true;
+  }
+  if (wfChanged) saveWorkflowDb(wf);
+
+  if (Array.isArray(db.notifications)) {
+    const prevNotifs = db.notifications.length;
+    db.notifications = db.notifications.filter((n) => {
+      if (!n) return false;
+      const nRef = String(n.ref || '').trim().toLowerCase();
+      if (targetRfs.has(nRef)) return false;
+      if (nRef && targetIds.has(Number(nRef))) return false;
+      return true;
+    });
+    if (db.notifications.length !== prevNotifs) saveAccountsDb(db);
+  }
+  if (wfChanged) {
+    broadcastWorkflowEvent('workflow_changed', { reason: 'requisitions_batch_deleted' });
+  }
+  return res.status(200).json({ success: true, message: 'Selected requisitions deleted.' });
 });
 
 app.get('/api/db/admin/users', (req, res) => {
@@ -3700,6 +4223,11 @@ app.post('/api/db/admin/delete-user', async (req, res) => {
       }
     });
   }
+  if (Array.isArray(db.loginHistory) && tEmail) {
+    db.loginHistory = db.loginHistory.filter(
+      (h) => String(h?.email || '').trim().toLowerCase() !== tEmail
+    );
+  }
   saveAccountsDb(db);
 
   let emailNotified = false;
@@ -3728,6 +4256,172 @@ app.post('/api/db/admin/delete-user', async (req, res) => {
     deletedUser: sanitizeDbUser(target),
     message: `Deleted account ${target.full_name || tEmail} (${target.role || 'Staff'}).`,
   });
+});
+
+app.post('/api/db/admin/sync-firestore-user', async (req, res) => {
+  if (req.headers['x-requested-with'] !== 'LeyecoApp' || !isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let actor = resolveDbSessionUser(req, db);
+  let actorIsAdmin = Boolean(
+    actor &&
+      (String(actor.role || '').trim().toLowerCase() === 'admin' ||
+        String(actor.role || '').trim().toLowerCase() === 'super_admin')
+  );
+
+  if (!actorIsAdmin && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken);
+    if (verified && verified.email) {
+      if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actorIsAdmin = true;
+      } else if (verified.uid) {
+        const adminDoc = await fetchFirestoreDocByRest('admins', verified.uid, body.idToken);
+        if (adminDoc) actorIsAdmin = true;
+      }
+      if (actorIsAdmin && !actor) {
+        actor = { email: verified.email, uid: verified.uid, role: 'Admin' };
+      }
+    }
+  }
+
+  if (!actorIsAdmin) {
+    return res.status(403).json({ success: false, authorized: false, error: 'Administrator verification required.' });
+  }
+
+  const action = String(body.action || 'upsert').trim().toLowerCase();
+  const targetUid = String(body.uid || '').trim().slice(0, 128);
+  const targetEmail = String(body.email || '').trim().toLowerCase().slice(0, 200);
+  if (!targetUid && !targetEmail) {
+    return res.status(400).json({ success: false, error: 'Target UID or email is required.' });
+  }
+
+  const idx = db.users.findIndex(
+    (u) =>
+      (targetUid && u?.uid && String(u.uid) === targetUid) ||
+      (targetEmail && String(u?.email || '').trim().toLowerCase() === targetEmail)
+  );
+
+  if (action === 'delete') {
+    const actorUid = String(actor?.uid || '').trim();
+    const actorEmail = String(actor?.email || '').trim().toLowerCase();
+    if (
+      (actorUid && targetUid && actorUid === targetUid) ||
+      (actorEmail && targetEmail && actorEmail === targetEmail)
+    ) {
+      return res.status(400).json({ success: false, error: 'You cannot delete your own active Admin account.' });
+    }
+    if (targetUid && !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+      return res.status(400).json({ success: false, error: 'Invalid target UID.' });
+    }
+    if (targetEmail && !EMAIL_RE.test(targetEmail)) {
+      return res.status(400).json({ success: false, error: 'Invalid target email address.' });
+    }
+
+    let remFullName = String(body.full_name || '').trim().slice(0, 120);
+    let remEmail = targetEmail;
+    if (idx >= 0) {
+      const removed = db.users[idx];
+      remEmail = String(removed?.email || targetEmail).trim().toLowerCase();
+      if (!remFullName && removed?.full_name) remFullName = String(removed.full_name).trim();
+      db.users.splice(idx, 1);
+      if (remEmail && db.passwordResets?.[remEmail]) delete db.passwordResets[remEmail];
+      if (db.sessions && typeof db.sessions === 'object') {
+        Object.keys(db.sessions).forEach((sid) => {
+          if (String(db.sessions[sid]?.email || '').trim().toLowerCase() === remEmail) {
+            delete db.sessions[sid];
+          }
+        });
+      }
+      if (Array.isArray(db.loginHistory) && remEmail) {
+        db.loginHistory = db.loginHistory.filter(
+          (h) => String(h?.email || '').trim().toLowerCase() !== remEmail
+        );
+      }
+      saveAccountsDb(db);
+    } else if (remEmail) {
+      let modified = false;
+      if (db.passwordResets?.[remEmail]) {
+        delete db.passwordResets[remEmail];
+        modified = true;
+      }
+      if (db.sessions && typeof db.sessions === 'object') {
+        Object.keys(db.sessions).forEach((sid) => {
+          if (String(db.sessions[sid]?.email || '').trim().toLowerCase() === remEmail) {
+            delete db.sessions[sid];
+            modified = true;
+          }
+        });
+      }
+      if (Array.isArray(db.loginHistory)) {
+        const before = db.loginHistory.length;
+        db.loginHistory = db.loginHistory.filter(
+          (h) => String(h?.email || '').trim().toLowerCase() !== remEmail
+        );
+        if (db.loginHistory.length !== before) modified = true;
+      }
+      if (modified) saveAccountsDb(db);
+    }
+
+    return res.status(200).json({
+      success: true,
+      action: 'delete',
+    });
+  }
+
+  const validStatuses = new Set(['pending', 'active', 'inactive', 'deactivated', 'rejected']);
+  const reqStatus = String(body.status || '').trim().toLowerCase();
+  const reqRole = String(body.role || '').trim();
+  const reqSec = String(body.secondary_role ?? body.secondaryRole ?? '').trim();
+
+  let target = idx >= 0 ? db.users[idx] : null;
+  if (!target && targetEmail && EMAIL_RE.test(targetEmail)) {
+    target = {
+      id: Number(body.user_id) || Date.now() + Math.floor(Math.random() * 1000),
+      uid: targetUid || null,
+      full_name: String(body.full_name || targetEmail.split('@')[0]).trim().slice(0, 120),
+      email: targetEmail,
+      email_verified: true,
+      email_verified_at: dbNowIso(),
+      password_hash: '',
+      department: String(body.department || 'Administration').trim().slice(0, 120),
+      gender: String(body.gender || '').toLowerCase() === 'female' ? 'female' : 'male',
+      role: ALLOWED_PRIMARY_ROLES.has(reqRole) ? reqRole : 'Requestor',
+      secondary_role: '',
+      status: validStatuses.has(reqStatus) ? reqStatus : 'active',
+      avatar_url: null,
+      created_at: dbNowIso(),
+      updated_at: dbNowIso(),
+      last_login_at: null,
+    };
+    db.users.push(target);
+  }
+  if (!target) {
+    return res.status(404).json({ success: false, error: 'Target account not found.' });
+  }
+
+  if (targetUid) target.uid = targetUid;
+  if (body.full_name) target.full_name = String(body.full_name).trim().slice(0, 120);
+  if (body.department) target.department = String(body.department).trim().slice(0, 120);
+  if (validStatuses.has(reqStatus)) target.status = reqStatus;
+  if (body.role !== undefined && ALLOWED_PRIMARY_ROLES.has(reqRole)) target.role = reqRole;
+  if (body.secondary_role !== undefined || body.secondaryRole !== undefined) {
+    target.secondary_role = ALLOWED_SECONDARY_ROLES.has(reqSec) && reqSec !== target.role ? reqSec : '';
+  }
+  target.updated_at = dbNowIso();
+
+  if (target.status !== 'active' && db.sessions && typeof db.sessions === 'object') {
+    const tEmail = String(target.email || '').trim().toLowerCase();
+    Object.keys(db.sessions).forEach((sid) => {
+      if (String(db.sessions[sid]?.email || '').trim().toLowerCase() === tEmail) {
+        delete db.sessions[sid];
+      }
+    });
+  }
+
+  saveAccountsDb(db);
+  return res.status(200).json({ success: true, action: 'upsert', user: sanitizeDbUser(target) });
 });
 
 // Return non-JSON 404 for legacy PHP routes so data-service.js probes fall back cleanly

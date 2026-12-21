@@ -181,11 +181,44 @@ service cloud.firestore {
         );
     }
 
+    function isAdminRecoveryClaimValid(proof) {
+      return exists(/databases/$(database)/documents/system/admin_bootstrap) &&
+        get(/databases/$(database)/documents/system/admin_bootstrap).data.adminExists == false &&
+        get(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryRequired == true &&
+        get(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryTokenHash is string &&
+        get(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryTokenHash.size() == 64 &&
+        proof is string && proof.size() == 64 &&
+        hashing.sha256(proof.toUtf8()).toHexString().lower() ==
+          get(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryTokenHash.lower();
+    }
+
+    function canClaimAdminRole() {
+      return (
+        isFirstAdminBootstrapLockFree() &&
+        existsAfter(/databases/$(database)/documents/system/admin_bootstrap) &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.adminExists == true &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.claimedByUid == request.auth.uid
+      ) || (
+        existsAfter(/databases/$(database)/documents/system/admin_bootstrap) &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.adminExists == true &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.claimedByUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryRequired == false &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryTokenHash == '' &&
+        getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryProof is string &&
+        isAdminRecoveryClaimValid(getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.recoveryProof)
+      );
+    }
+
     function isValidAdminBootstrapDoc(data) {
       return data.keys().hasAll(['adminExists', 'claimedByUid', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['adminExists', 'claimedByUid', 'createdAt', 'updatedAt']) &&
-        data.adminExists is bool && data.adminExists == true &&
+        data.keys().hasOnly([
+          'adminExists', 'claimedByUid', 'recoveryRequired', 'recoveryTokenHash', 'recoveryProof', 'createdAt', 'updatedAt'
+        ]) &&
+        data.adminExists is bool &&
         data.claimedByUid is string && isValidId(data.claimedByUid) &&
+        (!('recoveryRequired' in data) || data.recoveryRequired is bool) &&
+        (!('recoveryTokenHash' in data) || (data.recoveryTokenHash is string && data.recoveryTokenHash.size() <= 64)) &&
+        (!('recoveryProof' in data) || (data.recoveryProof is string && data.recoveryProof.size() <= 64)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -451,7 +484,8 @@ service cloud.firestore {
           'poNo', 'poAutoAssigned', 'isCanvassDraft', 'supplier', 'date',
           'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
           'status', 'itemOverrides', 'extraItems', 'preparedByName',
-          'preparedBySignature', 'preparedBySignedAt', 'createdAt', 'updatedAt'
+          'preparedBySignature', 'preparedBySignedAt', 'supplierEmail',
+          'receivingRemarks', 'createdAt', 'updatedAt'
         ]) &&
         data.poId is string && data.poId == poId && isValidId(data.poId) &&
         data.numericId is number && data.numericId >= 1 &&
@@ -485,6 +519,8 @@ service cloud.firestore {
         data.preparedByName is string && data.preparedByName.size() <= 120 &&
         data.preparedBySignature is string && data.preparedBySignature.size() <= 250000 &&
         data.preparedBySignedAt is string && data.preparedBySignedAt.size() <= 64 &&
+        (!('supplierEmail' in data) || (data.supplierEmail is string && data.supplierEmail.size() <= 200)) &&
+        (!('receivingRemarks' in data) || (data.receivingRemarks is string && data.receivingRemarks.size() <= 1000)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -677,13 +713,11 @@ service cloud.firestore {
             isOwner(uid) &&
             request.auth.token.email is string &&
             incoming().email.lower() == request.auth.token.email.lower() &&
-            isFirstAdminBootstrapLockFree() &&
-            existsAfter(/databases/$(database)/documents/system/admin_bootstrap) &&
-            getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.claimedByUid == request.auth.uid
+            canClaimAdminRole()
           )
         );
       allow update: if false;
-      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
+      allow delete: if isValidId(uid) && isAdmin();
     }
 
     // 1a. Atomic First-Admin Bootstrap Lock (PII-free public single-doc get for Create Account)
@@ -696,15 +730,60 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          (
+            isAdmin() &&
+            (
+              incoming().adminExists == true ||
+              (
+                incoming().adminExists == false &&
+                incoming().claimedByUid == 'released' &&
+                incoming().recoveryRequired == true &&
+                incoming().recoveryTokenHash is string &&
+                incoming().recoveryTokenHash.size() == 64
+              )
+            )
+          ) ||
           (
             isFirstAdminBootstrapLockFree() &&
+            incoming().adminExists == true &&
             incoming().claimedByUid == request.auth.uid &&
             existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
             existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
           )
         );
-      allow update: if false;
+      allow update: if docId == 'admin_bootstrap' &&
+        isVerifiedUser() &&
+        isValidAdminBootstrapDoc(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().adminExists == false &&
+            incoming().claimedByUid == 'released' &&
+            incoming().recoveryRequired == true &&
+            incoming().recoveryTokenHash is string &&
+            incoming().recoveryTokenHash.size() == 64 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'adminExists', 'claimedByUid', 'recoveryRequired', 'recoveryTokenHash', 'recoveryProof', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().adminExists == false &&
+            existing().recoveryRequired == true &&
+            incoming().adminExists == true &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().recoveryRequired == false &&
+            incoming().recoveryTokenHash == '' &&
+            incoming().recoveryProof is string &&
+            isAdminRecoveryClaimValid(incoming().recoveryProof) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'adminExists', 'claimedByUid', 'recoveryRequired', 'recoveryTokenHash', 'recoveryProof', 'updatedAt'
+            ]) &&
+            existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+          )
+        );
       allow delete: if false;
     }
 
@@ -716,7 +795,6 @@ service cloud.firestore {
         isVerifiedUser() &&
         isAdmin() &&
         isValidAdminStatusDoc(incoming()) &&
-        incoming().adminExists == true &&
         incoming().updatedAt == request.time;
       allow delete: if false;
     }
@@ -746,9 +824,7 @@ service cloud.firestore {
             incoming().status == 'active' &&
             incoming().role == 'Admin' &&
             incoming().secondaryRole == '' &&
-            isFirstAdminBootstrapLockFree() &&
-            existsAfter(/databases/$(database)/documents/system/admin_bootstrap) &&
-            getAfter(/databases/$(database)/documents/system/admin_bootstrap).data.claimedByUid == request.auth.uid &&
+            canClaimAdminRole() &&
             existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
           )
         );
@@ -821,7 +897,10 @@ service cloud.firestore {
             ])
           )
         );
-      allow delete: if isVerifiedUser() && isValidId(profileId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(profileId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().fullName.lower() == getStaffProfile().fullName.lower())
+      );
     }
 
     // 4. Requisitions (FM-PUR-05)
@@ -889,11 +968,13 @@ service cloud.firestore {
                   'status', 'currentStage', 'approvalHistory', 'updatedAt'
                 ])
               ) ||
-              // Action: Approver Sign / Disapprove / Warehouse Inventory Check (No Self-Approval)
+              // Action: Approver Sign / Disapprove / Warehouse Inventory Check (No Self-Approval & First-to-Sign Wins)
               (
                 isApproverStaff() &&
                 existing().ownerUid != request.auth.uid &&
                 existing().status == 'Pending Approval' &&
+                matchesApproverRoleKey(existing().currentStage) &&
+                (incoming().currentStage != existing().currentStage || incoming().status != existing().status) &&
                 incoming().status in ['Pending Approval', 'Approved', 'Returned', 'Disapproved'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'items', 'signatories', 'approvalHistory', 'currentStage', 'status', 'updatedAt'
@@ -912,7 +993,10 @@ service cloud.firestore {
             )
           )
         );
-      allow delete: if isVerifiedUser() && isValidId(reqId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(reqId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     // 5. Signature Change Requests
@@ -939,7 +1023,10 @@ service cloud.firestore {
         existing().status == 'pending' &&
         incoming().status in ['approved', 'rejected'] &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'updatedAt']);
-      allow delete: if isVerifiedUser() && isValidId(requestId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(requestId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     // 6. Immutable Signature History
@@ -967,7 +1054,10 @@ service cloud.firestore {
         existing().status == 'Active' &&
         incoming().status == 'Archived' &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
-      allow delete: if false;
+      allow delete: if isVerifiedUser() && isValidId(historyId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     // 7. Notifications
@@ -1094,21 +1184,28 @@ service cloud.firestore {
               'poNo', 'poAutoAssigned', 'isCanvassDraft', 'supplier', 'date',
               'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
               'status', 'itemOverrides', 'extraItems', 'preparedByName',
-              'preparedBySignature', 'preparedBySignedAt', 'reqOwnerUid', 'updatedAt'
+              'preparedBySignature', 'preparedBySignedAt', 'supplierEmail',
+              'receivingRemarks', 'reqOwnerUid', 'updatedAt'
             ])
           ) ||
           (
-            // Action: Warehouse Receiving Delivery Status Update (No Self-Receiving)
+            // Action: Warehouse Receiving Delivery Status & Remarks Update (No Self-Receiving)
             matchesApproverRoleKey('Warehouse Section Head') &&
             existing().reqOwnerUid != request.auth.uid &&
             existing().status in ['PO Issued', 'Partially Delivered'] &&
             incoming().status in ['Partially Delivered', 'Delivered', 'Completed'] &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'updatedAt'
+              'status', 'receivingRemarks', 'updatedAt'
             ])
           )
         );
-      allow delete: if isVerifiedUser() && isValidId(poId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(poId) && (
+        isAdmin() ||
+        (isActiveStaff() && (
+          existing().reqOwnerUid == request.auth.uid ||
+          (existing().ownerUid == request.auth.uid && existing().reqOwnerUid == '')
+        ))
+      );
     }
 
     // 9. BAC Abstract of Quotations / Bids (AOC)
@@ -1170,7 +1267,13 @@ service cloud.firestore {
           'abstractSuppliers', 'quoteMatrix', 'abstractSignatories',
           'quotations', 'reqOwnerUid', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser() && isValidId(abstractId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(abstractId) && (
+        isAdmin() ||
+        (isActiveStaff() && (
+          existing().reqOwnerUid == request.auth.uid ||
+          (existing().ownerUid == request.auth.uid && existing().reqOwnerUid == '')
+        ))
+      );
     }
 
     // 10. Per-User Registered Official Signature Registry (Strict PII Isolation)
@@ -1234,7 +1337,10 @@ service cloud.firestore {
           )
         );
       allow update: if false;
-      allow delete: if isVerifiedUser() && isValidId(eventId) && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(eventId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
     }
 
     // 12. Saved Requisition Drafts (Owner-Scoped, Before Signing & Submission)

@@ -329,7 +329,10 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  printSubmittedFormBtn?.addEventListener('click', () => window.print());
+  printSubmittedFormBtn?.addEventListener('click', () => {
+    document.body.classList.remove('printing-fm-modal');
+    window.print();
+  });
 
   function setActiveView(view) {
     activeView = VIEW_META[view] && view !== 'menu' ? view : lastNonMenuView || 'create';
@@ -842,6 +845,7 @@
   });
 
   closeFmModalBtn?.addEventListener('click', () => {
+    document.body.classList.remove('printing-fm-modal');
     fmFormModal?.classList.add('hidden');
     activeModalReqId = null;
   });
@@ -852,6 +856,7 @@
   });
   fmFormModal?.addEventListener('click', (e) => {
     if (fmModalDownOnBackdrop && e.target === fmFormModal) {
+      document.body.classList.remove('printing-fm-modal');
       fmFormModal.classList.add('hidden');
       activeModalReqId = null;
     }
@@ -865,6 +870,7 @@
         return;
       }
       if (fmFormModal && !fmFormModal.classList.contains('hidden')) {
+        document.body.classList.remove('printing-fm-modal');
         fmFormModal.classList.add('hidden');
         activeModalReqId = null;
       }
@@ -872,6 +878,14 @@
   });
 
   printFmBtn?.addEventListener('click', () => {
+    document.body.classList.add('printing-fm-modal');
+    window.addEventListener(
+      'afterprint',
+      () => {
+        document.body.classList.remove('printing-fm-modal');
+      },
+      { once: true }
+    );
     window.print();
   });
 

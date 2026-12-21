@@ -33,19 +33,33 @@
     },
     "AdminBootstrapLock": {
       "title": "AdminBootstrapLock",
-      "description": "PII-free atomic lock document (system/admin_bootstrap) preventing concurrent first-Admin bootstrap races.",
+      "description": "PII-free atomic lock document (system/admin_bootstrap) preventing concurrent first-Admin bootstrap races and enforcing single-device recreation after Admin deletion.",
       "type": "object",
       "properties": {
         "adminExists": {
           "type": "boolean",
-          "description": "Always true once the first Administrator has claimed the lock."
+          "description": "True when an Administrator currently holds the lock; false only when released with recoveryRequired."
         },
         "claimedByUid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the first Administrator who claimed the lock."
+          "description": "Firebase Auth UID of the Administrator who claimed the lock, or 'released' when deleted."
+        },
+        "recoveryRequired": {
+          "type": "boolean",
+          "description": "True when a previous Admin deleted their account and recreation requires the original device recovery token."
+        },
+        "recoveryTokenHash": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "SHA-256 hex hash of the one-time device-bound recovery token issued on Admin self-deletion."
+        },
+        "recoveryProof": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "One-time recovery token submitted during device-bound Admin recreation to verify against the stored hash."
         },
         "createdAt": {
           "type": "string",
@@ -55,7 +69,7 @@
         "updatedAt": {
           "type": "string",
           "format": "date-time",
-          "description": "Server timestamp of lock creation."
+          "description": "Server timestamp of lock creation or release."
         }
       },
       "required": ["adminExists", "claimedByUid", "createdAt", "updatedAt"]
@@ -986,6 +1000,16 @@
           "type": "string",
           "maxLength": 64,
           "description": "Formatted signature timestamp or empty string."
+        },
+        "supplierEmail": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Supplier email address used when dispatching the Purchase Order."
+        },
+        "receivingRemarks": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Warehouse delivery and receiving remarks."
         },
         "createdAt": {
           "type": "string",

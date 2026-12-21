@@ -516,29 +516,24 @@
     display: none !important;
   }
 
-  body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .req-layout,
-  body:has(.fm-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
-  body:has(.sig-modal-backdrop:not(.hidden) .fm-pur-05-sheet) > .app-layout,
-  .req-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .app-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .view-section:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
-  .panel-card:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) {
-    display: none !important;
-  }
-
-  .app-layout,
-  .req-layout,
+  /* Reset only active printable wrappers & ancestors */
+  .app-layout:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .req-layout:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .admin-layout:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
   .main-content,
-  .view-section:not(.hidden),
-  .panel-card:not(.hidden),
-  .fm-modal-backdrop:not(.hidden),
-  .fm-modal-dialog,
-  .sig-modal-backdrop:not(.hidden),
-  .sig-modal-card,
+  .view-section:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .panel-card:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .tab-section:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .fm-modal-backdrop:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .fm-modal-backdrop:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper) > .fm-modal-dialog,
+  .sig-modal-backdrop:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper),
+  .sig-modal-backdrop:not(.hidden):has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper) > .sig-modal-card,
   .fm-review-wrapper,
+  #adminFmModalFormContainer,
   #fmModalFormContainer,
   #fmPreviewContainer,
   #fmReviewContainer,
+  #submittedFormContainer,
   .fm-pur-05-scroll {
     position: static !important;
     inset: auto !important;
@@ -560,14 +555,38 @@
     transform: none !important;
   }
 
+  /* Explicitly hide all background layouts & non-form sections when printing */
+  body:has(.fm-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .req-layout,
+  body:has(.fm-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .app-layout,
+  body:has(.fm-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .admin-layout,
+  body:has(.sig-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .req-layout,
+  body:has(.sig-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .app-layout,
+  body:has(.sig-modal-backdrop:not(.hidden) :is(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)) > .admin-layout,
+  body.printing-fm-modal > .req-layout,
+  body.printing-fm-modal > .app-layout,
+  body.printing-fm-modal > .admin-layout,
+  body.printing-fm-modal .tab-bar-shell,
+  .req-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .app-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .admin-layout:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .view-section:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .panel-card:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .tab-section:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .fm-modal-backdrop:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
+  .sig-modal-backdrop:not(:has(.fm-pur-05-sheet, .po-form-sheet, .bac-form-sheet, .aoc-print-sheet, .wh-print-paper)),
   .hidden,
   .view-section.hidden,
   .panel-card.hidden,
+  .tab-section.hidden,
   .fm-modal-backdrop.hidden,
   .sig-modal-backdrop.hidden,
   #firstLoginModal,
   #liveSignModal,
-  #deleteAccountModal {
+  #deleteAccountModal,
+  #cancelReqModal,
+  #poDeliveryModal,
+  #dispatchPoEmailModal,
+  #notifHistoryView {
     display: none !important;
   }
 

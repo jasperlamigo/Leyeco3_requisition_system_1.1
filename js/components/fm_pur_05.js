@@ -206,10 +206,12 @@
     const signatories = requisitionObj.signatories || {};
     const signatoryBoxesHtml = SIGNATORY_LAYOUT.map((meta) => {
       const slot = signatories[meta.slotKey] || {};
-      const printedName = (slot.name || '').trim();
-      const roleLabel = slot.role_label || meta.defaultRoleLabel;
       const sigUrl = slot.signature_data_url || '';
       const slotStatus = slot.status || (sigUrl ? 'signed' : 'pending');
+      const hasActorActed =
+        slotStatus === 'signed' || slotStatus === 'disapproved' || Boolean(sigUrl);
+      const printedName = hasActorActed ? (slot.name || '').trim() : '';
+      const roleLabel = slot.role_label || meta.defaultRoleLabel;
       const isCurrentStage =
         requisitionObj.status === 'Pending Approval' &&
         requisitionObj.current_stage === meta.stageName;

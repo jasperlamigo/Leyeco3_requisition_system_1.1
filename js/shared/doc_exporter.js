@@ -585,6 +585,13 @@
       FM_SIG_SLOTS.map((m) => signatureDataUrlToPng(sigs[m.key]?.signature_data_url || ''))
     );
 
+    const getExportedSigName = (slot) => {
+      const st = String(slot?.status || '').toLowerCase();
+      return st === 'signed' || st === 'disapproved' || Boolean(slot?.signature_data_url)
+        ? String(slot?.name || '')
+        : '';
+    };
+
     let sigStartRow = purposeRow + 2;
     for (let i = 0; i < FM_SIG_SLOTS.length; i += 2) {
       const leftMeta = FM_SIG_SLOTS[i];
@@ -594,7 +601,7 @@
         startCol: 1,
         endCol: 4,
         caption: leftMeta.caption,
-        name: leftSlot.name || '',
+        name: getExportedSigName(leftSlot),
         role: leftSlot.role_label || leftMeta.defaultRole,
         signedAt: leftSlot.signed_at || '',
         sigInfo: sigInfos[i],
@@ -608,7 +615,7 @@
           startCol: 5,
           endCol: 9,
           caption: rightMeta.caption,
-          name: rightSlot.name || '',
+          name: getExportedSigName(rightSlot),
           role: rightSlot.role_label || rightMeta.defaultRole,
           signedAt: rightSlot.signed_at || '',
           sigInfo: sigInfos[i + 1],
@@ -674,6 +681,13 @@
       FM_SIG_SLOTS.map((m) => signatureDataUrlToPng(sigs[m.key]?.signature_data_url || ''))
     );
 
+    const getDocxSigName = (slot) => {
+      const st = String(slot?.status || '').toLowerCase();
+      return st === 'signed' || st === 'disapproved' || Boolean(slot?.signature_data_url)
+        ? String(slot?.name || '')
+        : '';
+    };
+
     const sigRows = [];
     for (let i = 0; i < FM_SIG_SLOTS.length; i += 2) {
       const m1 = FM_SIG_SLOTS[i];
@@ -685,7 +699,7 @@
           children: [
             buildDocxSignatureCell(docx, {
               caption: m1.caption,
-              name: s1.name || '',
+              name: getDocxSigName(s1),
               role: s1.role_label || m1.defaultRole,
               signedAt: s1.signed_at || '',
               sigInfo: sigInfos[i],
@@ -693,7 +707,7 @@
             }),
             buildDocxSignatureCell(docx, {
               caption: m2 ? m2.caption : '',
-              name: s2.name || '',
+              name: getDocxSigName(s2),
               role: s2.role_label || (m2 ? m2.defaultRole : ''),
               signedAt: s2.signed_at || '',
               sigInfo: sigInfos[i + 1] || null,

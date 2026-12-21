@@ -569,18 +569,39 @@ function setGoogleButtonBusy(btn, busy) {
   }
 }
 
-async function waitForFirebaseSdk(timeoutMs = 6000) {
+async function waitForFirebaseSdk(timeoutMs = 15000) {
   if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function") {
     return window.LeyecoFirebaseSDK;
   }
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function") {
-      return window.LeyecoFirebaseSDK;
+  return await new Promise((resolve) => {
+    let settled = false;
+    let pollId = null;
+    let timerId = null;
+    const finish = (sdk) => {
+      if (settled) return;
+      settled = true;
+      if (pollId) clearInterval(pollId);
+      if (timerId) clearTimeout(timerId);
+      try {
+        window.removeEventListener("leyeco:firebase-sdk-ready", onReady);
+      } catch (_e) {
+        // ignore
+      }
+      resolve(sdk || window.LeyecoFirebaseSDK || null);
+    };
+    const onReady = () => {
+      if (window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function") {
+        finish(window.LeyecoFirebaseSDK);
+      }
+    };
+    try {
+      window.addEventListener("leyeco:firebase-sdk-ready", onReady, { once: true });
+    } catch (_e) {
+      // ignore
     }
-  }
-  return window.LeyecoFirebaseSDK || null;
+    pollId = setInterval(onReady, 80);
+    timerId = setTimeout(() => finish(window.LeyecoFirebaseSDK || null), timeoutMs);
+  });
 }
 
 function handleGoogleSignInOutcome(res) {
@@ -677,7 +698,7 @@ if (googleSignInBtn) {
     hideAuthMessage();
     setGoogleButtonBusy(googleSignInBtn, true);
     try {
-      const sdk = await waitForFirebaseSdk(6000);
+      const sdk = await waitForFirebaseSdk(15000);
       if (!sdk || typeof sdk.signInWithGoogle !== "function") {
         showAuthMessage(
           window.location.protocol === "file:"
@@ -702,7 +723,7 @@ if (googleSignInBtn) {
   // Complete Google redirect flow if popup was blocked on desktop/laptop and redirected
   (async () => {
     try {
-      const sdk = await waitForFirebaseSdk(6000);
+      const sdk = await waitForFirebaseSdk(15000);
       if (!sdk || typeof sdk.consumeGoogleRedirectResult !== "function") return;
       const redirectRes = await sdk.consumeGoogleRedirectResult();
       if (redirectRes) {

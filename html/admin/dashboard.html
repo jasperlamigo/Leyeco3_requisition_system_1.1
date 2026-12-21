@@ -143,9 +143,23 @@
       <!-- VIEW 2: ACTIVE USERS & ROLES -->
       <section id="activeUsersView" class="panel-card tab-section hidden">
         <div class="panel-head">
-          <div>
+          <div class="history-pane-title-row">
             <h2>Users Directory</h2>
-
+            <button
+              type="button"
+              id="toggleAdminUserVisibilityBtn"
+              class="history-eye-toggle-btn"
+              title="Show Admin account"
+              aria-label="Show Admin account"
+              aria-pressed="false"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
+                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
           </div>
           <div class="panel-head-controls">
             <input
@@ -193,6 +207,7 @@
           />
         </div>
         <div class="org-filter-bar" data-org-filter="pipeline" aria-label="Filter Requisitions by Department and Role"></div>
+        <div id="reqBulkBar" class="bulk-select-bar hidden" role="region" aria-label="Requisition Bulk Actions"></div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -281,6 +296,7 @@
             />
           </div>
           <div class="org-filter-bar" data-org-filter="loginHistory" aria-label="Filter Login History by Department and Role"></div>
+          <div id="lhBulkBar" class="bulk-select-bar hidden" role="region" aria-label="Login History Bulk Actions"></div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
