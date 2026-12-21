@@ -331,7 +331,10 @@ function renderEmailActionsHtml(actions) {
   return `<div style="margin:16px 0 18px;padding-top:4px;">${buttons}</div>`;
 }
 
-function renderNotificationEmailHtml({ title, message, ref = '', stage = '', actions = [] }) {
+const EMAIL_LOGO_CID = 'leyeco-logo@leyeco3';
+const EMAIL_LOGO_ASSET_PATH = path.join(__dirname, 'assets', 'pwa-192x192.png');
+
+function renderNotificationEmailHtml({ title, message, ref = '', stage = '', actions = [], hasLogo = false }) {
   const safeTitle = sanitizeHeaderText(title || 'LEYECO III Notification', 160);
   const safeMessage = String(message || '').trim().slice(0, 1200);
   const safeRef = sanitizeHeaderText(ref || '', 80);
@@ -339,9 +342,16 @@ function renderNotificationEmailHtml({ title, message, ref = '', stage = '', act
   const htmlBody = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:20px;background:#f8fafc;color:#0f172a;">
       <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 8px 20px rgba(15,23,42,0.06);">
-        <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;margin-bottom:6px;">
-          LEYECO III Requisition System
-        </div>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-bottom:12px;">
+          <tr>
+            ${hasLogo ? `<td style="width:44px;vertical-align:middle;padding-right:10px;"><img src="cid:${EMAIL_LOGO_CID}" alt="LEYECO III" width="38" height="38" style="display:block;width:38px;height:38px;object-fit:contain;border:0;outline:none;background:transparent;" /></td>` : ''}
+            <td style="vertical-align:middle;">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;">
+                LEYECO III Requisition System
+              </div>
+            </td>
+          </tr>
+        </table>
         <h2 style="margin:0 0 12px;font-size:18px;color:#0f172a;">${escapeHtml(safeTitle)}</h2>
         <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#334155;">${escapeHtml(safeMessage)}</p>
         ${safeRef || safeStage ? `
@@ -385,9 +395,10 @@ async function deliverEmailBatch(transporter, { recipients, title, message, ref 
       : rawFrom,
     200
   );
-  const { safeTitle, htmlBody, textBody } = renderNotificationEmailHtml({ title, message, ref, stage, actions });
+  const hasLogo = fs.existsSync(EMAIL_LOGO_ASSET_PATH);
+  const { safeTitle, htmlBody, textBody } = renderNotificationEmailHtml({ title, message, ref, stage, actions, hasLogo });
   const subject = sanitizeHeaderText(customSubject || `[LEYECO III] ${safeTitle}`, 180);
-  const info = await transporter.sendMail({
+  const mailOptions = {
     from: fromAddress,
     replyTo: smtpUser || undefined,
     to: recipients.join(', '),
@@ -397,7 +408,18 @@ async function deliverEmailBatch(transporter, { recipients, title, message, ref 
     headers: {
       'X-Auto-Response-Suppress': 'All',
     },
-  });
+  };
+  if (hasLogo) {
+    mailOptions.attachments = [
+      {
+        filename: 'leyeco-logo.png',
+        path: EMAIL_LOGO_ASSET_PATH,
+        cid: EMAIL_LOGO_CID,
+        contentDisposition: 'inline',
+      },
+    ];
+  }
+  const info = await transporter.sendMail(mailOptions);
   const acceptedCount = Array.isArray(info?.accepted) ? info.accepted.length : 0;
   const rejectedCount = Array.isArray(info?.rejected) ? info.rejected.length : 0;
   const responseStr = String(info?.response || '').slice(0, 120);
@@ -1279,7 +1301,7 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, async (req, res) => {
     if (!copy.ownerUid && actorUid && String(body.action || '').includes('create')) copy.ownerUid = actorUid;
     if (!copy.created_by_id && actorId && String(body.action || '').includes('create')) copy.created_by_id = actorId;
     if (!copy.requestor_email && actorEmail && String(body.action || '').includes('create')) copy.requestor_email = actorEmail;
-    wf.requisitions = upsertWorkflowList(wf.requisitions, copy, (x) => x?.id || x?.rf_control_no, 200);
+    wf.requisitions = upsertWorkflowList(wf.requisitions, copy, (x) => x?.reqId || x?.id || x?.rf_control_no, 200);
     wf.requisitions.sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
     wfChanged = true;
   };
@@ -3309,6 +3331,274 @@ app.post('/api/db/admin/delete-requisitions-batch', async (req, res) => {
   return res.status(200).json({ success: true, message: 'Selected requisitions deleted.' });
 });
 
+async function resolveAdminActorForMirror(req, db, body = {}) {
+  let actor = resolveDbSessionUser(req, db);
+  if (!actor && body.idToken) {
+    const verified = await verifyFirebaseIdToken(body.idToken).catch(() => null);
+    if (verified?.email) {
+      const matched = (db.users || []).find(
+        (u) => String(u?.email || '').trim().toLowerCase() === verified.email
+      );
+      if (matched && String(matched.status || '').toLowerCase() === 'active') {
+        actor = matched;
+      } else if (verified.email === BOOTSTRAP_ADMIN_EMAIL) {
+        actor = { email: verified.email, uid: verified.uid || '', role: 'Admin', status: 'active' };
+      }
+    }
+  }
+  return actor;
+}
+
+app.post('/api/db/admin/delete-users-batch', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const actor = await resolveAdminActorForMirror(req, db, body);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+  if (!items.length) {
+    return res.status(200).json({ success: true, message: 'No users provided.' });
+  }
+  const actorUid = String(actor.uid || '').trim();
+  const actorEmail = String(actor.email || '').trim().toLowerCase();
+  const targetUids = new Set();
+  const targetEmails = new Set();
+  items.forEach((it) => {
+    const u = String(it.uid || '').trim();
+    const em = String(it.email || '').trim().toLowerCase();
+    if (actorUid && u && u === actorUid) return;
+    if (actorEmail && em && em === actorEmail) return;
+    if (em === BOOTSTRAP_ADMIN_EMAIL) return;
+    if (u) targetUids.add(u);
+    if (em) targetEmails.add(em);
+  });
+
+  if (Array.isArray(db.users) && (targetUids.size || targetEmails.size)) {
+    const prev = db.users.length;
+    db.users = db.users.filter((u) => {
+      if (!u) return false;
+      const uUid = String(u.uid || '').trim();
+      const uEm = String(u.email || '').trim().toLowerCase();
+      if (uUid && targetUids.has(uUid)) return false;
+      if (uEm && targetEmails.has(uEm)) return false;
+      return true;
+    });
+    if (db.sessions && typeof db.sessions === 'object') {
+      Object.keys(db.sessions).forEach((sid) => {
+        const sEm = String(db.sessions[sid]?.email || '').trim().toLowerCase();
+        if (sEm && targetEmails.has(sEm)) delete db.sessions[sid];
+      });
+    }
+    if (db.passwordResets && typeof db.passwordResets === 'object') {
+      targetEmails.forEach((em) => delete db.passwordResets[em]);
+    }
+    if (Array.isArray(db.loginHistory) && targetEmails.size) {
+      db.loginHistory = db.loginHistory.filter((h) => !targetEmails.has(String(h?.email || '').trim().toLowerCase()));
+    }
+    if (db.users.length !== prev) {
+      saveAccountsDb(db);
+      broadcastAdminEvent('users_changed', { reason: 'users_batch_deleted' });
+    }
+  }
+  return res.status(200).json({ success: true, message: 'Selected accounts deleted from mirror.' });
+});
+
+app.post('/api/db/admin/delete-sig-request', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const actor = await resolveAdminActorForMirror(req, db, body);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const targetId = Number(body.id ?? body.numericId);
+  const hasNumId = Number.isFinite(targetId) && targetId > 0;
+  const targetReqId = String(body.requestId || body.docId || '').trim();
+  const wf = loadWorkflowDb();
+  let wfChanged = false;
+  if (Array.isArray(wf.changeRequests)) {
+    const prev = wf.changeRequests.length;
+    wf.changeRequests = wf.changeRequests.filter((cr) => {
+      if (!cr) return false;
+      if (hasNumId && Number(cr.id) === targetId) return false;
+      if (targetReqId && String(cr.requestId || '').trim() === targetReqId) return false;
+      return true;
+    });
+    if (wf.changeRequests.length !== prev) wfChanged = true;
+  }
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+    broadcastWorkflowEvent('workflow_changed', { reason: 'sig_request_deleted' });
+  }
+  return res.status(200).json({ success: true, message: 'Signature request deleted.' });
+});
+
+app.post('/api/db/admin/delete-sig-requests-batch', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const actor = await resolveAdminActorForMirror(req, db, body);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+  if (!items.length) {
+    return res.status(200).json({ success: true, message: 'No signature requests provided.' });
+  }
+  const numIds = new Set(items.map((x) => Number(x.id ?? x.numericId)).filter((n) => Number.isFinite(n) && n > 0));
+  const reqIds = new Set(items.map((x) => String(x.requestId || x.docId || '').trim()).filter(Boolean));
+  const wf = loadWorkflowDb();
+  let wfChanged = false;
+  if (Array.isArray(wf.changeRequests)) {
+    const prev = wf.changeRequests.length;
+    wf.changeRequests = wf.changeRequests.filter((cr) => {
+      if (!cr) return false;
+      if (numIds.has(Number(cr.id))) return false;
+      if (cr.requestId && reqIds.has(String(cr.requestId).trim())) return false;
+      return true;
+    });
+    if (wf.changeRequests.length !== prev) wfChanged = true;
+  }
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+    broadcastWorkflowEvent('workflow_changed', { reason: 'sig_requests_batch_deleted' });
+  }
+  return res.status(200).json({ success: true, message: 'Selected signature requests deleted.' });
+});
+
+function removeSigHistoryEntryFromWorkflow(wf, item = {}) {
+  let changed = false;
+  const targetId = Number(item.id ?? item.numericId);
+  const hasNumId = Number.isFinite(targetId) && targetId > 0;
+  const targetHistId = String(item.historyId || item.docId || '').trim();
+  const targetSigUrl = String(item.signatureDataUrl || '').trim();
+  const targetUid = String(item.ownerUid || item.uid || '').trim();
+  const targetEmail = String(item.email || item.ownerEmail || '').trim().toLowerCase();
+  const targetRoleKey = String(item.roleKey || item.role || '').trim();
+  const targetNameLower = String(item.approverName || item.fullName || '').trim().toLowerCase();
+  const clearActive = Boolean(item.clearActiveSignature || item.status === 'Active');
+
+  if (Array.isArray(wf.sigHistory)) {
+    const prev = wf.sigHistory.length;
+    wf.sigHistory = wf.sigHistory.filter((h) => {
+      if (!h) return false;
+      if (hasNumId && Number(h.id) === targetId) return false;
+      if (targetHistId && String(h.historyId || '').trim() === targetHistId) return false;
+      if (targetSigUrl && String(h.signatureDataUrl || '').trim() === targetSigUrl) {
+        const hUid = String(h.ownerUid || '').trim();
+        const hEm = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+        const hNm = String(h.approverName || '').trim().toLowerCase();
+        if ((targetUid && hUid === targetUid) || (targetEmail && hEm === targetEmail) || (targetNameLower && hNm === targetNameLower)) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (wf.sigHistory.length !== prev) changed = true;
+  }
+
+  if (clearActive) {
+    if (wf.userSignatures && typeof wf.userSignatures === 'object') {
+      Object.keys(wf.userSignatures).forEach((k) => {
+        const uSig = wf.userSignatures[k];
+        if (!uSig) return;
+        const kLower = String(k || '').trim().toLowerCase();
+        const uUid = String(uSig.uid || '').trim();
+        const uEm = String(uSig.email || '').trim().toLowerCase();
+        const uUrl = String(uSig.specimenSignature || '').trim();
+        const ownerMatch = (targetUid && uUid === targetUid) || (targetEmail && (kLower === targetEmail || uEm === targetEmail));
+        if (ownerMatch && (!targetSigUrl || uUrl === targetSigUrl)) {
+          delete wf.userSignatures[k];
+          changed = true;
+        }
+      });
+    }
+    if (wf.profiles && typeof wf.profiles === 'object' && targetRoleKey && wf.profiles[targetRoleKey]) {
+      const p = wf.profiles[targetRoleKey];
+      const pUrl = String(p.specimenSignature || '').trim();
+      const pName = String(p.fullName || '').trim().toLowerCase();
+      if ((targetSigUrl && pUrl === targetSigUrl) || (!targetSigUrl && targetNameLower && pName === targetNameLower)) {
+        wf.profiles[targetRoleKey] = Object.assign({}, p, { specimenSignature: null });
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+app.post('/api/db/admin/delete-sig-history', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const actor = await resolveAdminActorForMirror(req, db, body);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const wf = loadWorkflowDb();
+  const wfChanged = removeSigHistoryEntryFromWorkflow(wf, body);
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+    broadcastWorkflowEvent('workflow_changed', { reason: 'sig_history_deleted' });
+  }
+  return res.status(200).json({ success: true, message: 'Signature record deleted.' });
+});
+
+app.post('/api/db/admin/delete-sig-history-batch', async (req, res) => {
+  if (!isSameOriginRequest(req)) {
+    return res.status(403).json({ success: false, error: 'Forbidden request origin.' });
+  }
+  const db = loadAccountsDb();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const actor = await resolveAdminActorForMirror(req, db, body);
+  if (!actor) {
+    return res.status(401).json({ success: false, authorized: false, error: 'Sign in required.' });
+  }
+  if (String(actor.role || '').toLowerCase() !== 'admin' && String(actor.role || '').toLowerCase() !== 'super_admin') {
+    return res.status(403).json({ success: false, authorized: false, redirect: roleRedirectForDb(actor.role) });
+  }
+
+  const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+  if (!items.length) {
+    return res.status(200).json({ success: true, message: 'No signature records provided.' });
+  }
+  const wf = loadWorkflowDb();
+  let wfChanged = false;
+  items.forEach((it) => {
+    if (removeSigHistoryEntryFromWorkflow(wf, it)) wfChanged = true;
+  });
+  if (wfChanged) {
+    saveWorkflowDb(wf);
+    broadcastWorkflowEvent('workflow_changed', { reason: 'sig_history_batch_deleted' });
+  }
+  return res.status(200).json({ success: true, message: 'Selected signature records deleted.' });
+});
+
 app.get('/api/db/admin/users', (req, res) => {
   const db = loadAccountsDb();
   const actor = resolveDbSessionUser(req, db);
@@ -3430,8 +3720,11 @@ function renderEmailDecisionHtml({ title, subtitle = '', bodyHtml = '', badgeTex
 </head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;">
   <main style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;padding:24px;box-shadow:0 16px 40px rgba(15,23,42,0.08);">
-    <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;margin-bottom:6px;">
-      LEYECO III Requisition System
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <img src="/assets/leyeco-logo.webp" alt="LEYECO III" width="34" height="34" style="display:block;width:34px;height:34px;object-fit:contain;background:transparent;flex:0 0 34px;" />
+      <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;">
+        LEYECO III Requisition System
+      </div>
     </div>
     ${badgeText ? `<div style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:${badge.bg};color:${badge.fg};border:1px solid ${badge.border};margin-bottom:10px;">${escapeHtml(badgeText)}</div>` : ''}
     <h1 style="margin:0 0 6px;font-size:20px;line-height:1.3;color:#0f172a;">${escapeHtml(title)}</h1>

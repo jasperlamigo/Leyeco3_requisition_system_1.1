@@ -1023,6 +1023,59 @@ body::before {
   overflow-y: auto;
 }
 
+.pending-tap-row {
+  cursor: pointer;
+}
+
+.pending-modal-role-select {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.lh-hold-tile-span-2 {
+  grid-column: span 2;
+}
+
+.lh-hold-action-tile.tone-approve {
+  color: #15803d;
+}
+
+.lh-hold-action-tile.tone-approve .lh-hold-icon-circle {
+  background: rgba(22, 163, 74, 0.14);
+  color: #16a34a;
+}
+
+.lh-hold-action-tile.tone-approve:hover {
+  border-color: rgba(22, 163, 74, 0.45);
+  box-shadow: 0 10px 20px -10px rgba(22, 163, 74, 0.45);
+}
+
+[data-theme="dark"] .lh-hold-action-tile.tone-approve {
+  color: #86efac;
+}
+
+[data-theme="dark"] .lh-hold-action-tile.tone-approve .lh-hold-icon-circle {
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ade80;
+}
+
+.batch-approve-check-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.batch-approve-check-row input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: #16a34a;
+  flex-shrink: 0;
+}
+
 .req-info-items-list {
   display: flex;
   flex-direction: column;
@@ -1242,6 +1295,80 @@ body::before {
 [data-theme="dark"] .login-history-hold-row.is-selected .row-select-check {
   background: #3b82f6;
   border-color: #3b82f6;
+}
+
+.sig-archived-child-row.is-selected td {
+  background: rgba(37, 99, 235, 0.14) !important;
+}
+
+[data-theme="dark"] .sig-archived-child-row.is-selected td {
+  background: rgba(59, 130, 246, 0.22) !important;
+}
+
+.sig-compare-card.login-history-hold-row.is-holding {
+  border-color: rgba(37, 99, 235, 0.55);
+  transform: scale(0.992);
+}
+
+.sig-compare-card.login-history-hold-row.is-selected {
+  border: 2px solid #2563eb !important;
+  box-shadow: 0 10px 24px -10px rgba(37, 99, 235, 0.35) !important;
+}
+
+[data-theme="dark"] .sig-compare-card.login-history-hold-row.is-selected {
+  border: 2px solid #60a5fa !important;
+  box-shadow: 0 10px 24px -10px rgba(96, 165, 250, 0.35) !important;
+}
+
+.card-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sig-info-preview-box {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 92px;
+}
+
+.sig-info-preview-box img {
+  max-width: 100%;
+  max-height: 110px;
+  object-fit: contain;
+  display: block;
+}
+
+.sig-info-pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.sig-info-pair-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sig-info-pair-slot small {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted, #64748b);
+}
+
+@media (max-width: 480px) {
+  .sig-info-pair {
+    grid-template-columns: 1fr;
+  }
 }
 
 .combined-subpanel {

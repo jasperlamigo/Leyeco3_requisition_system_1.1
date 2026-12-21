@@ -216,7 +216,7 @@
             const supplier = escapeHtml(po.supplier || '—');
             const total = formatPeso(po.grandTotal || 0);
             const signedBy = `${escapeHtml(prep?.name || 'BAC Secretary')}${prep?.signed_at ? `<br><span class="muted-text" style="font-size:0.78rem;">${escapeHtml(prep.signed_at)}</span>` : ''}`;
-            return `<tr>
+            return `<tr class="smart-click-row" data-rf-row="${rfNo}" tabindex="0" role="button" aria-label="Open ${rfNo}">
               <td><strong>${poNo}</strong></td>
               <td>${rfNo}</td>
               <td>${reqBy}</td>
@@ -227,9 +227,10 @@
             </tr>`;
           })
           .join('');
-        canvassHistoryTableBody.querySelectorAll('.open-canvass-history-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            selectedReqNo = btn.dataset.rf || null;
+        canvassHistoryTableBody.querySelectorAll('.open-canvass-history-btn, tr[data-rf-row]').forEach((el) => {
+          el.addEventListener('click', (e) => {
+            if (el.tagName === 'TR' && e.target.closest('button, a')) return;
+            selectedReqNo = el.dataset.rf || el.dataset.rfRow || null;
             renderWorkspace();
             switchView('form');
           });
@@ -406,7 +407,7 @@
               : 'warn';
 
         return `
-          <tr>
+          <tr class="smart-click-row" data-open-canvass-row="${escapeHtml(r.rf_control_no)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(r.rf_control_no)}">
             <td>
               <strong>${escapeHtml(r.rf_control_no)}</strong>
               <div><small style="color:var(--text-muted);">${escapeHtml(r.date || '')}</small></div>
@@ -939,7 +940,7 @@
         const canCancel = req.status === 'Pending Approval' || req.status === 'Returned' || req.status === 'Disapproved';
 
         return `
-          <tr>
+          <tr class="smart-click-row" data-preview-row-id="${req.id}" tabindex="0" role="button" aria-label="View ${escapeHtml(req.rf_control_no)}">
             <td>
               <strong>${escapeHtml(req.rf_control_no)}</strong>
               <div><small style="color:var(--text-muted);">${escapeHtml(req.date || '')}</small></div>
@@ -1079,8 +1080,23 @@
 
   canvassReqTableBody?.addEventListener('click', (e) => {
     const openBtn = e.target.closest('[data-open-canvass-req]');
-    if (!openBtn) return;
-    selectedReqNo = openBtn.getAttribute('data-open-canvass-req');
+    const openRow = !e.target.closest('button, a, input, select, textarea')
+      ? e.target.closest('tr[data-open-canvass-row]')
+      : null;
+    const targetNo = openBtn?.getAttribute('data-open-canvass-req') || openRow?.getAttribute('data-open-canvass-row');
+    if (!targetNo) return;
+    selectedReqNo = targetNo;
+    hideBanner(canvassMessage);
+    switchView('form');
+    renderWorkspace();
+  });
+
+  canvassReqTableBody?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target?.closest?.('tr[data-open-canvass-row]');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    selectedReqNo = row.getAttribute('data-open-canvass-row');
     hideBanner(canvassMessage);
     switchView('form');
     renderWorkspace();
@@ -1490,6 +1506,19 @@
     const cancelBtn = e.target.closest('[data-cancel-own-req-id]');
     if (cancelBtn) {
       openBacCancelModal(Number(cancelBtn.getAttribute('data-cancel-own-req-id')));
+      return;
+    }
+
+    if (!e.target.closest('button, a, input, select, textarea')) {
+      const previewRow = e.target.closest('tr[data-preview-row-id]');
+      if (previewRow) {
+        const req = Store.getRequisitionById(Number(previewRow.getAttribute('data-preview-row-id')));
+        if (req && renderFmForm && fmPreviewContainer) {
+          activeFmReqId = req.id;
+          renderFmForm(fmPreviewContainer, req);
+          fmPreviewModal?.classList.remove('hidden');
+        }
+      }
     }
   });
 

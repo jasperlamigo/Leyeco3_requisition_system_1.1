@@ -5423,8 +5423,8 @@
     const cleanBody = formatDisplayNotifText(message || '');
     const notifOptions = {
       body: cleanBody,
-      icon: '/assets/leyeco-logo.webp',
-      badge: '/assets/leyeco-logo.webp',
+      icon: '/assets/pwa-192x192.png',
+      badge: '/assets/pwa-192x192.png',
       tag: tag || `leyeco-${Date.now()}`,
       renotify: true,
       data: { url: window.location.href },
@@ -5519,17 +5519,8 @@
     return stack;
   }
 
-  function getHeadsUpIconSvg(type) {
-    if (type === 'error') {
-      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>`;
-    }
-    if (type === 'warning') {
-      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`;
-    }
-    if (type === 'success' || type === 'signature') {
-      return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`;
-    }
-    return `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>`;
+  function getHeadsUpIconSvg(_type) {
+    return '<img src="/assets/leyeco-logo.webp" alt="LEYECO III" />';
   }
 
   function showHeadsUpNotification({

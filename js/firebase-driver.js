@@ -1396,6 +1396,333 @@
       return jsonRes(200, { success: true, deleted: result.deleted, message: `Deleted ${result.deleted} requisition(s).` });
     }
 
+    if (route === 'admin/delete_users_batch') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.adminDeleteUsersBatch !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete accounts in Cloud Firestore.',
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+      if (!items.length) {
+        return jsonRes(400, { success: false, error: 'No accounts selected.' });
+      }
+
+      const authUid = String(sdk.getAuthUser()?.uid || '').trim();
+      const curEmail = String(currentUser.email || '').trim().toLowerCase();
+      const BOOTSTRAP_ADMIN_EMAIL = 'jaspernarido75@gmail.com';
+      let cloudList = [];
+      try {
+        cloudList = (await sdk.fetchAllUsers()) || [];
+        if (cloudList.length) lastMergedAdminUsers = cloudList.slice();
+      } catch (_e) {
+        cloudList = lastMergedAdminUsers.slice();
+      }
+
+      const targets = [];
+      let skippedProtected = 0;
+      items.forEach((it) => {
+        const rawUid = String(it.uid || '').trim();
+        const rawEmail = String(it.email || '').trim().toLowerCase();
+        const matched =
+          cloudList.find(
+            (u) =>
+              (rawUid && u?.uid && String(u.uid) === rawUid) ||
+              (rawEmail && u?.email && String(u.email).trim().toLowerCase() === rawEmail) ||
+              (it.user_id !== undefined && String(u?.id) === String(it.user_id))
+          ) || null;
+        const resolvedUid = rawUid || String(matched?.uid || '').trim();
+        const resolvedEmail = rawEmail || String(matched?.email || '').trim().toLowerCase();
+        const resolvedName = String(it.full_name || matched?.full_name || resolvedEmail || 'User').trim();
+        if (!resolvedUid) return;
+        if (
+          (authUid && resolvedUid === authUid) ||
+          (resolvedEmail && resolvedEmail === curEmail) ||
+          resolvedEmail === BOOTSTRAP_ADMIN_EMAIL
+        ) {
+          skippedProtected += 1;
+          return;
+        }
+        targets.push({
+          uid: resolvedUid,
+          email: resolvedEmail,
+          fullName: resolvedName,
+          role: it.role || matched?.role || '',
+        });
+      });
+
+      if (!targets.length) {
+        return jsonRes(400, {
+          success: false,
+          error: skippedProtected
+            ? 'Your own Admin account and the Bootstrap Admin account cannot be deleted.'
+            : 'No matching accounts found in Cloud Firestore.',
+        });
+      }
+
+      const result = await sdk.adminDeleteUsersBatch(targets);
+      if (!result?.ok) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete selected accounts from Cloud Firestore.',
+        });
+      }
+
+      const deletedUids = new Set(targets.map((t) => t.uid).filter(Boolean));
+      const deletedEmails = new Set(targets.map((t) => t.email).filter(Boolean));
+      const deletedNamesLower = new Set(targets.map((t) => String(t.fullName || '').trim().toLowerCase()).filter(Boolean));
+
+      targets.forEach((t) => {
+        if (t.email && typeof sdk.dismissRegistrationNotificationsForEmail === 'function') {
+          sdk.dismissRegistrationNotificationsForEmail(t.email).catch(() => {});
+        }
+      });
+
+      lastMergedAdminUsers = lastMergedAdminUsers.filter(
+        (x) => !( (x?.uid && deletedUids.has(String(x.uid))) || (x?.email && deletedEmails.has(String(x.email).trim().toLowerCase())) )
+      );
+      db.users = (db.users || []).filter(
+        (x) => !( (x?.uid && deletedUids.has(String(x.uid).trim())) || (x?.email && deletedEmails.has(String(x.email).trim().toLowerCase())) )
+      );
+      if (Array.isArray(db.login_history)) {
+        db.login_history = db.login_history.filter((h) => {
+          const hEmail = String(h?.email || '').trim().toLowerCase();
+          const hUid = String(h?.ownerUid || '').trim();
+          const hName = String(h?.full_name || '').trim().toLowerCase();
+          return !deletedUids.has(hUid) && !deletedEmails.has(hEmail) && !deletedNamesLower.has(hName);
+        });
+      }
+      if (db.user_signatures && typeof db.user_signatures === 'object') {
+        Object.keys(db.user_signatures).forEach((k) => {
+          const entry = db.user_signatures[k];
+          const kLower = String(k || '').trim().toLowerCase();
+          const eEmail = String(entry?.email || '').trim().toLowerCase();
+          const eUid = String(entry?.uid || '').trim();
+          const eName = String(entry?.fullName || '').trim().toLowerCase();
+          if (deletedEmails.has(kLower) || deletedEmails.has(eEmail) || deletedUids.has(k) || deletedUids.has(eUid) || deletedNamesLower.has(eName)) {
+            delete db.user_signatures[k];
+          }
+        });
+      }
+      if (db.specimen_signatures && typeof db.specimen_signatures === 'object') {
+        Object.keys(db.specimen_signatures).forEach((k) => {
+          const nm = String(db.specimen_signatures[k]?.fullName || '').trim().toLowerCase();
+          if (deletedNamesLower.has(nm)) delete db.specimen_signatures[k];
+        });
+      }
+      if (Array.isArray(db.audit_logs)) {
+        db.audit_logs = db.audit_logs.filter((h) => {
+          const hUid = String(h?.ownerUid || '').trim();
+          const hEm = String(h?.ownerEmail || h?.email || '').trim().toLowerCase();
+          const hNm = String(h?.approverName || '').trim().toLowerCase();
+          return !deletedUids.has(hUid) && !deletedEmails.has(hEm) && !deletedNamesLower.has(hNm);
+        });
+      }
+      if (Array.isArray(db.signature_change_requests)) {
+        db.signature_change_requests = db.signature_change_requests.filter((cr) => {
+          const cUid = String(cr?.ownerUid || '').trim();
+          const cEm = String(cr?.ownerEmail || cr?.email || '').trim().toLowerCase();
+          const cNm = String(cr?.approverName || '').trim().toLowerCase();
+          return !deletedUids.has(cUid) && !deletedEmails.has(cEm) && !deletedNamesLower.has(cNm);
+        });
+      }
+      saveDb(db);
+      try {
+        global.LeyecoRequisitionStore?.syncFromServer?.();
+      } catch (_e) {
+        // ignore store refresh error
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-users-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken: idToken || '', items: targets }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, {
+        success: true,
+        deleted: result.deleted,
+        skippedProtected,
+        message: `Deleted ${result.deleted} account(s) from Cloud Firestore.`,
+      });
+    }
+
+    if (route === 'admin/delete_sig_request') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteSignatureChangeRequest !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete signature requests from Cloud Firestore.',
+        });
+      }
+      const targetId = Number(body.id ?? body.numericId);
+      const targetReqId = String(body.requestId || body.docId || '').trim();
+      const deletedCloud = await sdk.deleteSignatureChangeRequest({
+        id: targetId,
+        requestId: targetReqId,
+        docId: String(body.docId || '').trim(),
+      });
+      if (!deletedCloud) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete signature request from Cloud Firestore.',
+        });
+      }
+
+      if (Array.isArray(db.signature_change_requests)) {
+        db.signature_change_requests = db.signature_change_requests.filter((cr) => {
+          if (!cr) return false;
+          if (Number.isFinite(targetId) && targetId > 0 && Number(cr.id) === targetId) return false;
+          if (targetReqId && String(cr.requestId || '').trim() === targetReqId) return false;
+          return true;
+        });
+        saveDb(db);
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-sig-request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({
+            idToken: idToken || '',
+            id: Number.isFinite(targetId) ? targetId : undefined,
+            requestId: targetReqId,
+          }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, message: 'Signature change request deleted.' });
+    }
+
+    if (route === 'admin/delete_sig_requests_batch') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteSignatureChangeRequestsBatch !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete signature requests from Cloud Firestore.',
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+      if (!items.length) {
+        return jsonRes(400, { success: false, error: 'No signature requests selected.' });
+      }
+      const result = await sdk.deleteSignatureChangeRequestsBatch(items);
+      if (!result?.ok) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete selected signature requests from Cloud Firestore.',
+        });
+      }
+
+      if (Array.isArray(db.signature_change_requests)) {
+        const numIds = new Set(items.map((x) => Number(x.id ?? x.numericId)).filter((n) => Number.isFinite(n) && n > 0));
+        const reqIds = new Set(items.map((x) => String(x.requestId || x.docId || '').trim()).filter(Boolean));
+        db.signature_change_requests = db.signature_change_requests.filter((cr) => {
+          if (!cr) return false;
+          if (numIds.has(Number(cr.id))) return false;
+          if (cr.requestId && reqIds.has(String(cr.requestId).trim())) return false;
+          return true;
+        });
+        saveDb(db);
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-sig-requests-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken: idToken || '', items }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, deleted: result.deleted, message: `Deleted ${result.deleted} signature request(s).` });
+    }
+
+    if (route === 'admin/delete_sig_history') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteSignatureHistoryRecord !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete signature records from Cloud Firestore.',
+        });
+      }
+      const deletedCloud = await sdk.deleteSignatureHistoryRecord({
+        id: body.id ?? body.numericId,
+        historyId: body.historyId || body.docId || '',
+        docId: body.docId || '',
+        ownerUid: body.ownerUid || body.uid || '',
+        roleKey: body.roleKey || body.role || '',
+        approverName: body.approverName || body.fullName || '',
+        signatureDataUrl: body.signatureDataUrl || '',
+        status: body.status || '',
+        clearActiveSignature: Boolean(body.clearActiveSignature || body.status === 'Active'),
+      });
+      if (!deletedCloud) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete signature record from Cloud Firestore.',
+        });
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-sig-history', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify(Object.assign({}, body, { idToken: idToken || '' })),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, message: 'Signature record deleted.' });
+    }
+
+    if (route === 'admin/delete_sig_history_batch') {
+      if (String(currentUser.role).toLowerCase() !== 'admin') {
+        return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
+      }
+      const sdk = await getCloudSdk();
+      if (!sdk || !sdk.isSignedIn() || typeof sdk.deleteSignatureHistoryBatch !== 'function') {
+        return jsonRes(503, {
+          success: false,
+          error: 'Firebase session is required to delete signature records from Cloud Firestore.',
+        });
+      }
+      const items = Array.isArray(body.items) ? body.items.filter(Boolean) : [];
+      if (!items.length) {
+        return jsonRes(400, { success: false, error: 'No signature records selected.' });
+      }
+      const result = await sdk.deleteSignatureHistoryBatch(items);
+      if (!result?.ok) {
+        return jsonRes(500, {
+          success: false,
+          error: 'Unable to delete selected signature records from Cloud Firestore.',
+        });
+      }
+
+      sdk.getAuthUser()?.getIdToken?.().then((idToken) => {
+        callServerDb('admin/delete-sig-history-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken: idToken || '', items }),
+        }).catch(() => {});
+      }).catch(() => {});
+
+      return jsonRes(200, { success: true, deleted: result.deleted, message: `Deleted ${result.deleted} signature record(s).` });
+    }
+
     if (route === 'admin/approve_user') {
       if (String(currentUser.role).toLowerCase() !== 'admin') {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
@@ -1662,9 +1989,10 @@
       const authUid = String(sdk.getAuthUser()?.uid || '').trim();
       if (
         (authUid && targetUid === authUid) ||
-        (targetEmail && targetEmail === String(currentUser.email || '').trim().toLowerCase())
+        (targetEmail && targetEmail === String(currentUser.email || '').trim().toLowerCase()) ||
+        (targetEmail && targetEmail === 'jaspernarido75@gmail.com')
       ) {
-        return jsonRes(400, { success: false, error: 'You cannot delete your own active Admin account.' });
+        return jsonRes(400, { success: false, error: 'You cannot delete your own active Admin account or the Bootstrap Admin account.' });
       }
 
       try {

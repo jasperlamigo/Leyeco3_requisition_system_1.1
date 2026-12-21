@@ -171,6 +171,23 @@
   let currentView = 'awaiting';
   let lastNonMenuView = 'awaiting';
 
+  const SELECT_ALL_ICON_SVG =
+    '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg>';
+  const SELECT_OTHERS_ICON_SVG =
+    '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><path d="m14 6 2 2 4-4"></path><rect x="13" y="13" width="8" height="8" rx="2"></rect><path d="m4 17 2 2 4-4"></path></svg>';
+  const CHECKMARK_MINI_SVG =
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+  let queueSelectMode = false;
+  const selectedQueueIds = new Set();
+  let renderedAwaitingList = [];
+  let bulkApproveReqIds = [];
+  let bulkApproveReturnToQueue = false;
+
+  let trackerSelectMode = false;
+  const selectedTrackerIds = new Set();
+  let renderedTrackerList = [];
+
   /* --------------------------------------------------------------------------
    * Theme Sync
    * ----------------------------------------------------------------------- */
@@ -639,6 +656,17 @@
       smartCardsEl.classList.toggle('hidden', resolvedView === 'create' || resolvedView === 'review');
     }
 
+    if (resolvedView !== 'awaiting' && resolvedView !== 'review' && queueSelectMode) {
+      queueSelectMode = false;
+      selectedQueueIds.clear();
+      renderApproverQueueBulkBar();
+    }
+    if (!MY_TRACKER_META[resolvedView] && trackerSelectMode) {
+      trackerSelectMode = false;
+      selectedTrackerIds.clear();
+      renderApproverTrackerBulkBar();
+    }
+
     if (resolvedView === 'create') {
       syncCreateFormIdentity(false);
       recalcApproverTotals();
@@ -872,6 +900,154 @@
     }
   }
 
+  function ensureBulkBarEl(sectionEl, barId) {
+    if (!sectionEl) return null;
+    let bar = document.getElementById(barId);
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = barId;
+      bar.className = 'bulk-select-bar hidden no-print';
+      const tableWrap = sectionEl.querySelector('.table-wrap');
+      if (tableWrap && tableWrap.parentElement === sectionEl) {
+        sectionEl.insertBefore(bar, tableWrap);
+      } else {
+        sectionEl.appendChild(bar);
+      }
+    }
+    return bar;
+  }
+
+  function exitQueueSelectMode() {
+    queueSelectMode = false;
+    selectedQueueIds.clear();
+    renderTables();
+  }
+
+  function exitTrackerSelectMode() {
+    trackerSelectMode = false;
+    selectedTrackerIds.clear();
+    renderMyTrackerTable();
+  }
+
+  function renderApproverQueueBulkBar() {
+    const barEl = ensureBulkBarEl(viewSections.awaiting, 'approverQueueBulkBar');
+    if (!barEl) return;
+    if (!queueSelectMode) {
+      barEl.classList.add('hidden');
+      barEl.innerHTML = '';
+      return;
+    }
+    const visibleItems = Array.isArray(renderedAwaitingList) ? renderedAwaitingList : [];
+    const selectedItems = visibleItems.filter((r) => selectedQueueIds.has(String(r.id)));
+    const actionableSelected = selectedItems.filter((r) => !isSelfApprovalRestricted(r));
+    const skippedCount = selectedItems.length - actionableSelected.length;
+
+    barEl.classList.remove('hidden');
+    barEl.innerHTML = `
+      <div class="bulk-select-info">
+        <span class="bulk-select-count">${selectedItems.length} selected${skippedCount ? ` (${actionableSelected.length} actionable)` : ''}</span>
+        <span class="bulk-select-hint">Tap rows to select or unselect • Sign once to approve all selected</span>
+      </div>
+      <div class="bulk-select-actions">
+        <button type="button" data-qbulk-act="select-all" class="approver-modal-icon-btn tone-select" aria-label="Select All" title="Select All">
+          ${SELECT_ALL_ICON_SVG}
+        </button>
+        <button type="button" data-qbulk-act="select-others" class="approver-modal-icon-btn tone-multi" aria-label="Select Others" title="Select Others (Invert)">
+          ${SELECT_OTHERS_ICON_SVG}
+        </button>
+        <button type="button" data-qbulk-act="approve" class="approver-modal-icon-btn tone-approve" aria-label="Approve &amp; Sign Selected" title="Approve &amp; Sign Selected"${actionableSelected.length === 0 ? ' disabled' : ''}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </button>
+        <button type="button" data-qbulk-act="disapprove" class="approver-modal-icon-btn tone-danger" aria-label="Disapprove &amp; Return Selected" title="Disapprove &amp; Return Selected"${actionableSelected.length === 0 ? ' disabled' : ''}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </button>
+        <button type="button" data-qbulk-act="cancel" class="approver-modal-icon-btn tone-neutral" aria-label="Cancel Selection" title="Cancel Selection">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    `;
+
+    barEl.querySelector('[data-qbulk-act="select-all"]')?.addEventListener('click', () => {
+      visibleItems.forEach((r) => selectedQueueIds.add(String(r.id)));
+      renderTables();
+    });
+    barEl.querySelector('[data-qbulk-act="select-others"]')?.addEventListener('click', () => {
+      visibleItems.forEach((r) => {
+        const key = String(r.id);
+        if (selectedQueueIds.has(key)) selectedQueueIds.delete(key);
+        else selectedQueueIds.add(key);
+      });
+      renderTables();
+    });
+    barEl.querySelector('[data-qbulk-act="approve"]')?.addEventListener('click', () => {
+      if (!actionableSelected.length) return;
+      openBatchApproveSignModal(
+        actionableSelected.map((r) => Number(r.id)),
+        { returnToQueue: true }
+      );
+    });
+    barEl.querySelector('[data-qbulk-act="disapprove"]')?.addEventListener('click', () => {
+      if (!actionableSelected.length) return;
+      openBatchDisapproveModal(actionableSelected.map((r) => Number(r.id)));
+    });
+    barEl.querySelector('[data-qbulk-act="cancel"]')?.addEventListener('click', exitQueueSelectMode);
+  }
+
+  function renderApproverTrackerBulkBar() {
+    const barEl = ensureBulkBarEl(viewSections['req-history'], 'approverTrackerBulkBar');
+    if (!barEl) return;
+    if (!trackerSelectMode) {
+      barEl.classList.add('hidden');
+      barEl.innerHTML = '';
+      return;
+    }
+    const visibleItems = Array.isArray(renderedTrackerList) ? renderedTrackerList : [];
+    const selectedItems = visibleItems.filter((r) => selectedTrackerIds.has(String(r.id)));
+    const cancellableSelected = selectedItems.filter(
+      (r) => r.status === 'Pending Approval' || r.status === 'Returned' || r.status === 'Disapproved'
+    );
+
+    barEl.classList.remove('hidden');
+    barEl.innerHTML = `
+      <div class="bulk-select-info">
+        <span class="bulk-select-count">${selectedItems.length} selected</span>
+        <span class="bulk-select-hint">Tap rows to select or unselect</span>
+      </div>
+      <div class="bulk-select-actions">
+        <button type="button" data-tbulk-act="select-all" class="approver-modal-icon-btn tone-select" aria-label="Select All" title="Select All">
+          ${SELECT_ALL_ICON_SVG}
+        </button>
+        <button type="button" data-tbulk-act="select-others" class="approver-modal-icon-btn tone-multi" aria-label="Select Others" title="Select Others (Invert)">
+          ${SELECT_OTHERS_ICON_SVG}
+        </button>
+        <button type="button" data-tbulk-act="delete" class="approver-modal-icon-btn tone-danger" aria-label="Cancel Selected" title="Cancel Selected"${cancellableSelected.length === 0 ? ' disabled' : ''}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </button>
+        <button type="button" data-tbulk-act="cancel" class="approver-modal-icon-btn tone-neutral" aria-label="Exit Selection" title="Exit Selection">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+    `;
+
+    barEl.querySelector('[data-tbulk-act="select-all"]')?.addEventListener('click', () => {
+      visibleItems.forEach((r) => selectedTrackerIds.add(String(r.id)));
+      renderMyTrackerTable();
+    });
+    barEl.querySelector('[data-tbulk-act="select-others"]')?.addEventListener('click', () => {
+      visibleItems.forEach((r) => {
+        const key = String(r.id);
+        if (selectedTrackerIds.has(key)) selectedTrackerIds.delete(key);
+        else selectedTrackerIds.add(key);
+      });
+      renderMyTrackerTable();
+    });
+    barEl.querySelector('[data-tbulk-act="delete"]')?.addEventListener('click', () => {
+      if (!cancellableSelected.length) return;
+      openBatchCancelTrackerModal(cancellableSelected.map((r) => Number(r.id)));
+    });
+    barEl.querySelector('[data-tbulk-act="cancel"]')?.addEventListener('click', exitTrackerSelectMode);
+  }
+
   function renderTables() {
     const requisitions = Store.getRequisitions();
     const { awaiting } = getStageStats(requisitions);
@@ -889,8 +1065,12 @@
 
     if (approvalsTableBody) {
       if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+        renderedAwaitingList = [];
+        renderApproverQueueBulkBar();
         approvalsTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
       } else if (!filteredAwaiting.length) {
+        renderedAwaitingList = [];
+        renderApproverQueueBulkBar();
         approvalsTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
           ? Store.buildFriendlyEmptyRowHtml({
               colSpan: 6,
@@ -902,15 +1082,18 @@
             })
           : `<tr><td colspan="6" class="empty-cell">No pending requisitions awaiting ${escapeHtml(DISPLAY_ROLE)} action.</td></tr>`;
       } else {
+        renderedAwaitingList = filteredAwaiting;
         approvalsTableBody.innerHTML = filteredAwaiting
           .map((req) => {
             const selfBlocked = isSelfApprovalRestricted(req);
+            const isSelected = queueSelectMode && selectedQueueIds.has(String(req.id));
+            const ctrlHtml = `<div><strong>${escapeHtml(req.rf_control_no)}</strong><div><small style="color: var(--text-muted);">${escapeHtml(req.date)}</small></div></div>`;
+            const firstCellHtml = queueSelectMode
+              ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${ctrlHtml}</div>`
+              : ctrlHtml;
             return `
-          <tr>
-            <td>
-              <strong>${escapeHtml(req.rf_control_no)}</strong>
-              <div><small style="color: var(--text-muted);">${escapeHtml(req.date)}</small></div>
-            </td>
+          <tr class="smart-click-row${selfBlocked ? ' is-self-blocked' : ''}${isSelected ? ' is-selected' : ''}" data-inspect-row-id="${req.id}" tabindex="0" role="button" aria-label="${queueSelectMode ? 'Select' : 'Review'} ${escapeHtml(req.rf_control_no)}" title="${queueSelectMode ? 'Tap to select or unselect' : 'Tap to review • Hold for Approve, Accept All, or Multi-Select'}">
+            <td>${firstCellHtml}</td>
             <td>
               <div>${escapeHtml(req.requestor)}</div>
               <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(req.department))}</small>
@@ -929,14 +1112,23 @@
             </td>
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
-              <div style="display:flex;gap:0.4rem;align-items:center;">
-                <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Inspect FM-PUR-05" title="Inspect FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+              <div style="display:flex;gap:0.42rem;align-items:center;">
+                <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Review FM-PUR-05" title="Review FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                ${
+                  selfBlocked
+                    ? ''
+                    : `<button type="button" class="btn-quick-approve-icon" data-quick-approve-id="${req.id}" aria-label="Quick Approve &amp; Sign" title="Quick Approve &amp; Sign"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button>`
+                }
               </div>
             </td>
           </tr>`;
           })
           .join('');
+        renderApproverQueueBulkBar();
       }
+    }
+    if (currentView === 'review' && selectedReqId) {
+      updateReviewNavigationHeader(Store.getRequisitionById(selectedReqId));
     }
   }
 
@@ -1002,7 +1194,7 @@
         }
 
         return `
-          <tr>
+          <tr class="smart-click-row" data-preview-row-id="${req.id}" tabindex="0" role="button" aria-label="View ${escapeHtml(req.rf_control_no)}">
             <td>
               <strong>${escapeHtml(req.rf_control_no)}</strong>
               <div><small style="color: var(--text-muted);">${escapeHtml(activityTimestamp || req.date)}</small></div>
@@ -1183,6 +1375,74 @@
     }
   });
 
+  function getNextActionableRequisition(excludeId = null) {
+    const requisitions = Store.getRequisitions();
+    const { awaitingActionable } = getStageStats(requisitions);
+    return awaitingActionable.find((r) => Number(r.id) !== Number(excludeId)) || null;
+  }
+
+  function updateReviewNavigationHeader(req = null) {
+    const head = reviewCard?.querySelector('.panel-head');
+    if (!head) return;
+    head.classList.add('smart-review-head');
+    head.style.justifyContent = 'space-between';
+
+    const requisitions = Store.getRequisitions();
+    const { awaitingActionable } = getStageStats(requisitions);
+    const nextPending = getNextActionableRequisition(req?.id || selectedReqId);
+
+    let leftGroup = head.querySelector('.smart-review-nav-left');
+    if (!leftGroup) {
+      leftGroup = document.createElement('div');
+      leftGroup.className = 'smart-review-nav-left';
+      leftGroup.innerHTML = `
+        <button type="button" id="reviewBackToQueueBtn" class="smart-review-back-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          <span>Back to Queue</span>
+        </button>
+        <span id="reviewQueueCountPill" class="smart-review-queue-pill"></span>
+      `;
+      head.insertBefore(leftGroup, head.firstChild);
+      leftGroup.querySelector('#reviewBackToQueueBtn')?.addEventListener('click', () => {
+        selectedReqId = null;
+        draftWarehouseItems = null;
+        switchView('awaiting');
+      });
+    }
+
+    const queuePill = head.querySelector('#reviewQueueCountPill');
+    if (queuePill) {
+      queuePill.textContent = awaitingActionable.length
+        ? `${awaitingActionable.length} awaiting action`
+        : 'Queue clear';
+    }
+
+    const rightActions = head.querySelector('.review-head-actions');
+    if (rightActions) {
+      rightActions.classList.add('smart-review-nav-right');
+      let nextBtn = rightActions.querySelector('#reviewNextPendingBtn');
+      if (!nextBtn) {
+        nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.id = 'reviewNextPendingBtn';
+        nextBtn.className = 'smart-review-next-btn hidden';
+        nextBtn.innerHTML = `
+          <span>Next Pending</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        `;
+        rightActions.insertBefore(nextBtn, rightActions.firstChild);
+        nextBtn.addEventListener('click', () => {
+          const target = getNextActionableRequisition(selectedReqId);
+          if (target) inspectRequisition(target.id, true);
+        });
+      }
+      nextBtn.classList.toggle('hidden', !nextPending);
+      if (nextPending) {
+        nextBtn.title = `Review next pending: ${nextPending.rf_control_no}`;
+      }
+    }
+  }
+
   function inspectRequisition(id, shouldScroll = true) {
     const req = Store.getRequisitionById(id);
     if (!req) return;
@@ -1200,6 +1460,7 @@
 
     renderWarehouseInventoryEditor(req, canAct);
     renderApprovalHistoryCards(req);
+    updateReviewNavigationHeader(req);
 
     if (decisionControls) {
       decisionControls.classList.toggle('hidden', !canAct);
@@ -1246,6 +1507,7 @@
     }
 
     renderApprovalHistoryCards(req);
+    updateReviewNavigationHeader(req);
 
     if (decisionControls) {
       decisionControls.classList.toggle('hidden', !canAct);
@@ -1725,11 +1987,15 @@
     });
 
     if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
+      renderedTrackerList = [];
+      renderApproverTrackerBulkBar();
       reqHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
       return;
     }
 
     if (!filtered.length) {
+      renderedTrackerList = [];
+      renderApproverTrackerBulkBar();
       reqHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
         ? Store.buildFriendlyEmptyRowHtml({
             colSpan: 6,
@@ -1743,6 +2009,7 @@
       return;
     }
 
+    renderedTrackerList = filtered;
     reqHistoryTableBody.innerHTML = filtered
       .map((r) => {
         const total = Store.computeRequisitionTotal(r);
@@ -1752,13 +2019,15 @@
 
         const canResubmit = r.status === 'Returned' || r.status === 'Disapproved';
         const canCancel = r.status === 'Pending Approval' || r.status === 'Returned' || r.status === 'Disapproved';
+        const isSelected = trackerSelectMode && selectedTrackerIds.has(String(r.id));
+        const ctrlHtml = `<div><strong>${escapeHtml(r.rf_control_no)}</strong><div><small style="color: var(--text-muted);">${escapeHtml(r.date)}</small></div></div>`;
+        const firstCellHtml = trackerSelectMode
+          ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${ctrlHtml}</div>`
+          : ctrlHtml;
 
         return `
-          <tr>
-            <td>
-              <strong>${escapeHtml(r.rf_control_no)}</strong>
-              <div><small style="color: var(--text-muted);">${escapeHtml(r.date)}</small></div>
-            </td>
+          <tr class="smart-click-row${isSelected ? ' is-selected' : ''}" data-preview-row-id="${r.id}" tabindex="0" role="button" aria-label="${trackerSelectMode ? 'Select' : 'View'} ${escapeHtml(r.rf_control_no)}" title="${trackerSelectMode ? 'Tap to select or unselect' : 'Tap to view • Hold for Select All, Select Others, or Cancel'}">
+            <td>${firstCellHtml}</td>
             <td>
               <div>${escapeHtml(r.purpose)}</div>
               <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(r.department))} &bull; ${escapeHtml(r.requestor)}</small>
@@ -1787,6 +2056,7 @@
           </tr>`;
       })
       .join('');
+    renderApproverTrackerBulkBar();
   }
 
   function renderAllHistoryViews() {
@@ -1905,6 +2175,8 @@
     modal.classList.remove('hidden');
   }
 
+  let suppressNextTrackerClickUntil = 0;
+
   document.addEventListener('click', (e) => {
     const editOwnBtn = e.target.closest('[data-approver-edit-req]');
     if (editOwnBtn) {
@@ -1919,10 +2191,33 @@
     }
 
     const previewBtn = e.target.closest('[data-preview-fm-id]');
-    if (!previewBtn) return;
-    const id = Number(previewBtn.dataset.previewFmId);
-    const req = Store.getRequisitionById(id);
-    if (req) openFmPreviewModal(req);
+    if (previewBtn) {
+      const id = Number(previewBtn.dataset.previewFmId);
+      const req = Store.getRequisitionById(id);
+      if (req) openFmPreviewModal(req);
+      return;
+    }
+
+    if (!e.target.closest('button, a, input, select, textarea')) {
+      const previewRow = e.target.closest('tr[data-preview-row-id]');
+      if (previewRow) {
+        if (Date.now() < suppressNextTrackerClickUntil) return;
+        const id = Number(previewRow.dataset.previewRowId);
+        if (trackerSelectMode && previewRow.closest('#reqHistoryTableBody')) {
+          const key = String(id);
+          if (selectedTrackerIds.has(key)) selectedTrackerIds.delete(key);
+          else selectedTrackerIds.add(key);
+          const nowSel = selectedTrackerIds.has(key);
+          previewRow.classList.toggle('is-selected', nowSel);
+          const box = previewRow.querySelector('.row-select-check');
+          if (box) box.innerHTML = nowSel ? CHECKMARK_MINI_SVG : '';
+          renderApproverTrackerBulkBar();
+          return;
+        }
+        const req = Store.getRequisitionById(id);
+        if (req) openFmPreviewModal(req);
+      }
+    }
   });
 
   closeFmPreviewBtn?.addEventListener('click', closeFmPreviewModal);
@@ -1941,11 +2236,696 @@
     window.print();
   });
 
+  function openApproverHoldModal({
+    eyebrow = 'Requisition Options',
+    title = '',
+    subtitle = '',
+    onApprove = null,
+    approveLabel = 'Approve',
+    onApproveAll = null,
+    approveAllLabel = 'Accept All',
+    onViewInfo,
+    onDelete = null,
+    deleteLabel = 'Disapprove / Return',
+    onSelectAll,
+    onSelectOthers,
+  }) {
+    document.getElementById('approverHoldActionModal')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'approverHoldActionModal';
+    backdrop.className = 'approver-hold-backdrop no-print';
+
+    const approveTileHtml =
+      typeof onApprove === 'function'
+        ? `
+        <button type="button" data-hold-act="approve" class="lh-hold-action-tile tone-approve" aria-label="${escapeHtml(approveLabel)}" title="${escapeHtml(approveLabel)}">
+          <span class="lh-hold-icon-circle">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          </span>
+          <span class="lh-hold-tile-label">${escapeHtml(approveLabel)}</span>
+        </button>`
+        : '';
+
+    const approveAllTileHtml =
+      typeof onApproveAll === 'function'
+        ? `
+        <button type="button" data-hold-act="approve-all" class="lh-hold-action-tile tone-approve${typeof onApprove === 'function' ? '' : ' lh-hold-tile-span-2'}" aria-label="${escapeHtml(approveAllLabel)}" title="${escapeHtml(approveAllLabel)}">
+          <span class="lh-hold-icon-circle">
+            ${SELECT_ALL_ICON_SVG}
+          </span>
+          <span class="lh-hold-tile-label">${escapeHtml(approveAllLabel)}</span>
+        </button>`
+        : '';
+
+    const deleteTileHtml =
+      typeof onDelete === 'function'
+        ? `
+        <button type="button" data-hold-act="delete" class="lh-hold-action-tile tone-danger" aria-label="${escapeHtml(deleteLabel)}" title="${escapeHtml(deleteLabel)}">
+          <span class="lh-hold-icon-circle">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+          </span>
+          <span class="lh-hold-tile-label">${escapeHtml(deleteLabel)}</span>
+        </button>`
+        : '';
+
+    const card = document.createElement('div');
+    card.className = 'approver-hold-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', `${eyebrow} Actions`);
+    card.innerHTML = `
+      <div class="lh-modal-head">
+        <div class="lh-modal-title-wrap">
+          <span class="lh-modal-eyebrow">${escapeHtml(eyebrow)}</span>
+          <h3>${escapeHtml(title)}</h3>
+          ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
+        </div>
+        <button type="button" data-hold-close="1" class="approver-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="lh-hold-actions-row">
+        ${approveTileHtml}
+        ${approveAllTileHtml}
+        <button type="button" data-hold-act="view" class="lh-hold-action-tile tone-primary${typeof onDelete === 'function' ? '' : ' lh-hold-tile-span-2'}" aria-label="View Info" title="View Info">
+          <span class="lh-hold-icon-circle">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+          </span>
+          <span class="lh-hold-tile-label">View Info</span>
+        </button>
+        ${deleteTileHtml}
+        <button type="button" data-hold-act="select-all" class="lh-hold-action-tile tone-select" aria-label="Select All" title="Select All">
+          <span class="lh-hold-icon-circle">${SELECT_ALL_ICON_SVG}</span>
+          <span class="lh-hold-tile-label">Select All</span>
+        </button>
+        <button type="button" data-hold-act="select-others" class="lh-hold-action-tile tone-multi" aria-label="Select Others" title="Select Others">
+          <span class="lh-hold-icon-circle">${SELECT_OTHERS_ICON_SVG}</span>
+          <span class="lh-hold-tile-label">Select Others</span>
+        </button>
+      </div>
+    `;
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+
+    const closeModal = () => backdrop.remove();
+    bindSafeBackdropClose(backdrop, closeModal);
+    card.querySelector('[data-hold-close]')?.addEventListener('click', closeModal);
+    card.querySelector('[data-hold-act="approve"]')?.addEventListener('click', () => {
+      closeModal();
+      onApprove?.();
+    });
+    card.querySelector('[data-hold-act="approve-all"]')?.addEventListener('click', () => {
+      closeModal();
+      onApproveAll?.();
+    });
+    card.querySelector('[data-hold-act="view"]')?.addEventListener('click', () => {
+      closeModal();
+      onViewInfo?.();
+    });
+    card.querySelector('[data-hold-act="delete"]')?.addEventListener('click', () => {
+      closeModal();
+      onDelete?.();
+    });
+    card.querySelector('[data-hold-act="select-all"]')?.addEventListener('click', () => {
+      closeModal();
+      onSelectAll?.();
+    });
+    card.querySelector('[data-hold-act="select-others"]')?.addEventListener('click', () => {
+      closeModal();
+      onSelectOthers?.();
+    });
+  }
+
+  function openQueueHoldModal(req) {
+    if (!req) return;
+    const visibleItems = Array.isArray(renderedAwaitingList) ? renderedAwaitingList : [];
+    const actionableItems = visibleItems.filter(
+      (r) =>
+        matchesRoleAlias(r.current_stage, ROLE) &&
+        r.status === 'Pending Approval' &&
+        !isSelfApprovalRestricted(r)
+    );
+    const selfBlocked = isSelfApprovalRestricted(req);
+
+    openApproverHoldModal({
+      eyebrow: 'Pending Approval',
+      title: `${req.rf_control_no || 'Requisition'} — ${formatPeso(Store.computeRequisitionTotal(req))}`,
+      subtitle: `${req.requestor || 'Staff'} (${formatDisplayDept(req.department)}) • ${req.purpose || ''}`,
+      onApprove: selfBlocked
+        ? null
+        : () => openBatchApproveSignModal([Number(req.id)], { returnToQueue: true }),
+      approveLabel: 'Approve',
+      onApproveAll:
+        actionableItems.length > 0
+          ? () =>
+              openBatchApproveSignModal(
+                actionableItems.map((r) => Number(r.id)),
+                { returnToQueue: true }
+              )
+          : null,
+      approveAllLabel: `Accept All (${actionableItems.length})`,
+      onViewInfo: () => inspectRequisition(req.id, true),
+      onDelete: selfBlocked ? null : () => openBatchDisapproveModal([Number(req.id)]),
+      deleteLabel: 'Disapprove / Return',
+      onSelectAll: () => {
+        queueSelectMode = true;
+        selectedQueueIds.clear();
+        visibleItems.forEach((r) => selectedQueueIds.add(String(r.id)));
+        renderTables();
+      },
+      onSelectOthers: () => {
+        queueSelectMode = true;
+        selectedQueueIds.add(String(req.id));
+        renderTables();
+      },
+    });
+  }
+
+  function openTrackerHoldModal(req) {
+    if (!req) return;
+    const visibleItems = Array.isArray(renderedTrackerList) ? renderedTrackerList : [];
+    const canCancel =
+      req.status === 'Pending Approval' || req.status === 'Returned' || req.status === 'Disapproved';
+
+    openApproverHoldModal({
+      eyebrow: 'My Requisition',
+      title: `${req.rf_control_no || 'Requisition'} — ${formatPeso(Store.computeRequisitionTotal(req))}`,
+      subtitle: `${req.purpose || ''} • ${req.status || ''}`,
+      onViewInfo: () => openFmPreviewModal(req),
+      onDelete: canCancel ? () => openCancelConfirmModal(req.id) : null,
+      deleteLabel: 'Cancel Request',
+      onSelectAll: () => {
+        trackerSelectMode = true;
+        selectedTrackerIds.clear();
+        visibleItems.forEach((r) => selectedTrackerIds.add(String(r.id)));
+        renderMyTrackerTable();
+      },
+      onSelectOthers: () => {
+        trackerSelectMode = true;
+        selectedTrackerIds.add(String(req.id));
+        renderMyTrackerTable();
+      },
+    });
+  }
+
+  function openBatchApproveSignModal(reqIds, { returnToQueue = false } = {}) {
+    if (isSubmittingDecision) return;
+    if (openFirstLoginModalIfNeeded()) {
+      showBanner(
+        approverBanner,
+        'Please register your official signature before using Approve & Sign.',
+        true
+      );
+      return;
+    }
+
+    const idList = Array.isArray(reqIds) ? reqIds : [reqIds];
+    const actionable = [];
+    let skippedSelf = 0;
+    let skippedStage = 0;
+
+    idList.forEach((id) => {
+      const req = Store.getRequisitionById(id);
+      if (!req) return;
+      if (req.status !== 'Pending Approval' || !matchesRoleAlias(req.current_stage, ROLE)) {
+        skippedStage += 1;
+        return;
+      }
+      if (isSelfApprovalRestricted(req)) {
+        skippedSelf += 1;
+        return;
+      }
+      if (!actionable.some((item) => Number(item.id) === Number(req.id))) {
+        actionable.push(req);
+      }
+    });
+
+    if (!actionable.length) {
+      if (skippedSelf > 0) {
+        showBanner(
+          approverBanner,
+          'Self-approval is disabled. Another authorized approver or Admin must sign your requisition.',
+          true
+        );
+      } else {
+        showBanner(
+          approverBanner,
+          'No selected requisitions are awaiting your signature anymore. Refreshing queue.',
+          true
+        );
+        renderTables();
+        renderAllHistoryViews();
+      }
+      return;
+    }
+
+    bulkApproveReqIds = actionable.map((r) => Number(r.id));
+    bulkApproveReturnToQueue = Boolean(returnToQueue);
+    selectedReqId = bulkApproveReqIds[0];
+
+    const nextStageIdx = Store.STAGE_FLOW.indexOf(normalizeRoleAlias(ROLE)) + 1;
+    const nextStage = Store.STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+
+    if (liveSignInfo) {
+      if (actionable.length === 1) {
+        const req = actionable[0];
+        const useDraft =
+          !bulkApproveReturnToQueue &&
+          IS_WAREHOUSE_CHECK &&
+          Array.isArray(draftWarehouseItems) &&
+          draftWarehouseItems.length === (req.items || []).length;
+        const previewReq = useDraft
+          ? Object.assign({}, req, {
+              items: (req.items || []).map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
+            })
+          : req;
+        liveSignInfo.innerHTML = `
+          <strong>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose)}</strong>
+          <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Purchase Total: ${formatPeso(Store.computeRequisitionTotal(previewReq))}</small>
+          <small>Action: ${IS_FINAL_STAGE ? 'Final Internal Approval → Forward to BAC Canvassing' : `Sign FM-PUR-05 & Forward to ${escapeHtml(formatDisplayRole(nextStage))}`}</small>
+        `;
+      } else {
+        const combinedTotal = actionable.reduce(
+          (sum, r) => sum + Number(Store.computeRequisitionTotal(r) || 0),
+          0
+        );
+        const rfList = actionable.slice(0, 4).map((r) => escapeHtml(r.rf_control_no)).join(', ');
+        const moreText = actionable.length > 4 ? ` (+${actionable.length - 4} more)` : '';
+        const skippedNote =
+          skippedSelf || skippedStage
+            ? ` &bull; Skipped ${skippedSelf + skippedStage} ineligible`
+            : '';
+        liveSignInfo.innerHTML = `
+          <strong>Batch Approve &amp; Sign — ${actionable.length} Requisition(s)</strong>
+          <small>${rfList}${moreText} &bull; Combined Est. Total: ${formatPeso(combinedTotal)}${skippedNote}</small>
+          <small>Sign once below to affix your signature and forward all ${actionable.length} requests to ${IS_FINAL_STAGE ? 'BAC Canvassing' : escapeHtml(formatDisplayRole(nextStage))}.</small>
+        `;
+      }
+    }
+
+    hideBanner(liveSignMessage);
+    liveSignModal?.classList.remove('hidden');
+    updateLiveSignModalPreview();
+    requestAnimationFrame(() => {
+      if (!liveSignPad) {
+        liveSignPad = Store.createSignaturePad(liveSignCanvas);
+      } else {
+        liveSignPad.clear();
+        liveSignPad.resize();
+      }
+      updateLiveSignModalPreview();
+    });
+  }
+
+  function openBatchDisapproveModal(reqIds) {
+    const idList = Array.isArray(reqIds) ? reqIds : [reqIds];
+    const targets = idList
+      .map((id) => Store.getRequisitionById(id))
+      .filter(
+        (r) =>
+          r &&
+          r.status === 'Pending Approval' &&
+          matchesRoleAlias(r.current_stage, ROLE) &&
+          !isSelfApprovalRestricted(r)
+      );
+    if (!targets.length) {
+      showBanner(approverBanner, 'No eligible requisitions selected to return.', true);
+      return;
+    }
+
+    document.getElementById('approverBatchDisapproveModal')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'approverBatchDisapproveModal';
+    backdrop.className = 'approver-hold-backdrop no-print';
+
+    const summaryLabel =
+      targets.length === 1
+        ? `${targets[0].rf_control_no} — ${targets[0].requestor || 'Requestor'}`
+        : `${targets.length} selected requisition(s): ${targets
+            .slice(0, 3)
+            .map((t) => t.rf_control_no)
+            .join(', ')}${targets.length > 3 ? ` (+${targets.length - 3} more)` : ''}`;
+
+    const presets = [
+      'Incomplete / unclear item details',
+      'Adjust quantities or estimated budget',
+      'Coordinate with Warehouse / Purchasing',
+      'Duplicate or superseded request',
+    ];
+
+    const card = document.createElement('div');
+    card.className = 'approver-hold-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', 'Disapprove & Return Requisitions');
+    card.innerHTML = `
+      <div class="lh-modal-head">
+        <div class="lh-modal-title-wrap">
+          <span class="lh-modal-eyebrow">Disapprove &amp; Return</span>
+          <h3>Return ${targets.length === 1 ? escapeHtml(targets[0].rf_control_no) : `${targets.length} Requisitions`}</h3>
+          <p>${escapeHtml(summaryLabel)}</p>
+        </div>
+        <button type="button" id="batchDisapproveCloseBtn" class="approver-modal-icon-btn tone-neutral" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="batch-disapprove-chips">
+        ${presets
+          .map(
+            (p) =>
+              `<button type="button" class="batch-disapprove-chip" data-chip-remark="${escapeHtml(p)}">${escapeHtml(p)}</button>`
+          )
+          .join('')}
+      </div>
+      <textarea id="batchDisapproveCommentInput" class="batch-disapprove-textarea" placeholder="Enter reason / remarks for returning to requestor..."></textarea>
+      <div id="batchDisapproveErr" class="alert-banner is-error hidden" style="margin-bottom:10px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+        <button type="button" id="batchDisapproveCancelBtn" class="secondary-3d-btn">Cancel</button>
+        <button type="button" id="batchDisapproveConfirmBtn" class="danger-3d-btn">Return (${targets.length})</button>
+      </div>
+    `;
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+
+    const closeModal = () => backdrop.remove();
+    bindSafeBackdropClose(backdrop, closeModal);
+    card.querySelector('#batchDisapproveCloseBtn')?.addEventListener('click', closeModal);
+    card.querySelector('#batchDisapproveCancelBtn')?.addEventListener('click', closeModal);
+
+    const textarea = card.querySelector('#batchDisapproveCommentInput');
+    const errEl = card.querySelector('#batchDisapproveErr');
+    const confirmBtn = card.querySelector('#batchDisapproveConfirmBtn');
+
+    card.querySelectorAll('.batch-disapprove-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        if (!textarea) return;
+        textarea.value = chip.getAttribute('data-chip-remark') || '';
+        errEl?.classList.add('hidden');
+        textarea.focus();
+      });
+    });
+
+    confirmBtn?.addEventListener('click', async () => {
+      if (isSubmittingDecision || confirmBtn.disabled) return;
+      const remark = (textarea?.value || '').trim();
+      if (!remark) {
+        if (errEl) {
+          errEl.textContent = 'Please select or enter a remark before returning.';
+          errEl.classList.remove('hidden');
+        }
+        textarea?.focus();
+        return;
+      }
+
+      isSubmittingDecision = true;
+      confirmBtn.disabled = true;
+      const prevText = confirmBtn.textContent;
+      confirmBtn.textContent = 'Returning...';
+      try {
+        const disapproveFn = Store.disapproveRequisitionAsync || Store.disapproveRequisition;
+        let returnedCount = 0;
+        let failedCount = 0;
+        let lastReturned = null;
+        for (const t of targets) {
+          try {
+            const updated = await disapproveFn({
+              reqId: t.id,
+              roleKey: ROLE,
+              remarks: remark,
+            });
+            if (updated) {
+              returnedCount += 1;
+              lastReturned = updated;
+            } else {
+              failedCount += 1;
+            }
+          } catch (_err) {
+            failedCount += 1;
+          }
+        }
+        closeModal();
+        queueSelectMode = false;
+        selectedQueueIds.clear();
+        renderTables();
+        renderAllHistoryViews();
+        if (returnedCount > 0) {
+          const msg =
+            returnedCount === 1 && lastReturned
+              ? `${lastReturned.rf_control_no} disapproved and returned to ${lastReturned.requestor}.`
+              : `Returned ${returnedCount} requisition(s) to their requestors.${failedCount ? ` (${failedCount} skipped)` : ''}`;
+          showBanner(approverBanner, msg);
+        } else {
+          showBanner(approverBanner, 'Could not return selected requisition(s). Please refresh and try again.', true);
+        }
+      } finally {
+        isSubmittingDecision = false;
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = prevText;
+      }
+    });
+
+    setTimeout(() => textarea?.focus(), 60);
+  }
+
+  function openBatchCancelTrackerModal(reqIds) {
+    const idList = Array.isArray(reqIds) ? reqIds : [reqIds];
+    const targets = idList
+      .map((id) => Store.getRequisitionById(id))
+      .filter(
+        (r) =>
+          r &&
+          isOwnSubmission(r) &&
+          ['Pending Approval', 'Returned', 'Disapproved'].includes(r.status)
+      );
+    if (!targets.length) {
+      showBanner(approverBanner, 'No selected requisitions can be cancelled.', true);
+      return;
+    }
+
+    document.getElementById('approverBatchCancelTrackerModal')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.id = 'approverBatchCancelTrackerModal';
+    backdrop.className = 'approver-hold-backdrop no-print';
+
+    const card = document.createElement('div');
+    card.className = 'approver-hold-card';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', 'Cancel Selected Requisitions');
+    card.innerHTML = `
+      <div class="lh-modal-head">
+        <div class="lh-modal-title-wrap">
+          <span class="lh-modal-eyebrow">Confirm Cancellation</span>
+          <h3>Cancel ${targets.length} Requisition(s)?</h3>
+          <p>${escapeHtml(targets.slice(0, 4).map((t) => t.rf_control_no).join(', '))}${targets.length > 4 ? ` (+${targets.length - 4} more)` : ''}</p>
+        </div>
+        <button type="button" id="batchCancelCloseBtn" class="approver-modal-icon-btn tone-neutral" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <p style="margin:0 0 14px;font-size:0.84rem;color:var(--text-muted);line-height:1.48;">Cancelled requisitions can no longer be edited or resubmitted.</p>
+      <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+        <button type="button" id="batchCancelKeepBtn" class="secondary-3d-btn">Keep</button>
+        <button type="button" id="batchCancelConfirmBtn" class="danger-3d-btn">Cancel Selected (${targets.length})</button>
+      </div>
+    `;
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+
+    const closeModal = () => backdrop.remove();
+    bindSafeBackdropClose(backdrop, closeModal);
+    card.querySelector('#batchCancelCloseBtn')?.addEventListener('click', closeModal);
+    card.querySelector('#batchCancelKeepBtn')?.addEventListener('click', closeModal);
+
+    const confirmBtn = card.querySelector('#batchCancelConfirmBtn');
+    confirmBtn?.addEventListener('click', async () => {
+      if (confirmBtn.disabled) return;
+      confirmBtn.disabled = true;
+      const prev = confirmBtn.textContent;
+      confirmBtn.textContent = 'Cancelling...';
+      try {
+        const cancelFn = Store.cancelRequisitionAsync || Store.cancelRequisition;
+        let count = 0;
+        for (const t of targets) {
+          try {
+            const res = await cancelFn?.({
+              reqId: t.id,
+              remarks: `Cancelled by ${DISPLAY_ROLE} via Approver Self-Service.`,
+            });
+            if (res) count += 1;
+          } catch (_err) {
+            // continue remaining
+          }
+        }
+        closeModal();
+        trackerSelectMode = false;
+        selectedTrackerIds.clear();
+        renderTables();
+        renderAllHistoryViews();
+        showBanner(
+          approverBanner,
+          count > 0 ? `Cancelled ${count} requisition(s).` : 'Could not cancel selected requisition(s).',
+          count === 0
+        );
+      } finally {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = prev;
+      }
+    });
+  }
+
+  let suppressNextQueueClickUntil = 0;
+  function bindRowHoldGesture(tbodyEl, { rowSelector, idAttr, onHold, onSuppress }) {
+    if (!tbodyEl || tbodyEl.dataset.holdBound === '1') return;
+    tbodyEl.dataset.holdBound = '1';
+    let holdTimer = null;
+    let holdStartX = 0;
+    let holdStartY = 0;
+    let holdRow = null;
+    let triggeredByHold = false;
+    const cancelHold = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      holdRow?.classList.remove('is-holding');
+      holdRow = null;
+    };
+    tbodyEl.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      const row = e.target.closest(rowSelector);
+      if (!row) return;
+      cancelHold();
+      triggeredByHold = false;
+      holdRow = row;
+      holdStartX = e.clientX || 0;
+      holdStartY = e.clientY || 0;
+      row.classList.add('is-holding');
+      holdTimer = setTimeout(() => {
+        const id = Number(row.getAttribute(idAttr));
+        const req = Store.getRequisitionById(id);
+        cancelHold();
+        if (req) {
+          triggeredByHold = true;
+          onSuppress?.();
+          try {
+            navigator.vibrate?.(18);
+          } catch (_v) {
+            // ignore
+          }
+          onHold(req);
+        }
+      }, 420);
+    });
+    tbodyEl.addEventListener('pointermove', (e) => {
+      if (!holdTimer) return;
+      if (Math.hypot((e.clientX || 0) - holdStartX, (e.clientY || 0) - holdStartY) > 10) {
+        cancelHold();
+      }
+    });
+    tbodyEl.addEventListener('pointerup', cancelHold);
+    tbodyEl.addEventListener('pointercancel', cancelHold);
+    tbodyEl.addEventListener('pointerleave', cancelHold);
+    tbodyEl.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      const row = e.target.closest(rowSelector);
+      if (!row) return;
+      e.preventDefault();
+      if (triggeredByHold) {
+        triggeredByHold = false;
+        return;
+      }
+      cancelHold();
+      const id = Number(row.getAttribute(idAttr));
+      const req = Store.getRequisitionById(id);
+      if (req) onHold(req);
+    });
+  }
+
+  bindRowHoldGesture(approvalsTableBody, {
+    rowSelector: 'tr[data-inspect-row-id]',
+    idAttr: 'data-inspect-row-id',
+    onHold: openQueueHoldModal,
+    onSuppress: () => {
+      suppressNextQueueClickUntil = Date.now() + 500;
+    },
+  });
+
+  bindRowHoldGesture(reqHistoryTableBody, {
+    rowSelector: 'tr[data-preview-row-id]',
+    idAttr: 'data-preview-row-id',
+    onHold: openTrackerHoldModal,
+    onSuppress: () => {
+      suppressNextTrackerClickUntil = Date.now() + 500;
+    },
+  });
+
   document.addEventListener('click', (e) => {
+    const quickApproveBtn = e.target.closest('[data-quick-approve-id]');
+    if (quickApproveBtn) {
+      e.stopPropagation();
+      const id = Number(quickApproveBtn.dataset.quickApproveId);
+      if (id) {
+        openBatchApproveSignModal([id], { returnToQueue: true });
+      }
+      return;
+    }
+
     const btn = e.target.closest('[data-inspect-id]');
-    if (!btn) return;
-    const id = Number(btn.dataset.inspectId);
-    if (id) inspectRequisition(id, true);
+    if (btn) {
+      const id = Number(btn.dataset.inspectId);
+      if (id) inspectRequisition(id, true);
+      return;
+    }
+
+    if (!e.target.closest('button, a, input, select, textarea')) {
+      const row = e.target.closest('tr[data-inspect-row-id]');
+      if (row) {
+        if (Date.now() < suppressNextQueueClickUntil) return;
+        const id = Number(row.dataset.inspectRowId);
+        if (!id) return;
+        if (queueSelectMode) {
+          const key = String(id);
+          if (selectedQueueIds.has(key)) selectedQueueIds.delete(key);
+          else selectedQueueIds.add(key);
+          const nowSel = selectedQueueIds.has(key);
+          row.classList.toggle('is-selected', nowSel);
+          const box = row.querySelector('.row-select-check');
+          if (box) box.innerHTML = nowSel ? CHECKMARK_MINI_SVG : '';
+          renderApproverQueueBulkBar();
+          return;
+        }
+        inspectRequisition(id, true);
+      }
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target?.closest?.('tr.smart-click-row');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    if (row.dataset.inspectRowId) {
+      if (queueSelectMode) {
+        const key = String(row.dataset.inspectRowId);
+        if (selectedQueueIds.has(key)) selectedQueueIds.delete(key);
+        else selectedQueueIds.add(key);
+        renderTables();
+      } else {
+        inspectRequisition(Number(row.dataset.inspectRowId), true);
+      }
+    } else if (row.dataset.previewRowId) {
+      if (trackerSelectMode && row.closest('#reqHistoryTableBody')) {
+        const key = String(row.dataset.previewRowId);
+        if (selectedTrackerIds.has(key)) selectedTrackerIds.delete(key);
+        else selectedTrackerIds.add(key);
+        renderMyTrackerTable();
+      } else {
+        const req = Store.getRequisitionById(Number(row.dataset.previewRowId));
+        if (req) openFmPreviewModal(req);
+      }
+    }
   });
 
   closeReviewBtn?.addEventListener('click', () => {
@@ -2034,72 +3014,17 @@
   });
 
   /* --------------------------------------------------------------------------
-   * Approve & Sign -> Live Signature Pad Modal
+   * Approve & Sign -> Live Signature Pad Modal (Single & Batch)
    * ----------------------------------------------------------------------- */
+  function closeLiveSignModal() {
+    liveSignModal?.classList.add('hidden');
+    bulkApproveReqIds = [];
+    bulkApproveReturnToQueue = false;
+  }
+
   approveBtn?.addEventListener('click', () => {
     if (!selectedReqId || isSubmittingDecision) return;
-
-    if (openFirstLoginModalIfNeeded()) {
-      showBanner(
-        approverBanner,
-        'Please register your official signature before using Approve & Sign.',
-        true
-      );
-      return;
-    }
-
-    const req = Store.getRequisitionById(selectedReqId);
-    if (!req) return;
-    if (isSelfApprovalRestricted(req)) {
-      showBanner(
-        approverBanner,
-        'Self-approval is disabled. Another authorized approver or Admin must sign your requisition.',
-        true
-      );
-      refreshActiveReviewInPlace(selectedReqId);
-      return;
-    }
-    if (req.status !== 'Pending Approval' || !matchesRoleAlias(req.current_stage, ROLE)) {
-      showBanner(
-        approverBanner,
-        'This requisition is no longer awaiting your signature. Refreshing latest status.',
-        true
-      );
-      renderTables();
-      renderAllHistoryViews();
-      refreshActiveReviewInPlace(selectedReqId);
-      return;
-    }
-
-    const nextStageIdx = Store.STAGE_FLOW.indexOf(normalizeRoleAlias(ROLE)) + 1;
-    const nextStage = Store.STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
-    const previewReq =
-      IS_WAREHOUSE_CHECK && Array.isArray(draftWarehouseItems) && draftWarehouseItems.length === (req.items || []).length
-        ? Object.assign({}, req, {
-            items: (req.items || []).map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
-          })
-        : req;
-
-    if (liveSignInfo) {
-      liveSignInfo.innerHTML = `
-        <strong>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose)}</strong>
-        <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Purchase Total: ${formatPeso(Store.computeRequisitionTotal(previewReq))}</small>
-        <small>Action: ${IS_FINAL_STAGE ? 'Final Internal Approval → Forward to BAC Canvassing' : `Sign FM-PUR-05 & Forward to ${escapeHtml(formatDisplayRole(nextStage))}`}</small>
-      `;
-    }
-
-    hideBanner(liveSignMessage);
-    liveSignModal?.classList.remove('hidden');
-    updateLiveSignModalPreview();
-    requestAnimationFrame(() => {
-      if (!liveSignPad) {
-        liveSignPad = Store.createSignaturePad(liveSignCanvas);
-      } else {
-        liveSignPad.clear();
-        liveSignPad.resize();
-      }
-      updateLiveSignModalPreview();
-    });
+    openBatchApproveSignModal([selectedReqId], { returnToQueue: false });
   });
 
   clearLiveSigBtn?.addEventListener('click', () => {
@@ -2108,23 +3033,32 @@
     updateLiveSignModalPreview();
   });
 
-  cancelLiveSigBtn?.addEventListener('click', () => {
-    liveSignModal?.classList.add('hidden');
-  });
+  cancelLiveSigBtn?.addEventListener('click', closeLiveSignModal);
 
-  bindSafeBackdropClose(liveSignModal, () => {
-    liveSignModal?.classList.add('hidden');
-  });
+  bindSafeBackdropClose(liveSignModal, closeLiveSignModal);
 
   confirmLiveSigBtn?.addEventListener('click', async () => {
-    if (!selectedReqId || isSubmittingDecision) return;
+    const targetIds = bulkApproveReqIds.length
+      ? bulkApproveReqIds.slice()
+      : selectedReqId
+        ? [selectedReqId]
+        : [];
+    if (!targetIds.length || isSubmittingDecision) return;
     if (!liveSignPad || liveSignPad.isEmpty()) {
       showBanner(liveSignMessage, 'Please sign on the pad before confirming the approval.', true);
       return;
     }
 
+    const isBatch = targetIds.length > 1;
+    const returnToQueue = bulkApproveReturnToQueue || isBatch;
+
     isSubmittingDecision = true;
     confirmLiveSigBtn.disabled = true;
+    const prevBtnHtml = confirmLiveSigBtn.innerHTML;
+    if (isBatch) {
+      confirmLiveSigBtn.textContent = `Signing 0 / ${targetIds.length}...`;
+    }
+
     try {
       if (
         Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: ROLE }) &&
@@ -2138,50 +3072,105 @@
         return;
       }
 
+      const sigDataUrl = liveSignPad.toDataURL();
       const approveFn = Store.approveAndSignRequisitionAsync || Store.approveAndSignRequisition;
-      const updated = await approveFn({
-        reqId: selectedReqId,
-        roleKey: ROLE,
-        signatureDataUrl: liveSignPad.toDataURL(),
-        remarks: decisionComment?.value || '',
-        updatedItems: draftWarehouseItems,
-      });
-      if (!updated) {
-        liveSignModal?.classList.add('hidden');
-        showBanner(
-          approverBanner,
-          'This requisition was already acted on or updated elsewhere. Refreshing latest status.',
-          true
-        );
+
+      if (!isBatch) {
+        const singleId = targetIds[0];
+        const updated = await approveFn({
+          reqId: singleId,
+          roleKey: ROLE,
+          signatureDataUrl: sigDataUrl,
+          remarks: returnToQueue ? '' : decisionComment?.value || '',
+          updatedItems: returnToQueue ? undefined : draftWarehouseItems,
+        });
+        if (!updated) {
+          closeLiveSignModal();
+          showBanner(
+            approverBanner,
+            'This requisition was already acted on or updated elsewhere. Refreshing latest status.',
+            true
+          );
+          renderTables();
+          renderAllHistoryViews();
+          if (!returnToQueue) refreshActiveReviewInPlace(singleId);
+          return;
+        }
+
+        closeLiveSignModal();
+        queueSelectMode = false;
+        selectedQueueIds.clear();
         renderTables();
         renderAllHistoryViews();
-        refreshActiveReviewInPlace(selectedReqId);
+        if (!returnToQueue) {
+          // Immediately re-render FM-PUR-05 so the signature floats above the approver's printed name
+          inspectRequisition(updated.id, false);
+        }
+
+        hideBanner(approverBanner);
+        window.LeyecoUserPopover?.notifyBanner?.(
+          `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}!`,
+          false,
+          {
+            title: `${updated.rf_control_no} Signed & Forwarded`,
+            type: 'signature',
+            ref: updated.rf_control_no,
+          }
+        );
         return;
       }
 
-      liveSignModal?.classList.add('hidden');
+      const succeeded = [];
+      const failed = [];
+      for (let i = 0; i < targetIds.length; i += 1) {
+        const reqId = targetIds[i];
+        confirmLiveSigBtn.textContent = `Signing ${i + 1} / ${targetIds.length}...`;
+        try {
+          const updated = await approveFn({
+            reqId,
+            roleKey: ROLE,
+            signatureDataUrl: sigDataUrl,
+            remarks: '',
+            updatedItems: undefined,
+          });
+          if (updated) succeeded.push(updated);
+          else failed.push(reqId);
+        } catch (_err) {
+          failed.push(reqId);
+        }
+      }
+
+      closeLiveSignModal();
+      queueSelectMode = false;
+      selectedQueueIds.clear();
       renderTables();
       renderAllHistoryViews();
-      // Immediately re-render FM-PUR-05 so the signature floats above the approver's printed name
-      inspectRequisition(updated.id, false);
 
-      hideBanner(approverBanner);
-      // Notification Bell + Top Heads-Up Banner + Email are emitted by Store.approveAndSignRequisitionAsync
-      window.LeyecoUserPopover?.notifyBanner?.(
-        `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}! Your signature now appears above your name on the form.`,
-        false,
-        {
-          title: `${updated.rf_control_no} Signed & Forwarded`,
+      if (succeeded.length) {
+        hideBanner(approverBanner);
+        const lastStage = formatDisplayRole(succeeded[succeeded.length - 1].current_stage);
+        const summaryMsg =
+          succeeded.length === 1
+            ? `${succeeded[0].rf_control_no} signed and forwarded to ${lastStage}.`
+            : `${succeeded.length} requisition(s) signed on FM-PUR-05 and forwarded!${failed.length ? ` (${failed.length} skipped)` : ''}`;
+        window.LeyecoUserPopover?.notifyBanner?.(summaryMsg, false, {
+          title: `Batch Approved (${succeeded.length})`,
           type: 'signature',
-          ref: updated.rf_control_no,
-        }
-      );
+          ref: succeeded[0].rf_control_no,
+        });
+      } else {
+        showBanner(
+          approverBanner,
+          'Selected requisitions could not be signed because their stages changed. Queue refreshed.',
+          true
+        );
+      }
     } catch (err) {
       if (err?.isStageConflict) {
-        liveSignModal?.classList.add('hidden');
+        closeLiveSignModal();
         renderTables();
         renderAllHistoryViews();
-        refreshActiveReviewInPlace(selectedReqId);
+        if (!returnToQueue && selectedReqId) refreshActiveReviewInPlace(selectedReqId);
         showBanner(approverBanner, err.message, true);
       } else {
         showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
@@ -2189,6 +3178,7 @@
     } finally {
       isSubmittingDecision = false;
       confirmLiveSigBtn.disabled = false;
+      confirmLiveSigBtn.innerHTML = prevBtnHtml;
     }
   });
 
@@ -2257,16 +3247,29 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const cancelModal = document.getElementById('approverCancelReqModal');
+    const holdModal = document.getElementById('approverHoldActionModal');
+    const batchDisModal = document.getElementById('approverBatchDisapproveModal');
+    const batchCanModal = document.getElementById('approverBatchCancelTrackerModal');
     if (firstLoginModal && !firstLoginModal.classList.contains('hidden')) {
       e.preventDefault();
       return;
+    } else if (holdModal) {
+      holdModal.remove();
+    } else if (batchDisModal) {
+      batchDisModal.remove();
+    } else if (batchCanModal) {
+      batchCanModal.remove();
     } else if (cancelModal && !cancelModal.classList.contains('hidden')) {
       pendingCancelReqId = null;
       cancelModal.classList.add('hidden');
     } else if (liveSignModal && !liveSignModal.classList.contains('hidden')) {
-      liveSignModal.classList.add('hidden');
+      closeLiveSignModal();
     } else if (fmPreviewModal && !fmPreviewModal.classList.contains('hidden')) {
       closeFmPreviewModal();
+    } else if (queueSelectMode) {
+      exitQueueSelectMode();
+    } else if (trackerSelectMode) {
+      exitTrackerSelectMode();
     }
   });
 

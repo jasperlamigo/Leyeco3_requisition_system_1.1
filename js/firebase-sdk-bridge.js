@@ -2153,38 +2153,230 @@ function sanitizeApprovalHistory(hist) {
   }));
 }
 
+function resolveRequisitionDocId(req, numericId, allowRandomSuffix = false) {
+  const explicit = String(req?.reqId || req?.docId || '').trim();
+  if (explicit && /^req_[a-zA-Z0-9_-]{1,120}$/.test(explicit)) {
+    return explicit;
+  }
+  if (allowRandomSuffix) {
+    const randSuffix = Math.random().toString(36).slice(2, 8);
+    return `req_${numericId}_${randSuffix}`;
+  }
+  return `req_${numericId}`;
+}
+
+function formatSequentialRfNo(year, seq) {
+  const safeYear = Math.max(2024, Math.min(2100, Math.floor(Number(year) || new Date().getFullYear())));
+  const safeSeq = Math.max(1, Math.min(999999, Math.floor(Number(seq) || 1)));
+  return `RF-${safeYear}-${String(safeSeq).padStart(3, '0')}`;
+}
+
+function parseMaxRfSeqForYear(list, year) {
+  const re = new RegExp(`^RF-${year}-(\\d+)$`, 'i');
+  let maxSeq = 0;
+  (Array.isArray(list) ? list : []).forEach((item) => {
+    const raw = String(item?.rfControlNo ?? item?.rf_control_no ?? '').trim();
+    const m = raw.match(re);
+    if (!m) return;
+    const n = Number.parseInt(m[1], 10);
+    if (Number.isFinite(n) && n > maxSeq && n <= 999999) {
+      maxSeq = n;
+    }
+  });
+  return maxSeq;
+}
+
+const seededRfCounterYears = new Set();
+
+async function resolveCurrentMaxRfSeqFromCloud(year) {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'requisitions'),
+        where('status', 'in', ['Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed']),
+        limit(200)
+      )
+    );
+    const items = snap.docs.map((d) => d.data());
+    return parseMaxRfSeqForYear(items, year);
+  } catch (_err) {
+    return 0;
+  }
+}
+
+async function ensureRfCounterSeededForYear(year, knownReqs = null, canSeed = false) {
+  if (!canSeed || !isSignedInVerified() || !db) return;
+  const safeYear = Math.floor(Number(year) || new Date().getFullYear());
+  if (seededRfCounterYears.has(safeYear)) return;
+  seededRfCounterYears.add(safeYear);
+
+  const counterId = `rf_${safeYear}`;
+  const counterRef = doc(db, 'system_counters', counterId);
+  try {
+    const snap = await getDoc(counterRef);
+    const maxSeq = Array.isArray(knownReqs)
+      ? parseMaxRfSeqForYear(knownReqs, safeYear)
+      : await resolveCurrentMaxRfSeqFromCloud(safeYear);
+    if (snap.exists()) {
+      const existingSeq = Math.floor(Number(snap.data()?.lastSeq) || 0);
+      const isAdminEmail = auth.currentUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+      if (isAdminEmail && maxSeq > existingSeq) {
+        await updateDoc(counterRef, {
+          lastSeq: maxSeq,
+          lastReqId: 'seed',
+          lastRfControlNo: formatSequentialRfNo(safeYear, maxSeq),
+          updatedByUid: auth.currentUser.uid,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+      return;
+    }
+    if (maxSeq >= 1) {
+      await setDoc(counterRef, {
+        counterId,
+        year: safeYear,
+        lastSeq: maxSeq,
+        lastReqId: 'seed',
+        lastRfControlNo: formatSequentialRfNo(safeYear, maxSeq),
+        updatedByUid: auth.currentUser.uid,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  } catch (_err) {
+    seededRfCounterYears.delete(safeYear);
+  }
+}
+
+async function ensureUniqueRfControlNo(candidateRfNo, year = new Date().getFullYear()) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return candidateRfNo;
+  const safeYear = Math.floor(Number(year) || new Date().getFullYear());
+  try {
+    const snap = await getDoc(doc(db, 'system_counters', `rf_${safeYear}`));
+    if (snap.exists()) {
+      const lastSeq = Math.floor(Number(snap.data()?.lastSeq) || 0);
+      return formatSequentialRfNo(safeYear, lastSeq + 1);
+    }
+    return candidateRfNo;
+  } catch (_err) {
+    return candidateRfNo;
+  }
+}
+
+function isRetryableTransactionContention(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code.includes('aborted') ||
+    code.includes('failed-precondition') ||
+    code.includes('resource-exhausted') ||
+    code.includes('unavailable') ||
+    msg.includes('too much contention') ||
+    msg.includes('transaction failed') ||
+    msg.includes('aborted')
+  );
+}
+
 async function saveRequisition(req, mode = 'create', opts = {}) {
   await readyPromise;
   if (!isSignedInVerified() || !req) return false;
-  const numericId = Number(req.id) || Date.now();
-  const reqId = `req_${numericId}`;
+  const numericId = Number(req.id) || (Date.now() * 1000 + Math.floor(Math.random() * 1000));
+  const reqId = resolveRequisitionDocId(req, numericId, mode === 'create');
   const path = `requisitions/${reqId}`;
 
   if (mode === 'create') {
-    const payload = {
-      reqId,
-      numericId,
-      rfControlNo: capStr(req.rf_control_no, 40, `RF-${numericId}`),
-      date: capStr(req.date, 40, displayNow().slice(0, 12)),
-      department: capStr(req.department, 120, 'Engineering'),
-      requestor: capStr(req.requestor, 120, 'Staff'),
-      ownerUid: auth.currentUser.uid,
-      purpose: capStr(req.purpose, 1000, 'Requisition request'),
-      currentStage: 'Department Head',
-      status: 'Pending Approval',
-      submittedByRole: safeStr(req.submitted_by_role || '', 60),
-      items: sanitizeItems(req.items),
-      signatories: sanitizeSignatories(req.signatories),
-      approvalHistory: sanitizeApprovalHistory(req.approval_history),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    try {
-      await setDoc(doc(db, 'requisitions', reqId), payload);
-      return true;
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, path);
+    const year = new Date().getFullYear();
+    const counterId = `rf_${year}`;
+    const counterRef = doc(db, 'system_counters', counterId);
+    const reqRef = doc(db, 'requisitions', reqId);
+
+    const roleHint = String(req.submitted_by_role || req.requestor_role || '').trim();
+    const isAdminOrApproverHint =
+      auth.currentUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() ||
+      String(roleHint).toLowerCase() === 'admin' ||
+      isApproverRoleName(roleHint);
+
+    let seedBaseSeq = 0;
+    if (isAdminOrApproverHint) {
+      try {
+        const preSnap = await getDoc(counterRef);
+        if (!preSnap.exists()) {
+          seedBaseSeq = await resolveCurrentMaxRfSeqFromCloud(year);
+        }
+      } catch (_preErr) {
+        seedBaseSeq = 0;
+      }
     }
+
+    const maxAttempts = 10;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        const txOutcome = await runTransaction(db, async (tx) => {
+          const counterSnap = await tx.get(counterRef);
+          const counterExists = counterSnap.exists();
+          const prevSeq = counterExists
+            ? Math.max(0, Math.floor(Number(counterSnap.data()?.lastSeq) || 0))
+            : seedBaseSeq;
+          const nextSeq = prevSeq + 1;
+          const sequentialRfNo = formatSequentialRfNo(year, nextSeq);
+
+          const payload = {
+            reqId,
+            numericId,
+            rfControlNo: sequentialRfNo,
+            date: capStr(req.date, 40, displayNow().slice(0, 12)),
+            department: capStr(req.department, 120, 'Engineering'),
+            requestor: capStr(req.requestor, 120, 'Staff'),
+            ownerUid: auth.currentUser.uid,
+            purpose: capStr(req.purpose, 1000, 'Requisition request'),
+            currentStage: 'Department Head',
+            status: 'Pending Approval',
+            submittedByRole: safeStr(req.submitted_by_role || '', 60),
+            items: sanitizeItems(req.items),
+            signatories: sanitizeSignatories(req.signatories),
+            approvalHistory: sanitizeApprovalHistory(req.approval_history),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+
+          if (counterExists) {
+            tx.update(counterRef, {
+              lastSeq: nextSeq,
+              lastReqId: reqId,
+              lastRfControlNo: sequentialRfNo,
+              updatedByUid: auth.currentUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            tx.set(counterRef, {
+              counterId,
+              year,
+              lastSeq: nextSeq,
+              lastReqId: reqId,
+              lastRfControlNo: sequentialRfNo,
+              updatedByUid: auth.currentUser.uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          tx.set(reqRef, payload);
+
+          return { ok: true, reqId, rfControlNo: sequentialRfNo, seq: nextSeq };
+        });
+
+        req.reqId = txOutcome.reqId;
+        req.rf_control_no = txOutcome.rfControlNo;
+        seededRfCounterYears.add(year);
+        return txOutcome;
+      } catch (err) {
+        if (attempt < maxAttempts - 1 && isRetryableTransactionContention(err)) {
+          const delayMs = 60 + Math.floor(Math.random() * 140) * Math.min(attempt + 1, 4);
+          await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
+        handleFirestoreError(err, OperationType.CREATE, path);
+      }
+    }
+    return false;
   } else if (mode === 'approve' || mode === 'disapprove') {
     const reqRef = doc(db, 'requisitions', reqId);
     const expectedStage = opts?.expectedStage ? normalizeStage(opts.expectedStage) : '';
@@ -2773,6 +2965,173 @@ async function deleteRequisitionsByAdminBatch(entries = []) {
   return { ok: deleted > 0, deleted };
 }
 
+async function deleteSignatureChangeRequest(entry = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return false;
+  const targetNumericId = Number(entry.id ?? entry.numericId);
+  const hasNumId = Number.isFinite(targetNumericId) && targetNumericId > 0;
+  const directIds = Array.from(
+    new Set(
+      [entry.requestId, entry.docId, hasNumId ? `sigreq_${targetNumericId}` : '']
+        .map((v) => String(v || '').trim())
+        .filter((v) => v && /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+    )
+  );
+  if (!directIds.length && !hasNumId) return false;
+  const targetPath = `signature_change_requests/${directIds[0] || targetNumericId}`;
+
+  try {
+    const refs = new Map();
+    directIds.forEach((idStr) => {
+      refs.set(idStr, doc(db, 'signature_change_requests', idStr));
+    });
+    if (hasNumId) {
+      const snapNum = await getDocs(
+        query(collection(db, 'signature_change_requests'), where('numericId', '==', targetNumericId), limit(15))
+      ).catch(() => null);
+      snapNum?.docs?.forEach((d) => refs.set(d.id, d.ref));
+    }
+    if (refs.size) {
+      await Promise.all(Array.from(refs.values()).map((ref) => deleteDoc(ref)));
+    }
+    if (hasNumId) {
+      await getDocs(
+        query(collection(db, 'notifications'), where('ref', '==', String(targetNumericId)), limit(40))
+      )
+        .then((snap) => Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref))))
+        .catch(() => {});
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, targetPath);
+    return false;
+  }
+}
+
+async function deleteSignatureChangeRequestsBatch(entries = []) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return { ok: false, deleted: 0 };
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  let deleted = 0;
+  for (let i = 0; i < list.length; i += 8) {
+    const chunk = list.slice(i, i + 8);
+    const results = await Promise.allSettled(chunk.map((item) => deleteSignatureChangeRequest(item)));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) deleted += 1;
+    });
+  }
+  return { ok: deleted > 0, deleted };
+}
+
+async function deleteSignatureHistoryRecord(entry = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return false;
+  const targetNumericId = Number(entry.id ?? entry.numericId);
+  const hasNumId = Number.isFinite(targetNumericId) && targetNumericId > 0;
+  const ownerUid = sanitizeOptionalUid(entry.ownerUid || entry.uid);
+  const roleKey = String(entry.roleKey || entry.role || '').trim();
+  const sigUrl = String(entry.signatureDataUrl || '').trim();
+  const approverNameLower = String(entry.approverName || entry.fullName || '').trim().toLowerCase();
+  const clearActiveSignature = Boolean(entry.clearActiveSignature || entry.status === 'Active');
+
+  const directIds = Array.from(
+    new Set(
+      [entry.historyId, entry.docId, hasNumId ? `sighist_${targetNumericId}` : '']
+        .map((v) => String(v || '').trim())
+        .filter((v) => v && /^[a-zA-Z0-9_-]{1,128}$/.test(v))
+    )
+  );
+  const targetPath = `signature_history/${directIds[0] || targetNumericId || ownerUid || 'entry'}`;
+
+  try {
+    const refs = new Map();
+    directIds.forEach((idStr) => {
+      refs.set(idStr, doc(db, 'signature_history', idStr));
+    });
+    if (hasNumId) {
+      const snapNum = await getDocs(
+        query(collection(db, 'signature_history'), where('numericId', '==', targetNumericId), limit(15))
+      ).catch(() => null);
+      snapNum?.docs?.forEach((d) => refs.set(d.id, d.ref));
+    }
+    if (sigUrl && (ownerUid || approverNameLower)) {
+      const snapRecent = await getDocs(
+        query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(150))
+      ).catch(() => null);
+      snapRecent?.docs?.forEach((d) => {
+        const data = d.data() || {};
+        if (String(data.signatureDataUrl || '').trim() !== sigUrl) return;
+        const dUid = String(data.ownerUid || '').trim();
+        const dName = String(data.approverName || '').trim().toLowerCase();
+        if ((ownerUid && dUid === ownerUid) || (approverNameLower && dName === approverNameLower)) {
+          refs.set(d.id, d.ref);
+        }
+      });
+    }
+
+    if (refs.size) {
+      await Promise.all(Array.from(refs.values()).map((ref) => deleteDoc(ref)));
+    }
+
+    if (clearActiveSignature) {
+      if (ownerUid) {
+        try {
+          const userSigRef = doc(db, 'user_signatures', ownerUid);
+          const userSigSnap = await getDoc(userSigRef);
+          if (userSigSnap.exists()) {
+            const uData = userSigSnap.data() || {};
+            if (!sigUrl || String(uData.specimenSignature || '').trim() === sigUrl) {
+              await deleteDoc(userSigRef);
+            }
+          }
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, `user_signatures/${ownerUid}`);
+        }
+      }
+
+      const slug = ROLE_TO_PROFILE_SLUG[roleKey] || ROLE_TO_PROFILE_SLUG[CANONICAL_ROLE_KEY[roleKey] || ''] || '';
+      if (slug) {
+        try {
+          const profRef = doc(db, 'approver_profiles', slug);
+          const profSnap = await getDoc(profRef);
+          if (profSnap.exists()) {
+            const pData = profSnap.data() || {};
+            const pSig = String(pData.specimenSignature || '').trim();
+            const pName = String(pData.fullName || '').trim().toLowerCase();
+            if ((sigUrl && pSig === sigUrl) || (!sigUrl && approverNameLower && pName === approverNameLower)) {
+              await deleteDoc(profRef);
+            }
+          }
+        } catch (_err) {
+          // Non-fatal if approver profile cannot be cleared
+        }
+      }
+    }
+
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, targetPath);
+    return false;
+  }
+}
+
+async function deleteSignatureHistoryBatch(entries = []) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return { ok: false, deleted: 0 };
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  let deleted = 0;
+  for (let i = 0; i < list.length; i += 6) {
+    const chunk = list.slice(i, i + 6);
+    const results = await Promise.allSettled(chunk.map((item) => deleteSignatureHistoryRecord(item)));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) deleted += 1;
+    });
+  }
+  return { ok: deleted > 0, deleted };
+}
+
 let lastGeneratedNotifId = 0;
 
 function nextUniqueNotifNumericId(preferredId) {
@@ -2781,16 +3140,26 @@ function nextUniqueNotifNumericId(preferredId) {
     lastGeneratedNotifId = Math.max(lastGeneratedNotifId, pref);
     return pref;
   }
-  const now = Date.now();
-  lastGeneratedNotifId = now > lastGeneratedNotifId ? now : lastGeneratedNotifId + 1;
+  const nowBase = Date.now() * 1000 + Math.floor(Math.random() * 1000);
+  lastGeneratedNotifId = nowBase > lastGeneratedNotifId ? nowBase : lastGeneratedNotifId + 1;
   return lastGeneratedNotifId;
+}
+
+function resolveNewNotifDocId(item, numericId) {
+  const explicit = String(item?.notifId || '').trim();
+  if (explicit && /^notif_[a-zA-Z0-9_-]{1,120}$/.test(explicit)) {
+    return explicit;
+  }
+  const uidTail = String(auth?.currentUser?.uid || 'u').replace(/[^a-zA-Z0-9]/g, '').slice(0, 4) || 'u';
+  const randTail = Math.random().toString(36).slice(2, 7);
+  return `notif_${numericId}_${uidTail}_${randTail}`;
 }
 
 async function createNotification(item) {
   await readyPromise;
   if (!isSignedInVerified() || !item) return false;
   const numericId = nextUniqueNotifNumericId(item.id);
-  const notifId = `notif_${numericId}`;
+  const notifId = resolveNewNotifDocId(item, numericId);
   const path = `notifications/${notifId}`;
   const typeVal = VALID_NOTIF_TYPES.has(String(item.type || '')) ? String(item.type) : 'info';
   const payload = {
@@ -3001,15 +3370,33 @@ async function dismissNotificationsByRef(ref, options = {}) {
   }
 }
 
-async function markNotificationRead(numericId, readAt) {
+async function resolveNotificationDocRef(idOrNotifId) {
+  const raw = String(idOrNotifId || '').trim();
+  if (raw && /^notif_[a-zA-Z0-9_-]{1,120}$/.test(raw)) {
+    const directRef = doc(db, 'notifications', raw);
+    const snap = await getDoc(directRef);
+    if (snap.exists()) return directRef;
+    return null;
+  }
+  const num = Number(idOrNotifId);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const legacyRef = doc(db, 'notifications', `notif_${num}`);
+  const legacySnap = await getDoc(legacyRef);
+  if (legacySnap.exists()) return legacyRef;
+  const q = query(collection(db, 'notifications'), where('numericId', '==', num), limit(1));
+  const qSnap = await getDocs(q);
+  if (!qSnap.empty) return qSnap.docs[0].ref;
+  return null;
+}
+
+async function markNotificationRead(numericIdOrNotifId, readAt) {
   await readyPromise;
   if (!isSignedInVerified()) return false;
-  const notifId = `notif_${Number(numericId)}`;
-  const path = `notifications/${notifId}`;
+  const path = `notifications/${String(numericIdOrNotifId || 'unknown')}`;
   try {
-    const snap = await getDoc(doc(db, 'notifications', notifId));
-    if (!snap.exists()) return false;
-    await updateDoc(doc(db, 'notifications', notifId), {
+    const targetRef = await resolveNotificationDocRef(numericIdOrNotifId);
+    if (!targetRef) return false;
+    await updateDoc(targetRef, {
       read: true,
       readAt: capStr(readAt, 64, displayNow()),
       updatedAt: serverTimestamp(),
@@ -3021,15 +3408,14 @@ async function markNotificationRead(numericId, readAt) {
   return false;
 }
 
-async function deleteNotification(numericId) {
+async function deleteNotification(numericIdOrNotifId) {
   await readyPromise;
   if (!isSignedInVerified()) return false;
-  const notifId = `notif_${Number(numericId)}`;
-  const path = `notifications/${notifId}`;
+  const path = `notifications/${String(numericIdOrNotifId || 'unknown')}`;
   try {
-    const snap = await getDoc(doc(db, 'notifications', notifId));
-    if (!snap.exists()) return false;
-    await deleteDoc(doc(db, 'notifications', notifId));
+    const targetRef = await resolveNotificationDocRef(numericIdOrNotifId);
+    if (!targetRef) return false;
+    await deleteDoc(targetRef);
     return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
@@ -3269,8 +3655,8 @@ async function updateRequisitionStageStatus(req, { currentStage, status } = {}) 
   await readyPromise;
   if (!isSignedInVerified() || !req) return false;
   const numericId = Number(req.id) || 0;
-  if (!numericId) return false;
-  const reqId = `req_${numericId}`;
+  if (!numericId && !req.reqId) return false;
+  const reqId = resolveRequisitionDocId(req, numericId, false);
   const path = `requisitions/${reqId}`;
   const docRef = doc(db, 'requisitions', reqId);
   const payload = {
@@ -3613,6 +3999,17 @@ async function adminDeleteUser(uid, opts = {}) {
   await readyPromise;
   if (!isSignedInVerified() || !uid) return false;
   if (auth.currentUser?.uid === uid) return false;
+  const optEmail = String(opts.email || '').trim().toLowerCase();
+  if (optEmail && optEmail === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) return false;
+  try {
+    const snapCheck = await getDoc(doc(db, 'users', uid));
+    if (snapCheck.exists()) {
+      const snapEmail = String(snapCheck.data()?.email || '').trim().toLowerCase();
+      if (snapEmail && snapEmail === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) return false;
+    }
+  } catch (_e) {
+    // Ignore pre-check error and proceed to rule-enforced cascade
+  }
 
   await cascadeDeleteUserRecords(uid, {
     isAdminAction: true,
@@ -3636,6 +4033,32 @@ async function adminDeleteUser(uid, opts = {}) {
     // Non-fatal if user never registered a personal specimen signature
   }
   return true;
+}
+
+async function adminDeleteUsersBatch(entries = []) {
+  await readyPromise;
+  if (!isSignedInVerified() || !db) return { ok: false, deleted: 0 };
+  const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+  if (!list.length) return { ok: true, deleted: 0 };
+  let deleted = 0;
+  for (let i = 0; i < list.length; i += 4) {
+    const chunk = list.slice(i, i + 4);
+    const results = await Promise.allSettled(
+      chunk.map((item) => {
+        const targetUid = String(item.uid || '').trim();
+        if (!targetUid || targetUid === auth.currentUser?.uid) return Promise.resolve(false);
+        return adminDeleteUser(targetUid, {
+          email: item.email || '',
+          fullName: item.fullName || item.full_name || '',
+          role: item.role || '',
+        });
+      })
+    );
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) deleted += 1;
+    });
+  }
+  return { ok: deleted > 0, deleted };
 }
 
 const BAC_NOTIFICATION_ROLES = new Set([
@@ -3762,6 +4185,9 @@ async function fetchCloudState(activeUser) {
     requisitions = reqSnap.docs
       .map((d) => mapRequisitionDocToApp(d.data()))
       .sort((a, b) => Number(b.id) - Number(a.id));
+    if (isAdmin || isApprover) {
+      ensureRfCounterSeededForYear(new Date().getFullYear(), requisitions, true).catch(() => {});
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'requisitions');
   }
@@ -4379,10 +4805,12 @@ window.LeyecoFirebaseSDK = {
   fetchAllUsers,
   adminUpdateUser,
   adminDeleteUser,
+  adminDeleteUsersBatch,
   updateOwnProfile,
   deleteOwnUser,
   upsertApproverProfile,
   saveUserSignature,
+  ensureUniqueRfControlNo,
   saveRequisition,
   deleteRequisitionByAdmin,
   deleteRequisitionsByAdminBatch,
@@ -4396,8 +4824,12 @@ window.LeyecoFirebaseSDK = {
   updatePurchaseOrderSupplierEmail,
   createSignatureChangeRequest,
   reviewSignatureChangeRequest,
+  deleteSignatureChangeRequest,
+  deleteSignatureChangeRequestsBatch,
   createSignatureHistory,
   archiveUserSignatureHistory,
+  deleteSignatureHistoryRecord,
+  deleteSignatureHistoryBatch,
   createNotification,
   recordLoginNotifications,
   determineCloudSignatureActivationMode,

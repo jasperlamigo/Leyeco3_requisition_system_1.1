@@ -697,7 +697,7 @@
         const canCancel = r.status === 'Pending Approval' || r.status === 'Returned' || r.status === 'Disapproved';
 
         return `
-          <tr>
+          <tr class="smart-click-row" data-open-fm-row-id="${r.id}" tabindex="0" role="button" aria-label="View ${escapeHtml(r.rf_control_no)}">
             <td>
               <strong>${escapeHtml(r.rf_control_no)}</strong>
               <div><small style="color: var(--text-muted);">${escapeHtml(r.date)}</small></div>
@@ -840,8 +840,23 @@
     }
 
     const btn = e.target.closest('[data-open-fm-id]');
-    if (!btn) return;
-    openFmModal(Number(btn.dataset.openFmId));
+    if (btn) {
+      openFmModal(Number(btn.dataset.openFmId));
+      return;
+    }
+
+    if (!e.target.closest('button, a, input, select, textarea')) {
+      const row = e.target.closest('tr[data-open-fm-row-id]');
+      if (row) openFmModal(Number(row.dataset.openFmRowId));
+    }
+  });
+
+  requisitionsBody?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target?.closest?.('tr[data-open-fm-row-id]');
+    if (!row || e.target !== row) return;
+    e.preventDefault();
+    openFmModal(Number(row.dataset.openFmRowId));
   });
 
   closeFmModalBtn?.addEventListener('click', () => {

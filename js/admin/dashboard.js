@@ -334,6 +334,1026 @@ function filterUsers(users, queryText, deptCode, roleKey) {
   });
 }
 
+const pendingBulkBar = document.getElementById('pendingBulkBar');
+const managedBulkBar = document.getElementById('managedBulkBar');
+const sigReqBulkBar = document.getElementById('sigReqBulkBar');
+const sigHistBulkBar = document.getElementById('sigHistBulkBar');
+
+const SELECT_ALL_ICON_SVG =
+  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg>';
+const SELECT_OTHERS_ICON_SVG =
+  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><path d="m14 6 2 2 4-4"></path><rect x="13" y="13" width="8" height="8" rx="2"></rect><path d="m4 17 2 2 4-4"></path></svg>';
+const CHECKMARK_MINI_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+
+let renderedPendingUsers = [];
+let pendingSelectMode = false;
+const selectedPendingKeys = new Set();
+const pendingSuppressClick = { val: false };
+
+let renderedManagedUsers = [];
+let managedSelectMode = false;
+const selectedManagedKeys = new Set();
+const managedSuppressClick = { val: false };
+
+let renderedSigRequests = [];
+let sigReqSelectMode = false;
+const selectedSigReqKeys = new Set();
+const sigReqSuppressClick = { val: false };
+
+let renderedSigHistoryEntries = [];
+let sigHistSelectMode = false;
+const selectedSigHistKeys = new Set();
+const sigHistSuppressClick = { val: false };
+
+function isProtectedAdminAccount(u) {
+  if (!u) return false;
+  const email = String(u.email || '').trim().toLowerCase();
+  if (email === 'jaspernarido75@gmail.com') return true;
+  const fbUser = window.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+  const popUser = typeof window.LeyecoUserPopover?.getCurrentUser === 'function'
+    ? window.LeyecoUserPopover.getCurrentUser()
+    : null;
+  const curUid = String(fbUser?.uid || popUser?.uid || '').trim();
+  const curEmail = String(fbUser?.email || popUser?.email || '').trim().toLowerCase();
+  if (curUid && u.uid && String(u.uid).trim() === curUid) return true;
+  if (curEmail && email && email === curEmail) return true;
+  return false;
+}
+
+function getPendingUserRowKey(u) {
+  if (!u) return '';
+  return String(u.uid || u.id || u.email || '').trim();
+}
+
+function getManagedUserRowKey(u) {
+  if (!u) return '';
+  return String(u.uid || u.id || u.email || '').trim();
+}
+
+function getSigRequestKey(req) {
+  if (!req) return '';
+  return String(req.requestId || req.id || '').trim();
+}
+
+function getSigHistRowKey(entry) {
+  if (!entry) return '';
+  const idPart = String(entry.historyId || entry.id || 'sig').trim();
+  const stPart = String(entry.status || '').trim();
+  const ownerPart = String(entry.ownerUid || entry.uid || entry.email || entry.ownerEmail || entry.approverName || '').trim().toLowerCase();
+  const sigTail = String(entry.signatureDataUrl || '').slice(-16);
+  return `${idPart}|${stPart}|${ownerPart}|${sigTail}`;
+}
+
+function openAdminHoldActionModal({
+  backdropId = 'adminHoldActionModalBackdrop',
+  eyebrow = 'Record Options',
+  title = '',
+  subtitle = '',
+  onViewInfo,
+  onDelete,
+  onSelectAll,
+  onSelectOthers,
+  onApprove = null,
+  approveLabel = 'Approve',
+  onApproveAll = null,
+  approveAllLabel = 'Approve All',
+}) {
+  document.getElementById(backdropId)?.remove();
+
+  const backdrop = document.createElement('div');
+  backdrop.id = backdropId;
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', `${eyebrow} Actions`);
+  card.className = 'admin-decision-card tone-primary lh-hold-modal-card';
+
+  const approveTileHtml = typeof onApprove === 'function'
+    ? `
+      <button type="button" data-hold-action="approve" class="lh-hold-action-tile tone-approve" aria-label="${escapeHtml(approveLabel)}" title="${escapeHtml(approveLabel)}">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </span>
+        <span class="lh-hold-tile-label">${escapeHtml(approveLabel)}</span>
+      </button>`
+    : '';
+
+  const approveAllTileHtml = typeof onApproveAll === 'function'
+    ? `
+      <button type="button" data-hold-action="approve-all" class="lh-hold-action-tile tone-approve${typeof onApprove === 'function' ? '' : ' lh-hold-tile-span-2'}" aria-label="${escapeHtml(approveAllLabel)}" title="${escapeHtml(approveAllLabel)}">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg>
+        </span>
+        <span class="lh-hold-tile-label">${escapeHtml(approveAllLabel)}</span>
+      </button>`
+    : '';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">${escapeHtml(eyebrow)}</span>
+        <h3>${escapeHtml(title)}</h3>
+        ${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ''}
+      </div>
+      <button type="button" data-hold-close="1" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="lh-hold-actions-row">
+      ${approveTileHtml}
+      ${approveAllTileHtml}
+      <button type="button" data-hold-action="view" class="lh-hold-action-tile tone-primary" aria-label="View all information" title="View all information">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </span>
+        <span class="lh-hold-tile-label">View Info</span>
+      </button>
+      <button type="button" data-hold-action="delete" class="lh-hold-action-tile tone-danger" aria-label="Delete" title="Delete">
+        <span class="lh-hold-icon-circle">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </span>
+        <span class="lh-hold-tile-label">Delete</span>
+      </button>
+      <button type="button" data-hold-action="select-all" class="lh-hold-action-tile tone-select" aria-label="Select All" title="Select All">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_ALL_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select All</span>
+      </button>
+      <button type="button" data-hold-action="select-others" class="lh-hold-action-tile tone-multi" aria-label="Select Others" title="Select Others">
+        <span class="lh-hold-icon-circle">
+          ${SELECT_OTHERS_ICON_SVG}
+        </span>
+        <span class="lh-hold-tile-label">Select Others</span>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('[data-hold-close]')?.addEventListener('click', closeModal);
+  card.querySelector('[data-hold-action="approve"]')?.addEventListener('click', () => {
+    closeModal();
+    onApprove?.();
+  });
+  card.querySelector('[data-hold-action="approve-all"]')?.addEventListener('click', () => {
+    closeModal();
+    onApproveAll?.();
+  });
+  card.querySelector('[data-hold-action="view"]')?.addEventListener('click', () => {
+    closeModal();
+    onViewInfo?.();
+  });
+  card.querySelector('[data-hold-action="delete"]')?.addEventListener('click', () => {
+    closeModal();
+    onDelete?.();
+  });
+  card.querySelector('[data-hold-action="select-all"]')?.addEventListener('click', () => {
+    closeModal();
+    onSelectAll?.();
+  });
+  card.querySelector('[data-hold-action="select-others"]')?.addEventListener('click', () => {
+    closeModal();
+    onSelectOthers?.();
+  });
+}
+
+function renderBulkSelectBar(barEl, {
+  selectMode,
+  visibleItems,
+  getKey,
+  selectedKeys,
+  hint = 'Tap rows to select or unselect',
+  onSelectAll,
+  onSelectOthers,
+  onApproveSelected = null,
+  approveTitle = 'Approve Selected',
+  onDeleteSelected,
+  onCancel,
+}) {
+  if (!barEl) return;
+  if (!selectMode) {
+    barEl.classList.add('hidden');
+    barEl.innerHTML = '';
+    return;
+  }
+  const list = Array.isArray(visibleItems) ? visibleItems : [];
+  const selectedVisibleCount = list.filter((it) => selectedKeys.has(getKey(it))).length;
+  const approveBtnHtml = typeof onApproveSelected === 'function'
+    ? `
+      <button type="button" data-bulk-act="approve" class="admin-modal-icon-btn tone-approve" aria-label="${escapeHtml(approveTitle)}" title="${escapeHtml(approveTitle)}"${selectedVisibleCount === 0 ? ' disabled' : ''}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+      </button>`
+    : '';
+  barEl.classList.remove('hidden');
+  barEl.innerHTML = `
+    <div class="bulk-select-info">
+      <span class="bulk-select-count">${selectedVisibleCount} selected</span>
+      <span class="bulk-select-hint">${escapeHtml(hint)}</span>
+    </div>
+    <div class="bulk-select-actions">
+      <button type="button" data-bulk-act="select-all" class="admin-modal-icon-btn tone-select" aria-label="Select All" title="Select All">
+        ${SELECT_ALL_ICON_SVG}
+      </button>
+      <button type="button" data-bulk-act="select-others" class="admin-modal-icon-btn tone-multi" aria-label="Select Others" title="Select Others (Invert)">
+        ${SELECT_OTHERS_ICON_SVG}
+      </button>
+      ${approveBtnHtml}
+      <button type="button" data-bulk-act="delete" class="admin-modal-icon-btn tone-danger" aria-label="Delete Selected" title="Delete Selected"${selectedVisibleCount === 0 ? ' disabled' : ''}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" data-bulk-act="cancel" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel Selection" title="Cancel Selection">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  barEl.querySelector('[data-bulk-act="select-all"]')?.addEventListener('click', () => {
+    list.forEach((it) => {
+      const k = getKey(it);
+      if (k) selectedKeys.add(k);
+    });
+    onSelectAll?.();
+  });
+  barEl.querySelector('[data-bulk-act="select-others"]')?.addEventListener('click', () => {
+    list.forEach((it) => {
+      const k = getKey(it);
+      if (!k) return;
+      if (selectedKeys.has(k)) selectedKeys.delete(k);
+      else selectedKeys.add(k);
+    });
+    onSelectOthers?.();
+  });
+  barEl.querySelector('[data-bulk-act="approve"]')?.addEventListener('click', () => {
+    onApproveSelected?.();
+  });
+  barEl.querySelector('[data-bulk-act="delete"]')?.addEventListener('click', () => {
+    onDeleteSelected?.();
+  });
+  barEl.querySelector('[data-bulk-act="cancel"]')?.addEventListener('click', () => {
+    onCancel?.();
+  });
+}
+
+function bindHoldAndSelectGestures(containerEl, {
+  itemSelector,
+  indexAttr,
+  ignoreSelector = 'button, a, input, select',
+  getItems,
+  getKey,
+  isSelectMode,
+  selectedKeys,
+  onHoldTrigger,
+  onTap = null,
+  onSelectionChange,
+  suppressClickRef,
+}) {
+  if (!containerEl || containerEl.dataset.holdBound === '1') return;
+  containerEl.dataset.holdBound = '1';
+
+  let holdTimer = null;
+  let activeEl = null;
+  let startX = 0;
+  let startY = 0;
+  let triggeredByHold = false;
+
+  const clearHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+    if (activeEl) {
+      activeEl.classList.remove('is-holding');
+      activeEl = null;
+    }
+  };
+
+  containerEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (ignoreSelector && e.target.closest(ignoreSelector)) return;
+    const itemEl = e.target.closest(itemSelector);
+    if (!itemEl) return;
+    clearHold();
+    triggeredByHold = false;
+    activeEl = itemEl;
+    startX = e.clientX || 0;
+    startY = e.clientY || 0;
+    itemEl.classList.add('is-holding');
+
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      const idx = Number(itemEl.getAttribute(indexAttr));
+      const items = getItems() || [];
+      const item = Number.isInteger(idx) ? items[idx] : null;
+      itemEl.classList.remove('is-holding');
+      activeEl = null;
+      if (!item) return;
+      triggeredByHold = true;
+      if (suppressClickRef) {
+        suppressClickRef.val = true;
+        setTimeout(() => {
+          suppressClickRef.val = false;
+        }, 500);
+      }
+      try {
+        navigator.vibrate?.(18);
+      } catch (_v) {
+        // ignore vibration unsupported
+      }
+      onHoldTrigger(item);
+    }, 420);
+  });
+
+  containerEl.addEventListener('pointermove', (e) => {
+    if (!holdTimer) return;
+    const dx = Math.abs((e.clientX || 0) - startX);
+    const dy = Math.abs((e.clientY || 0) - startY);
+    if (dx > 10 || dy > 10) {
+      clearHold();
+    }
+  });
+
+  containerEl.addEventListener('pointerup', clearHold);
+  containerEl.addEventListener('pointercancel', clearHold);
+  containerEl.addEventListener('pointerleave', clearHold);
+
+  containerEl.addEventListener('click', (e) => {
+    if (suppressClickRef?.val) {
+      suppressClickRef.val = false;
+      return;
+    }
+    if (ignoreSelector && e.target.closest(ignoreSelector)) return;
+    const itemEl = e.target.closest(itemSelector);
+    if (!itemEl) return;
+    const idx = Number(itemEl.getAttribute(indexAttr));
+    const items = getItems() || [];
+    const item = Number.isInteger(idx) ? items[idx] : null;
+    if (!item) return;
+    if (!isSelectMode()) {
+      if (typeof onTap === 'function') onTap(item);
+      return;
+    }
+    const key = getKey(item);
+    if (!key) return;
+    if (selectedKeys.has(key)) selectedKeys.delete(key);
+    else selectedKeys.add(key);
+    const nowSel = selectedKeys.has(key);
+    itemEl.classList.toggle('is-selected', nowSel);
+    const box = itemEl.querySelector('.row-select-check');
+    if (box) box.innerHTML = nowSel ? CHECKMARK_MINI_SVG : '';
+    onSelectionChange?.();
+  });
+
+  containerEl.addEventListener('contextmenu', (e) => {
+    if (ignoreSelector && e.target.closest(ignoreSelector)) return;
+    const itemEl = e.target.closest(itemSelector);
+    if (!itemEl) return;
+    e.preventDefault();
+    if (triggeredByHold) {
+      triggeredByHold = false;
+      return;
+    }
+    clearHold();
+    const idx = Number(itemEl.getAttribute(indexAttr));
+    const items = getItems() || [];
+    const item = Number.isInteger(idx) ? items[idx] : null;
+    if (item) onHoldTrigger(item);
+  });
+}
+
+function exitPendingSelectMode() {
+  pendingSelectMode = false;
+  selectedPendingKeys.clear();
+  if (pendingBulkBar) {
+    pendingBulkBar.classList.add('hidden');
+    pendingBulkBar.innerHTML = '';
+  }
+  renderTables();
+}
+
+function updatePendingBulkBar() {
+  renderBulkSelectBar(pendingBulkBar, {
+    selectMode: pendingSelectMode,
+    visibleItems: renderedPendingUsers,
+    getKey: getPendingUserRowKey,
+    selectedKeys: selectedPendingKeys,
+    hint: 'Tap rows to select or unselect',
+    onSelectAll: renderTables,
+    onSelectOthers: renderTables,
+    onApproveSelected: () => approveSelectedPendingUsers(),
+    approveTitle: 'Approve Selected Accounts',
+    onDeleteSelected: deleteSelectedPendingUsers,
+    onCancel: exitPendingSelectMode,
+  });
+}
+
+function exitManagedSelectMode() {
+  managedSelectMode = false;
+  selectedManagedKeys.clear();
+  if (managedBulkBar) {
+    managedBulkBar.classList.add('hidden');
+    managedBulkBar.innerHTML = '';
+  }
+  renderTables();
+}
+
+function updateManagedBulkBar() {
+  renderBulkSelectBar(managedBulkBar, {
+    selectMode: managedSelectMode,
+    visibleItems: renderedManagedUsers,
+    getKey: getManagedUserRowKey,
+    selectedKeys: selectedManagedKeys,
+    hint: 'Tap rows to select or unselect',
+    onSelectAll: renderTables,
+    onSelectOthers: renderTables,
+    onDeleteSelected: deleteSelectedManagedUsers,
+    onCancel: exitManagedSelectMode,
+  });
+}
+
+function exitSigReqSelectMode() {
+  sigReqSelectMode = false;
+  selectedSigReqKeys.clear();
+  if (sigReqBulkBar) {
+    sigReqBulkBar.classList.add('hidden');
+    sigReqBulkBar.innerHTML = '';
+  }
+  renderSignatureRegistry();
+}
+
+function updateSigReqBulkBar() {
+  renderBulkSelectBar(sigReqBulkBar, {
+    selectMode: sigReqSelectMode,
+    visibleItems: renderedSigRequests,
+    getKey: getSigRequestKey,
+    selectedKeys: selectedSigReqKeys,
+    hint: 'Tap cards to select or unselect',
+    onSelectAll: renderSignatureRegistry,
+    onSelectOthers: renderSignatureRegistry,
+    onDeleteSelected: deleteSelectedSigRequests,
+    onCancel: exitSigReqSelectMode,
+  });
+}
+
+function exitSigHistSelectMode() {
+  sigHistSelectMode = false;
+  selectedSigHistKeys.clear();
+  if (sigHistBulkBar) {
+    sigHistBulkBar.classList.add('hidden');
+    sigHistBulkBar.innerHTML = '';
+  }
+  renderSignatureRegistry();
+}
+
+function updateSigHistBulkBar() {
+  renderBulkSelectBar(sigHistBulkBar, {
+    selectMode: sigHistSelectMode,
+    visibleItems: renderedSigHistoryEntries,
+    getKey: getSigHistRowKey,
+    selectedKeys: selectedSigHistKeys,
+    hint: 'Tap rows to select or unselect',
+    onSelectAll: renderSignatureRegistry,
+    onSelectOthers: renderSignatureRegistry,
+    onDeleteSelected: deleteSelectedSigHistEntries,
+    onCancel: exitSigHistSelectMode,
+  });
+}
+
+function openPendingUserInfoModal(u) {
+  if (!u) return;
+  document.getElementById('pendingHoldModalBackdrop')?.remove();
+  document.getElementById('pendingInfoModalBackdrop')?.remove();
+
+  const fullName = u.full_name || u.email || 'Staff User';
+  const email = u.email || '-';
+  const dept = formatAdminDisplayDepartment(u.department || '') || 'Not specified';
+  const regDate = u.created_at || '-';
+  const roleSel = document.querySelector(`[data-role-select="${u.id}"]`);
+  const secRoleSel = document.querySelector(`[data-secondary-role-select="${u.id}"]`);
+  const currentRole = String(roleSel?.value ?? u.role ?? '').trim();
+  const currentSecRole = String(secRoleSel?.value ?? u.secondary_role ?? '').trim();
+  const statusLabel = u.status === 'deactivated' ? 'Deactivated' : 'Pending Approval';
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'pendingInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Pending Registration Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Pending Staff Registration</span>
+        <h3>${escapeHtml(fullName)}</h3>
+        <p>${escapeHtml(email)}</p>
+      </div>
+      <span class="status-badge status-deactivated">${escapeHtml(statusLabel)}</span>
+    </div>
+    <div class="lh-detail-grid">
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Registered</span>
+        <strong class="lh-detail-val">${escapeHtml(regDate)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Department</span>
+        <strong class="lh-detail-val">${escapeHtml(dept)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Primary Role</span>
+        <select id="pendingModalPrimaryRole" class="role-select pending-modal-role-select" title="Primary Role">
+          ${roleOptionsHtml(currentRole)}
+        </select>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Secondary Role (Optional)</span>
+        <select id="pendingModalSecondaryRole" class="role-select pending-modal-role-select" title="Secondary Role (Optional)">
+          ${roleOptionsHtml(currentSecRole, true)}
+        </select>
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <button type="button" id="pendingInfoApproveBtn" class="admin-modal-icon-btn tone-approve" aria-label="Approve & Activate" title="Approve & Activate">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </button>
+        <button type="button" id="pendingInfoRejectBtn" class="admin-modal-icon-btn tone-danger" aria-label="Reject Registration" title="Reject Registration">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
+        </button>
+        <button type="button" id="pendingInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Account" title="Delete Account">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </button>
+      </div>
+      <button type="button" id="pendingInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel / Close" title="Cancel / Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const modalRoleEl = card.querySelector('#pendingModalPrimaryRole');
+  const modalSecRoleEl = card.querySelector('#pendingModalSecondaryRole');
+  modalRoleEl?.addEventListener('change', () => {
+    if (roleSel) roleSel.value = modalRoleEl.value;
+  });
+  modalSecRoleEl?.addEventListener('change', () => {
+    if (secRoleSel) secRoleSel.value = modalSecRoleEl.value;
+  });
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#pendingInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#pendingInfoApproveBtn')?.addEventListener('click', () => {
+    const chosenRole = String(modalRoleEl?.value || '').trim();
+    const chosenSec = String(modalSecRoleEl?.value || '').trim();
+    if (roleSel) roleSel.value = chosenRole;
+    if (secRoleSel) secRoleSel.value = chosenSec;
+    if (!chosenRole) {
+      showBanner('Please select a system role before approving and activating this account.', true);
+      modalRoleEl?.focus();
+      return;
+    }
+    closeModal();
+    approveUser(u.id, { role: chosenRole, secondaryRole: chosenSec });
+  });
+  card.querySelector('#pendingInfoRejectBtn')?.addEventListener('click', () => {
+    closeModal();
+    rejectUser(u.id);
+  });
+  card.querySelector('#pendingInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteUserAccount(u.id);
+  });
+}
+
+function openPendingUserHoldModal(u) {
+  if (!u) return;
+  openAdminHoldActionModal({
+    backdropId: 'pendingHoldModalBackdrop',
+    eyebrow: 'Pending Registration',
+    title: u.full_name || u.email || 'Staff User',
+    subtitle: `${u.email || ''}${u.department ? ` • ${formatAdminDisplayDepartment(u.department)}` : ''}`,
+    approveLabel: 'Approve',
+    onApprove: () => approveUser(u.id),
+    approveAllLabel: renderedPendingUsers.length > 1 ? `Accept All (${renderedPendingUsers.length})` : 'Accept All',
+    onApproveAll: () => approveSelectedPendingUsers(renderedPendingUsers.slice()),
+    onViewInfo: () => openPendingUserInfoModal(u),
+    onDelete: () => deleteUserAccount(u.id),
+    onSelectAll: () => {
+      pendingSelectMode = true;
+      selectedPendingKeys.clear();
+      renderedPendingUsers.forEach((it) => {
+        const k = getPendingUserRowKey(it);
+        if (k) selectedPendingKeys.add(k);
+      });
+      renderTables();
+    },
+    onSelectOthers: () => {
+      pendingSelectMode = true;
+      const heldKey = getPendingUserRowKey(u);
+      if (heldKey) selectedPendingKeys.add(heldKey);
+      renderTables();
+    },
+  });
+}
+
+function openManagedUserInfoModal(u) {
+  if (!u) return;
+  document.getElementById('managedHoldModalBackdrop')?.remove();
+  document.getElementById('managedInfoModalBackdrop')?.remove();
+
+  const fullName = u.full_name || u.email || 'Staff User';
+  const email = u.email || '-';
+  const dept = formatAdminDisplayDepartment(u.department || '') || 'Not specified';
+  const roleText = formatAdminDisplayRole(u.role || 'Staff') || 'Staff';
+  const secRoleText = u.secondary_role ? formatAdminDisplayRole(u.secondary_role) : 'None';
+  const isActive = String(u.status || '').toLowerCase() === 'active';
+  const badgeCls = isActive ? 'status-active' : 'status-deactivated';
+  const protectedAccount = isProtectedAdminAccount(u);
+
+  const Store = window.LeyecoSignatureStore;
+  const allSigs = Store?.getAllRegisteredUserSignatures ? Store.getAllRegisteredUserSignatures() : [];
+  const uEmail = String(u.email || '').trim().toLowerCase();
+  const uName = String(u.full_name || '').trim().toLowerCase();
+  const matchedSig = allSigs.find(
+    (s) =>
+      s &&
+      s.specimenSignature &&
+      ((u.uid && s.uid && String(s.uid) === String(u.uid)) ||
+        (uEmail && String(s.email || '').trim().toLowerCase() === uEmail) ||
+        (uName && String(s.fullName || '').trim().toLowerCase() === uName))
+  );
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'managedInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Staff Account Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Staff Account Directory</span>
+        <h3>${escapeHtml(fullName)}</h3>
+        <p>${escapeHtml(email)}</p>
+      </div>
+      <span class="status-badge ${badgeCls}">${escapeHtml(u.status || 'active')}</span>
+    </div>
+    <div class="lh-detail-grid">
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Primary Role</span>
+        <strong class="lh-detail-val">${escapeHtml(roleText)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Secondary Role</span>
+        <strong class="lh-detail-val">${escapeHtml(secRoleText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Department</span>
+        <strong class="lh-detail-val">${escapeHtml(dept)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Official Signature</span>
+        ${
+          matchedSig?.specimenSignature
+            ? `<div class="sig-info-preview-box"><img src="${matchedSig.specimenSignature}" alt="Signature of ${escapeHtml(fullName)}" /></div>`
+            : `<strong class="lh-detail-val">Not registered yet</strong>`
+        }
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <button type="button" id="managedInfoToggleStatusBtn" class="admin-modal-icon-btn ${isActive ? 'tone-danger' : 'tone-approve'}" aria-label="${isActive ? 'Deactivate Account' : 'Activate Account'}" title="${isActive ? 'Deactivate Account' : 'Activate Account'}">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+        </button>
+        ${
+          protectedAccount
+            ? ''
+            : `<button type="button" id="managedInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Account" title="Delete Account">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+              </button>`
+        }
+      </div>
+      <button type="button" id="managedInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#managedInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#managedInfoToggleStatusBtn')?.addEventListener('click', () => {
+    closeModal();
+    toggleUserStatus(u.id, isActive ? 'inactive' : 'active');
+  });
+  card.querySelector('#managedInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteUserAccount(u.id);
+  });
+}
+
+function openManagedUserHoldModal(u) {
+  if (!u) return;
+  openAdminHoldActionModal({
+    backdropId: 'managedHoldModalBackdrop',
+    eyebrow: 'User Account',
+    title: u.full_name || u.email || 'Staff User',
+    subtitle: `${formatAdminDisplayRole(u.role || 'Staff')}${u.department ? ` • ${formatAdminDisplayDepartment(u.department)}` : ''}`,
+    onViewInfo: () => openManagedUserInfoModal(u),
+    onDelete: () => deleteUserAccount(u.id),
+    onSelectAll: () => {
+      managedSelectMode = true;
+      selectedManagedKeys.clear();
+      renderedManagedUsers.forEach((it) => {
+        const k = getManagedUserRowKey(it);
+        if (k) selectedManagedKeys.add(k);
+      });
+      renderTables();
+    },
+    onSelectOthers: () => {
+      managedSelectMode = true;
+      const heldKey = getManagedUserRowKey(u);
+      if (heldKey) selectedManagedKeys.add(heldKey);
+      renderTables();
+    },
+  });
+}
+
+async function deleteUsersBatchCommon(targets, modeType) {
+  const cleanTargets = (Array.isArray(targets) ? targets : []).filter((u) => !isProtectedAdminAccount(u));
+  if (!cleanTargets.length) {
+    showBanner('Your own Admin account and the Bootstrap Admin account cannot be deleted.', true);
+    return;
+  }
+
+  const skippedCount = (targets?.length || 0) - cleanTargets.length;
+  const skippedNote = skippedCount > 0 ? ` (${skippedCount} protected Admin account skipped)` : '';
+  const confirmed = await openInPageActionModal({
+    title: `Delete Selected Account${cleanTargets.length > 1 ? 's' : ''}?`,
+    subtitle: `Permanently delete ${cleanTargets.length} selected account(s) and their associated records${skippedNote}? This cannot be undone.`,
+    confirmLabel: `Delete (${cleanTargets.length})`,
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payloadItems = cleanTargets.map((u) => ({
+      user_id: u.id,
+      uid: u.uid || '',
+      email: u.email || '',
+      full_name: u.full_name || '',
+      role: u.role || '',
+    }));
+    const res = await window.LeyecoData.fetch('admin/delete_users_batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete selected accounts.', true);
+      return;
+    }
+
+    const delUids = new Set(cleanTargets.map((u) => String(u.uid || '').trim()).filter(Boolean));
+    const delEmails = new Set(cleanTargets.map((u) => String(u.email || '').trim().toLowerCase()).filter(Boolean));
+    const delIds = new Set(cleanTargets.map((u) => Number(u.id)).filter((n) => Number.isFinite(n) && n > 0));
+    const delNames = new Set(cleanTargets.map((u) => String(u.full_name || '').trim().toLowerCase()).filter(Boolean));
+
+    allUsers = allUsers.filter(
+      (u) =>
+        !delIds.has(Number(u.id)) &&
+        !(u.email && delEmails.has(String(u.email).trim().toLowerCase())) &&
+        !(u.uid && delUids.has(String(u.uid).trim()))
+    );
+    if (Array.isArray(allLoginHistory)) {
+      allLoginHistory = allLoginHistory.filter((entry) => {
+        const eEmail = String(entry?.email || '').trim().toLowerCase();
+        const eUid = String(entry?.ownerUid || '').trim();
+        const eName = String(entry?.full_name || '').trim().toLowerCase();
+        return !delUids.has(eUid) && !delEmails.has(eEmail) && !delNames.has(eName);
+      });
+    }
+
+    if (modeType === 'pending') {
+      pendingSelectMode = false;
+      selectedPendingKeys.clear();
+    } else {
+      managedSelectMode = false;
+      selectedManagedKeys.clear();
+    }
+    renderTables();
+    renderLoginHistory();
+    renderSignatureRegistry();
+    renderAdminPipeline();
+    loadLoginHistory();
+    showBanner(`Deleted ${data.deleted || cleanTargets.length} account(s).`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting selected accounts.', true);
+  }
+}
+
+function openBatchApproveUsersModal(targets) {
+  return new Promise((resolve) => {
+    document.getElementById('pendingBatchApproveBackdrop')?.remove();
+    const list = Array.isArray(targets) ? targets : [];
+    const missingRoleCount = list.filter((u) => {
+      const sel = document.querySelector(`[data-role-select="${u.id}"]`);
+      return !String(sel?.value ?? u.role ?? '').trim();
+    }).length;
+
+    const previewNames = list
+      .slice(0, 4)
+      .map((u) => escapeHtml(u.full_name || u.email || 'Staff'))
+      .join(', ');
+    const moreLabel = list.length > 4 ? ` +${list.length - 4} more` : '';
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'pendingBatchApproveBackdrop';
+    backdrop.className = 'admin-decision-backdrop';
+
+    const card = document.createElement('div');
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-modal', 'true');
+    card.setAttribute('aria-label', 'Approve Selected Accounts');
+    card.className = 'admin-decision-card tone-approve lh-info-modal-card';
+
+    card.innerHTML = `
+      <div class="lh-modal-head">
+        <div class="lh-modal-title-wrap">
+          <span class="lh-modal-eyebrow">Bulk Approval</span>
+          <h3>Approve ${list.length} Account${list.length > 1 ? 's' : ''}?</h3>
+          <p>${previewNames}${moreLabel}</p>
+        </div>
+        <span class="status-badge status-active">${list.length} Selected</span>
+      </div>
+      <div class="lh-detail-grid">
+        <div class="lh-detail-item lh-detail-span-2">
+          <span class="lh-detail-label">${missingRoleCount > 0 ? `Default Role (for ${missingRoleCount} without role)` : 'Default Role (optional override)'}</span>
+          <select id="batchApproveRoleSelect" class="role-select pending-modal-role-select" title="Default Role">
+            ${roleOptionsHtml('Requestor')}
+          </select>
+        </div>
+        <label class="lh-detail-item lh-detail-span-2 batch-approve-check-row">
+          <input type="checkbox" id="batchApproveOverrideAll" />
+          <span>Apply this role to all ${list.length} selected account${list.length > 1 ? 's' : ''}</span>
+        </label>
+      </div>
+      <div class="admin-decision-actions">
+        <button type="button" id="batchApproveCancelBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel" title="Cancel">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+        <button type="button" id="batchApproveConfirmBtn" class="admin-modal-icon-btn tone-approve" aria-label="Confirm Approve" title="Confirm Approve">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </button>
+      </div>
+    `;
+
+    backdrop.appendChild(card);
+    document.body.appendChild(backdrop);
+
+    const cleanup = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) cleanup(null);
+    });
+    card.querySelector('#batchApproveCancelBtn')?.addEventListener('click', () => cleanup(null));
+    card.querySelector('#batchApproveConfirmBtn')?.addEventListener('click', () => {
+      const defaultRole = String(card.querySelector('#batchApproveRoleSelect')?.value || '').trim();
+      const applyToAll = Boolean(card.querySelector('#batchApproveOverrideAll')?.checked);
+      if ((missingRoleCount > 0 || applyToAll) && !defaultRole) {
+        showBanner('Please choose a role before confirming bulk approval.', true);
+        card.querySelector('#batchApproveRoleSelect')?.focus();
+        return;
+      }
+      cleanup({ defaultRole, applyToAll });
+    });
+  });
+}
+
+async function approveSelectedPendingUsers(overrideTargets = null) {
+  const targets = Array.isArray(overrideTargets)
+    ? overrideTargets
+    : renderedPendingUsers.filter((u) => selectedPendingKeys.has(getPendingUserRowKey(u)));
+  if (!targets.length) return;
+
+  const choice = await openBatchApproveUsersModal(targets);
+  if (!choice) return;
+
+  let succeeded = 0;
+  let failed = 0;
+  const approveOne = async (u) => {
+    const rowRoleSel = document.querySelector(`[data-role-select="${u.id}"]`);
+    const rowSecSel = document.querySelector(`[data-secondary-role-select="${u.id}"]`);
+    const existingRole = String(rowRoleSel?.value ?? u.role ?? '').trim();
+    const role = choice.applyToAll ? choice.defaultRole : (existingRole || choice.defaultRole);
+    const rawSec = String(rowSecSel?.value ?? u.secondary_role ?? '').trim();
+    const secondaryRole = rawSec && rawSec !== role ? rawSec : '';
+    if (!role) return false;
+
+    const res = await window.LeyecoData.fetch('admin/approve_user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: u.id,
+        email: u.email || '',
+        uid: u.uid || '',
+        role,
+        secondary_role: secondaryRole,
+        status: 'active',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return Boolean(res.ok && data?.success);
+  };
+
+  for (let i = 0; i < targets.length; i += 4) {
+    const chunk = targets.slice(i, i + 4);
+    const results = await Promise.allSettled(chunk.map(approveOne));
+    results.forEach((r) => {
+      if (r.status === 'fulfilled' && r.value) succeeded += 1;
+      else failed += 1;
+    });
+  }
+
+  pendingSelectMode = false;
+  selectedPendingKeys.clear();
+  await loadUsers();
+  window.LeyecoRequisitionStore?.syncFromServer?.();
+
+  if (failed === 0) {
+    showBanner(`Approved and activated ${succeeded} account${succeeded > 1 ? 's' : ''}.`);
+  } else {
+    showBanner(`Approved ${succeeded} account(s), ${failed} failed. Please check and retry failed accounts.`, true);
+  }
+}
+
+async function deleteSelectedPendingUsers() {
+  const targets = renderedPendingUsers.filter((u) => selectedPendingKeys.has(getPendingUserRowKey(u)));
+  if (!targets.length) return;
+  await deleteUsersBatchCommon(targets, 'pending');
+}
+
+async function deleteSelectedManagedUsers() {
+  const targets = renderedManagedUsers.filter((u) => selectedManagedKeys.has(getManagedUserRowKey(u)));
+  if (!targets.length) return;
+  await deleteUsersBatchCommon(targets, 'managed');
+}
+
+bindHoldAndSelectGestures(pendingUsersBody, {
+  itemSelector: 'tr[data-pending-row-index]',
+  indexAttr: 'data-pending-row-index',
+  ignoreSelector: 'button, a, input, select',
+  getItems: () => renderedPendingUsers,
+  getKey: getPendingUserRowKey,
+  isSelectMode: () => pendingSelectMode,
+  selectedKeys: selectedPendingKeys,
+  onHoldTrigger: openPendingUserHoldModal,
+  onTap: (u) => openPendingUserInfoModal(u),
+  onSelectionChange: updatePendingBulkBar,
+  suppressClickRef: pendingSuppressClick,
+});
+
+bindHoldAndSelectGestures(managedUsersBody, {
+  itemSelector: 'tr[data-managed-row-index]',
+  indexAttr: 'data-managed-row-index',
+  ignoreSelector: 'button, a, input, select',
+  getItems: () => renderedManagedUsers,
+  getKey: getManagedUserRowKey,
+  isSelectMode: () => managedSelectMode,
+  selectedKeys: selectedManagedKeys,
+  onHoldTrigger: openManagedUserHoldModal,
+  onSelectionChange: updateManagedBulkBar,
+  suppressClickRef: managedSuppressClick,
+});
+
 function renderTables() {
   syncAdminUserVisibilityBtn();
   renderStats(allUsers);
@@ -372,6 +1392,8 @@ function renderTables() {
 
   const StoreHelper = window.LeyecoRequisitionStore;
   if (!pending.length) {
+    renderedPendingUsers = [];
+    updatePendingBulkBar();
     pendingUsersBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
       ? StoreHelper.buildFriendlyEmptyRowHtml({
           colSpan: 6,
@@ -381,14 +1403,18 @@ function renderTables() {
         })
       : `<tr><td colspan="6" class="empty-cell">No pending accounts awaiting approval.</td></tr>`;
   } else {
+    renderedPendingUsers = pending;
     pendingUsersBody.innerHTML = pending
-      .map(
-        (u) => `
-        <tr data-id="${u.id}">
-          <td class="user-meta">
-            <strong>${escapeHtml(u.full_name)}</strong>
-            <small>${escapeHtml(u.email)}</small>
-          </td>
+      .map((u, idx) => {
+        const rowKey = getPendingUserRowKey(u);
+        const isSelected = pendingSelectMode && rowKey && selectedPendingKeys.has(rowKey);
+        const staffInner = `<div><strong>${escapeHtml(u.full_name)}</strong><br><small>${escapeHtml(u.email)}</small></div>`;
+        const firstCellHtml = pendingSelectMode
+          ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${staffInner}</div>`
+          : `<strong>${escapeHtml(u.full_name)}</strong><small>${escapeHtml(u.email)}</small>`;
+        return `
+        <tr class="login-history-hold-row pending-tap-row${isSelected ? ' is-selected' : ''}" data-pending-row-index="${idx}" data-id="${u.id}" title="${pendingSelectMode ? 'Tap to select or unselect' : 'Tap to approve or reject • Hold for more options'}">
+          <td class="user-meta">${firstCellHtml}</td>
           <td>${escapeHtml(u.department || 'N/A')}</td>
           <td>${escapeHtml(u.created_at || '-')}</td>
           <td>
@@ -410,12 +1436,15 @@ function renderTables() {
                 <button type="button" class="btn-reject" onclick="rejectUser(${u.id})" aria-label="Reject" title="Reject"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
               </div>
             </td>
-        </tr>`
-      )
+        </tr>`;
+      })
       .join('');
+    updatePendingBulkBar();
   }
 
   if (!managed.length) {
+    renderedManagedUsers = [];
+    updateManagedBulkBar();
     const emptyUsersSub =
       hiddenAdminUsersCount > 0 && hideAdminUsers && !(managedUserSearch?.value || '').trim()
         ? `Admin account${hiddenAdminUsersCount > 1 ? 's' : ''} (${hiddenAdminUsersCount}) ${hiddenAdminUsersCount > 1 ? 'are' : 'is'} hidden. Click the eye icon above to view.`
@@ -431,15 +1460,19 @@ function renderTables() {
         })
       : `<tr><td colspan="5" class="empty-cell">${escapeHtml(emptyUsersSub)}</td></tr>`;
   } else {
+    renderedManagedUsers = managed;
     managedUsersBody.innerHTML = managed
-      .map((u) => {
+      .map((u, idx) => {
         const isActive = u.status === 'active';
+        const rowKey = getManagedUserRowKey(u);
+        const isSelected = managedSelectMode && rowKey && selectedManagedKeys.has(rowKey);
+        const staffInner = `<div><strong>${escapeHtml(u.full_name)}</strong><br><small>${escapeHtml(u.email)}</small></div>`;
+        const firstCellHtml = managedSelectMode
+          ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${staffInner}</div>`
+          : `<strong>${escapeHtml(u.full_name)}</strong><small>${escapeHtml(u.email)}</small>`;
         return `
-          <tr data-id="${u.id}">
-            <td class="user-meta">
-              <strong>${escapeHtml(u.full_name)}</strong>
-              <small>${escapeHtml(u.email)}</small>
-            </td>
+          <tr class="login-history-hold-row${isSelected ? ' is-selected' : ''}" data-managed-row-index="${idx}" data-id="${u.id}" title="${managedSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+            <td class="user-meta">${firstCellHtml}</td>
             <td>${escapeHtml(u.department || 'N/A')}</td>
             <td>
               <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:165px;">
@@ -466,6 +1499,7 @@ function renderTables() {
           </tr>`;
       })
       .join('');
+    updateManagedBulkBar();
   }
 }
 
@@ -573,12 +1607,13 @@ function findManagedUserById(userId) {
   return allUsers.find((u) => String(u.id) === String(userId)) || null;
 }
 
-async function approveUser(userId) {
+async function approveUser(userId, overrides = null) {
   const targetUser = findManagedUserById(userId);
   const select = document.querySelector(`[data-role-select="${userId}"]`);
   const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
-  const role = select ? select.value : '';
-  const secondaryRole = secSelect && secSelect.value !== role ? secSelect.value : '';
+  const role = String(overrides?.role ?? (select ? select.value : '')).trim();
+  const rawSec = String(overrides?.secondaryRole ?? (secSelect ? secSelect.value : '')).trim();
+  const secondaryRole = rawSec && rawSec !== role ? rawSec : '';
   if (!role) {
     showBanner('Please select a system role before approving and activating this account.', true);
     return;
@@ -738,6 +1773,10 @@ async function toggleUserStatus(userId, nextStatus) {
 async function deleteUserAccount(userId) {
   const targetUser = findManagedUserById(userId);
   if (!targetUser) return;
+  if (isProtectedAdminAccount(targetUser)) {
+    showBanner('You cannot delete your own active Admin account or the Bootstrap Admin account.', true);
+    return;
+  }
   const roleDisplay = formatAdminDisplayRole(targetUser.role || 'Staff');
   const confirmed = await openInPageActionModal({
     title: 'Delete User Account?',
@@ -939,6 +1978,21 @@ function switchHistorySubTab(tabKey = 'login') {
   const nextTab = tabKey === 'signature' ? 'signature' : 'login';
   currentHistorySubTab = nextTab;
   const isLogin = nextTab === 'login';
+  if (isLogin && sigHistSelectMode) {
+    sigHistSelectMode = false;
+    selectedSigHistKeys.clear();
+    if (sigHistBulkBar) {
+      sigHistBulkBar.classList.add('hidden');
+      sigHistBulkBar.innerHTML = '';
+    }
+  } else if (!isLogin && lhSelectMode) {
+    lhSelectMode = false;
+    selectedLhKeys.clear();
+    if (lhBulkBar) {
+      lhBulkBar.classList.add('hidden');
+      lhBulkBar.innerHTML = '';
+    }
+  }
   if (historyTabLoginBtn) {
     historyTabLoginBtn.classList.toggle('active', isLogin);
     historyTabLoginBtn.setAttribute('aria-selected', isLogin ? 'true' : 'false');
@@ -1191,6 +2245,499 @@ function formatAdminDisplayDepartment(deptText) {
   return String(deptText || '').replace(/\s*\/\s*Internal Audit\b/gi, '').trim();
 }
 
+async function deleteSigRequestEntry(req) {
+  if (!req) return;
+  const name = req.approverName || 'Staff User';
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Signature Request?',
+    subtitle: `Permanently delete the signature change request from ${name} (${formatAdminDisplayRole(req.role || '')})?`,
+    confirmLabel: 'Confirm Delete',
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const res = await window.LeyecoData.fetch('admin/delete_sig_request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: req.id,
+        requestId: req.requestId || (req.id ? `sigreq_${req.id}` : ''),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete signature request.', true);
+      return;
+    }
+    window.LeyecoSignatureStore?.removeSigRequestLocally?.(req);
+    renderSignatureRegistry();
+    window.LeyecoUserPopover?.refreshNotifications?.();
+    showBanner(`Deleted signature request from ${name}.`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting signature request.', true);
+  }
+}
+
+async function deleteSelectedSigRequests() {
+  const targets = renderedSigRequests.filter((r) => selectedSigReqKeys.has(getSigRequestKey(r)));
+  if (!targets.length) return;
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Selected Signature Requests?',
+    subtitle: `Permanently delete ${targets.length} selected signature request(s)? This cannot be undone.`,
+    confirmLabel: `Delete (${targets.length})`,
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payloadItems = targets.map((r) => ({
+      id: r.id,
+      requestId: r.requestId || (r.id ? `sigreq_${r.id}` : ''),
+    }));
+    const res = await window.LeyecoData.fetch('admin/delete_sig_requests_batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete selected signature requests.', true);
+      return;
+    }
+    window.LeyecoSignatureStore?.removeSigRequestsLocallyBatch?.(targets);
+    sigReqSelectMode = false;
+    selectedSigReqKeys.clear();
+    renderSignatureRegistry();
+    window.LeyecoUserPopover?.refreshNotifications?.();
+    showBanner(`Deleted ${targets.length} signature request(s).`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting selected signature requests.', true);
+  }
+}
+
+function handleSigRequestDecisionFromModal(reqId, decision) {
+  const updated = window.LeyecoSignatureStore?.reviewChangeRequest?.(reqId, decision);
+  if (!updated) return;
+  const isApproved = decision === 'approve';
+  const decisionMsg = isApproved
+    ? `Approved signature change for ${updated.approverName}. Old signature archived to history.`
+    : `Rejected signature change request from ${updated.approverName}. Current signature remains unchanged.`;
+  showRegistryBanner(decisionMsg);
+
+  const reqEmail = String(updated.ownerEmail || updated.email || updated.approverEmail || '').trim().toLowerCase();
+  const matchedUser = (Array.isArray(allUsers) ? allUsers : []).find(
+    (u) =>
+      (updated.ownerUid && u.uid && String(u.uid) === String(updated.ownerUid)) ||
+      (reqEmail && String(u.email || '').trim().toLowerCase() === reqEmail) ||
+      (updated.approverName && String(u.full_name || '').trim().toLowerCase() === String(updated.approverName).trim().toLowerCase())
+  );
+  const recipientEmails = Array.from(
+    new Set(
+      [matchedUser?.email, reqEmail]
+        .map((em) => String(em || '').trim().toLowerCase())
+        .filter((em) => em && em.includes('@'))
+    )
+  );
+  const targetPortalRaw = window.LeyecoData?.roleRedirect?.(matchedUser?.role || updated.role || updated.roleKey) || '../requestor/dashboard.html';
+  const targetPortalPath = '/' + String(targetPortalRaw).replace(/^\.\.\//, 'html/');
+
+  window.LeyecoUserPopover?.sendEmailNotification?.({
+    to: recipientEmails,
+    targetRoles: recipientEmails.length ? [] : (updated.role ? [updated.role] : []),
+    title: isApproved ? 'Signature Change Request Approved' : 'Signature Change Request Rejected',
+    message: isApproved
+      ? `Hi ${updated.approverName || 'Staff User'}, your signature change request has been approved by the Administrator. Your new signature is now active, and both your old and updated signatures are visible in your Change Signature panel.`
+      : `Hi ${updated.approverName || 'Staff User'}, your signature change request was not approved by the Administrator. Your current official signature remains active.`,
+    ref: `SIG-REQ-${reqId}`,
+    stage: isApproved ? 'Signature Updated' : 'Request Rejected',
+    actions: [
+      {
+        label: 'Open Change Signature in App',
+        url: targetPortalPath,
+        variant: isApproved ? 'approve' : 'neutral',
+      },
+    ],
+  });
+
+  renderSignatureRegistry();
+}
+
+function openSigRequestInfoModal(req) {
+  if (!req) return;
+  document.getElementById('sigReqHoldModalBackdrop')?.remove();
+  document.getElementById('sigReqInfoModalBackdrop')?.remove();
+
+  const name = req.approverName || 'Staff User';
+  const roleText = formatAdminDisplayRole(req.role || req.roleKey || 'Staff');
+  const deptText = formatAdminDisplayDepartment(req.department || '') || 'Not specified';
+  const email = req.ownerEmail || req.email || '';
+  const submitted = req.submittedAt || '-';
+  const proposedName = (req.proposedName || '').trim();
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'sigReqInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Signature Request Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Signature Change Request</span>
+        <h3>${escapeHtml(name)}</h3>
+        <p>${escapeHtml(roleText)}${deptText ? ` • ${escapeHtml(deptText)}` : ''}</p>
+      </div>
+      <span class="status-badge status-pending">Pending</span>
+    </div>
+    <div class="lh-detail-grid">
+      ${
+        email
+          ? `<div class="lh-detail-item lh-detail-span-2"><span class="lh-detail-label">Email</span><strong class="lh-detail-val">${escapeHtml(email)}</strong></div>`
+          : ''
+      }
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Submitted</span>
+        <strong class="lh-detail-val">${escapeHtml(submitted)}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Proposed Name</span>
+        <strong class="lh-detail-val">${escapeHtml(proposedName || 'Same as current')}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Reason</span>
+        <strong class="lh-detail-val">${escapeHtml(req.reason || '-')}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Signature Comparison</span>
+        <div class="sig-info-pair">
+          <div class="sig-info-pair-slot">
+            <small>Current Signature</small>
+            <div class="sig-info-preview-box">
+              ${
+                req.currentSignature
+                  ? `<img src="${req.currentSignature}" alt="Current signature" />`
+                  : `<span style="font-size:0.76rem;color:var(--text-muted);">No prior signature</span>`
+              }
+            </div>
+          </div>
+          <div class="sig-info-pair-slot">
+            <small>New Signature</small>
+            <div class="sig-info-preview-box">
+              <img src="${req.proposedSignature}" alt="New signature" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <button type="button" id="sigReqInfoApproveBtn" class="admin-modal-icon-btn tone-approve" aria-label="Approve Change" title="Approve Change">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </button>
+        <button type="button" id="sigReqInfoRejectBtn" class="admin-modal-icon-btn tone-danger" aria-label="Reject Change" title="Reject Change">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
+        </button>
+        <button type="button" id="sigReqInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Request" title="Delete Request">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        </button>
+      </div>
+      <button type="button" id="sigReqInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#sigReqInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#sigReqInfoApproveBtn')?.addEventListener('click', () => {
+    closeModal();
+    handleSigRequestDecisionFromModal(req.id, 'approve');
+  });
+  card.querySelector('#sigReqInfoRejectBtn')?.addEventListener('click', () => {
+    closeModal();
+    handleSigRequestDecisionFromModal(req.id, 'reject');
+  });
+  card.querySelector('#sigReqInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteSigRequestEntry(req);
+  });
+}
+
+function openSigRequestHoldModal(req) {
+  if (!req) return;
+  openAdminHoldActionModal({
+    backdropId: 'sigReqHoldModalBackdrop',
+    eyebrow: 'Signature Change Request',
+    title: req.approverName || 'Staff User',
+    subtitle: `${formatAdminDisplayRole(req.role || '')}${req.submittedAt ? ` • ${req.submittedAt}` : ''}`,
+    onViewInfo: () => openSigRequestInfoModal(req),
+    onDelete: () => deleteSigRequestEntry(req),
+    onSelectAll: () => {
+      sigReqSelectMode = true;
+      selectedSigReqKeys.clear();
+      renderedSigRequests.forEach((it) => {
+        const k = getSigRequestKey(it);
+        if (k) selectedSigReqKeys.add(k);
+      });
+      renderSignatureRegistry();
+    },
+    onSelectOthers: () => {
+      sigReqSelectMode = true;
+      const heldKey = getSigRequestKey(req);
+      if (heldKey) selectedSigReqKeys.add(heldKey);
+      renderSignatureRegistry();
+    },
+  });
+}
+
+function resolveSigEntryOwnerPayload(entry) {
+  const cleanEmail = String(entry.email || entry.ownerEmail || '').trim().toLowerCase();
+  const cleanName = String(entry.approverName || entry.fullName || '').trim().toLowerCase();
+  let resolvedUid = String(entry.ownerUid || entry.uid || '').trim();
+  let resolvedEmail = cleanEmail;
+  if ((!resolvedUid || !resolvedEmail) && Array.isArray(allUsers)) {
+    const matched = allUsers.find(
+      (u) =>
+        (resolvedUid && u.uid && String(u.uid) === resolvedUid) ||
+        (cleanEmail && String(u.email || '').trim().toLowerCase() === cleanEmail) ||
+        (cleanName && String(u.full_name || '').trim().toLowerCase() === cleanName)
+    );
+    if (matched) {
+      if (!resolvedUid && matched.uid) resolvedUid = String(matched.uid).trim();
+      if (!resolvedEmail && matched.email) resolvedEmail = String(matched.email).trim().toLowerCase();
+    }
+  }
+  return {
+    id: entry.id,
+    historyId: entry.historyId || (entry.id ? `sighist_${entry.id}` : ''),
+    ownerUid: resolvedUid,
+    email: resolvedEmail,
+    roleKey: entry.roleKey || entry.role || '',
+    role: entry.role || '',
+    approverName: entry.approverName || '',
+    signatureDataUrl: entry.signatureDataUrl || '',
+    status: entry.status || '',
+    clearActiveSignature: entry.status === 'Active',
+  };
+}
+
+async function deleteSigHistEntry(entry) {
+  if (!entry) return;
+  const name = entry.approverName || entry.email || 'Staff User';
+  const isActive = entry.status === 'Active';
+  const confirmed = await openInPageActionModal({
+    title: isActive ? 'Delete Active Signature?' : 'Delete Signature Record?',
+    subtitle: isActive
+      ? `Permanently delete ${name}'s Active official signature? They will need to register or draw a new official signature.`
+      : `Permanently delete this Archived signature record for ${name}? This cannot be undone.`,
+    confirmLabel: 'Confirm Delete',
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payload = resolveSigEntryOwnerPayload(entry);
+    const res = await window.LeyecoData.fetch('admin/delete_sig_history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete signature record.', true);
+      return;
+    }
+    window.LeyecoSignatureStore?.removeSigHistoryLocally?.(payload);
+    renderSignatureRegistry();
+    showBanner(`Deleted signature record for ${name}.`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting signature record.', true);
+  }
+}
+
+async function deleteSelectedSigHistEntries() {
+  const targets = renderedSigHistoryEntries.filter((e) => selectedSigHistKeys.has(getSigHistRowKey(e)));
+  if (!targets.length) return;
+  const activeCount = targets.filter((e) => e.status === 'Active').length;
+  const extraNote = activeCount > 0
+    ? ` (${activeCount} active official signature${activeCount > 1 ? 's' : ''} will also be cleared from the user profile${activeCount > 1 ? 's' : ''})`
+    : '';
+  const confirmed = await openInPageActionModal({
+    title: 'Delete Selected Signatures?',
+    subtitle: `Permanently delete ${targets.length} selected signature record(s)${extraNote}? This cannot be undone.`,
+    confirmLabel: `Delete (${targets.length})`,
+    confirmStyle: 'padding:9px 16px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-weight:700;cursor:pointer;',
+  });
+  if (!confirmed) return;
+
+  try {
+    const payloadItems = targets.map(resolveSigEntryOwnerPayload);
+    const res = await window.LeyecoData.fetch('admin/delete_sig_history_batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: payloadItems }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success) {
+      showBanner(data?.error || 'Unable to delete selected signature records.', true);
+      return;
+    }
+    window.LeyecoSignatureStore?.removeSigHistoryLocallyBatch?.(payloadItems);
+    sigHistSelectMode = false;
+    selectedSigHistKeys.clear();
+    renderSignatureRegistry();
+    showBanner(`Deleted ${targets.length} signature record(s).`);
+  } catch (_err) {
+    showBanner('Server connection error while deleting selected signature records.', true);
+  }
+}
+
+function openSigHistInfoModal(entry) {
+  if (!entry) return;
+  document.getElementById('sigHistHoldModalBackdrop')?.remove();
+  document.getElementById('sigHistInfoModalBackdrop')?.remove();
+
+  const resolved = resolveSigEntryOwnerPayload(entry);
+  const fullName = entry.approverName || resolved.email || 'Staff User';
+  const roleText = formatAdminDisplayRole(entry.role || entry.roleKey || 'Staff');
+  const deptText = formatAdminDisplayDepartment(entry.department || '') || 'Not specified';
+  const statusText = entry.status === 'Active' ? 'Active' : 'Archived';
+  const badgeCls = statusText === 'Active' ? 'status-active' : 'status-archived';
+  const reasonText = String(entry.reason || '-')
+    .replace(/\bSpecimen\b/g, 'Signature')
+    .replace(/\bspecimen\b/gi, 'signature');
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'sigHistInfoModalBackdrop';
+  backdrop.className = 'admin-decision-backdrop';
+
+  const card = document.createElement('div');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-label', 'Signature Record Information');
+  card.className = 'admin-decision-card tone-primary lh-info-modal-card';
+
+  card.innerHTML = `
+    <div class="lh-modal-head">
+      <div class="lh-modal-title-wrap">
+        <span class="lh-modal-eyebrow">Signature Record Information</span>
+        <h3>${escapeHtml(fullName)}</h3>
+        <p>${escapeHtml(resolved.email || roleText)}</p>
+      </div>
+      <span class="status-badge ${badgeCls}">${escapeHtml(statusText)}</span>
+    </div>
+    <div class="lh-detail-grid">
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Date &amp; Time</span>
+        <strong class="lh-detail-val">${escapeHtml(entry.timestamp || '-')}</strong>
+      </div>
+      <div class="lh-detail-item">
+        <span class="lh-detail-label">Role</span>
+        <strong class="lh-detail-val">${escapeHtml(roleText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Department</span>
+        <strong class="lh-detail-val">${escapeHtml(deptText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Reason / Note</span>
+        <strong class="lh-detail-val">${escapeHtml(reasonText)}</strong>
+      </div>
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Signature Preview</span>
+        <div class="sig-info-preview-box">
+          <img src="${entry.signatureDataUrl}" alt="Signature of ${escapeHtml(fullName)}" />
+        </div>
+      </div>
+    </div>
+    <div class="admin-decision-actions lh-info-actions">
+      <button type="button" id="sigHistInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Signature" title="Delete Signature">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+      </button>
+      <button type="button" id="sigHistInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Close" title="Close">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+  `;
+
+  backdrop.appendChild(card);
+  document.body.appendChild(backdrop);
+
+  const closeModal = () => backdrop.remove();
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) closeModal();
+  });
+  card.querySelector('#sigHistInfoCloseBtn')?.addEventListener('click', closeModal);
+  card.querySelector('#sigHistInfoDeleteBtn')?.addEventListener('click', () => {
+    closeModal();
+    deleteSigHistEntry(entry);
+  });
+}
+
+function openSigHistHoldModal(entry) {
+  if (!entry) return;
+  openAdminHoldActionModal({
+    backdropId: 'sigHistHoldModalBackdrop',
+    eyebrow: entry.status === 'Active' ? 'Active Signature Record' : 'Archived Signature Record',
+    title: entry.approverName || entry.email || 'Staff User',
+    subtitle: `${formatAdminDisplayRole(entry.role || '')}${entry.timestamp ? ` • ${entry.timestamp}` : ''}`,
+    onViewInfo: () => openSigHistInfoModal(entry),
+    onDelete: () => deleteSigHistEntry(entry),
+    onSelectAll: () => {
+      sigHistSelectMode = true;
+      selectedSigHistKeys.clear();
+      renderedSigHistoryEntries.forEach((it) => {
+        const k = getSigHistRowKey(it);
+        if (k) selectedSigHistKeys.add(k);
+      });
+      renderSignatureRegistry();
+    },
+    onSelectOthers: () => {
+      sigHistSelectMode = true;
+      const heldKey = getSigHistRowKey(entry);
+      if (heldKey) selectedSigHistKeys.add(heldKey);
+      renderSignatureRegistry();
+    },
+  });
+}
+
+bindHoldAndSelectGestures(pendingSigRequestsContainer, {
+  itemSelector: '.sig-compare-card[data-sigreq-index]',
+  indexAttr: 'data-sigreq-index',
+  ignoreSelector: '[data-sig-decision], button, a, input, select',
+  getItems: () => renderedSigRequests,
+  getKey: getSigRequestKey,
+  isSelectMode: () => sigReqSelectMode,
+  selectedKeys: selectedSigReqKeys,
+  onHoldTrigger: openSigRequestHoldModal,
+  onSelectionChange: updateSigReqBulkBar,
+  suppressClickRef: sigReqSuppressClick,
+});
+
+bindHoldAndSelectGestures(sigHistoryBody, {
+  itemSelector: 'tr[data-sighist-row-index]',
+  indexAttr: 'data-sighist-row-index',
+  ignoreSelector: '[data-toggle-sig-archive], button, a, input, select',
+  getItems: () => renderedSigHistoryEntries,
+  getKey: getSigHistRowKey,
+  isSelectMode: () => sigHistSelectMode,
+  selectedKeys: selectedSigHistKeys,
+  onHoldTrigger: openSigHistHoldModal,
+  onSelectionChange: updateSigHistBulkBar,
+  suppressClickRef: sigHistSuppressClick,
+});
+
 function renderSignatureRegistry() {
   const Store = window.LeyecoSignatureStore;
   if (!Store) return;
@@ -1211,19 +2758,29 @@ function renderSignatureRegistry() {
         itemMatchesRole([req.role, req.roleKey], orgFilterState.sigRequests.role)
     );
     if (!filteredPendingReqs.length) {
+      renderedSigRequests = [];
+      updateSigReqBulkBar();
       pendingSigRequestsContainer.innerHTML = `<div class="empty-cell">${
         pendingReqs.length ? 'No signature change requests match your filter.' : 'No pending signature or name change requests.'
       }</div>`;
     } else {
+      renderedSigRequests = filteredPendingReqs;
       pendingSigRequestsContainer.innerHTML = filteredPendingReqs
-        .map(
-          (req) => `
-          <div class="sig-compare-card">
+        .map((req, idx) => {
+          const cardKey = getSigRequestKey(req);
+          const isSelected = sigReqSelectMode && cardKey && selectedSigReqKeys.has(cardKey);
+          const titleMeta = `
+            <div>
+              <strong>${escapeHtml(req.approverName)} &bull; ${escapeHtml(formatAdminDisplayRole(req.role))}</strong>
+              <small>${escapeHtml(formatAdminDisplayDepartment(req.department))} &bull; Submitted ${escapeHtml(req.submittedAt)}</small>
+            </div>`;
+          const headLeftHtml = sigReqSelectMode
+            ? `<div class="card-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${titleMeta}</div>`
+            : titleMeta;
+          return `
+          <div class="sig-compare-card login-history-hold-row${isSelected ? ' is-selected' : ''}" data-sigreq-index="${idx}" title="${sigReqSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
             <div class="sig-compare-head">
-              <div>
-                <strong>${escapeHtml(req.approverName)} &bull; ${escapeHtml(formatAdminDisplayRole(req.role))}</strong>
-                <small>${escapeHtml(formatAdminDisplayDepartment(req.department))} &bull; Submitted ${escapeHtml(req.submittedAt)}</small>
-              </div>
+              ${headLeftHtml}
               <div class="action-group">
                 <button type="button" class="btn-approve" data-sig-decision="approve" data-sig-id="${req.id}" aria-label="Approve Change" title="Approve Change"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button>
                 <button type="button" class="btn-reject" data-sig-decision="reject" data-sig-id="${req.id}" aria-label="Reject" title="Reject"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
@@ -1252,9 +2809,10 @@ function renderSignatureRegistry() {
                 </div>
               </div>
             </div>
-          </div>`
-        )
+          </div>`;
+        })
         .join('');
+      updateSigReqBulkBar();
     }
   }
 
@@ -1305,10 +2863,13 @@ function renderSignatureRegistry() {
         .replace(/\bspecimen\b/gi, 'signature');
 
     if (!filteredGroups.length) {
+      renderedSigHistoryEntries = [];
+      updateSigHistBulkBar();
       sigHistoryBody.innerHTML = `<tr><td colspan="5" class="empty-cell">${
         groups.length ? 'No signatures match your filter.' : 'No registered signatures yet.'
       }</td></tr>`;
     } else {
+      renderedSigHistoryEntries = [];
       sigHistoryBody.innerHTML = filteredGroups
         .map((group) => {
           const primary = group.active || group.archived[0];
@@ -1339,12 +2900,18 @@ function renderSignatureRegistry() {
               </button>`
             : '';
 
+          const pIdx = renderedSigHistoryEntries.length;
+          renderedSigHistoryEntries.push(primary);
+          const pKey = getSigHistRowKey(primary);
+          const pSelected = sigHistSelectMode && pKey && selectedSigHistKeys.has(pKey);
+          const pTsInner = `<div><small>${escapeHtml(primary.timestamp || '-')}</small>${lastActiveTs && lastActiveTs !== primary.timestamp ? `<br><small style="color: var(--text-muted);">Last active: ${escapeHtml(lastActiveTs)}</small>` : ''}</div>`;
+          const pFirstCell = sigHistSelectMode
+            ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${pSelected ? CHECKMARK_MINI_SVG : ''}</span>${pTsInner}</div>`
+            : `<small>${escapeHtml(primary.timestamp || '-')}</small>${lastActiveTs && lastActiveTs !== primary.timestamp ? `<br><small style="color: var(--text-muted);">Last active: ${escapeHtml(lastActiveTs)}</small>` : ''}`;
+
           const primaryRowHtml = `
-            <tr>
-              <td>
-                <small>${escapeHtml(primary.timestamp || '-')}</small>
-                ${lastActiveTs && lastActiveTs !== primary.timestamp ? `<br><small style="color: var(--text-muted);">Last active: ${escapeHtml(lastActiveTs)}</small>` : ''}
-              </td>
+            <tr class="login-history-hold-row${pSelected ? ' is-selected' : ''}" data-sighist-row-index="${pIdx}" title="${sigHistSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+              <td>${pFirstCell}</td>
               <td class="user-meta">
                 <strong>${escapeHtml(primary.approverName)}</strong>
                 <small>${escapeHtml(formatAdminDisplayRole(primary.role))}${primary.department ? ` &bull; ${escapeHtml(formatAdminDisplayDepartment(primary.department))}` : ''}</small>
@@ -1366,10 +2933,17 @@ function renderSignatureRegistry() {
           if (!isExpanded) return primaryRowHtml;
 
           const archivedRowsHtml = archivedList
-            .map(
-              (arch) => `
-              <tr class="sig-archived-child-row">
-                <td><small>${escapeHtml(arch.timestamp || '-')}</small></td>
+            .map((arch) => {
+              const aIdx = renderedSigHistoryEntries.length;
+              renderedSigHistoryEntries.push(arch);
+              const aKey = getSigHistRowKey(arch);
+              const aSelected = sigHistSelectMode && aKey && selectedSigHistKeys.has(aKey);
+              const aFirstCell = sigHistSelectMode
+                ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${aSelected ? CHECKMARK_MINI_SVG : ''}</span><small>${escapeHtml(arch.timestamp || '-')}</small></div>`
+                : `<small>${escapeHtml(arch.timestamp || '-')}</small>`;
+              return `
+              <tr class="sig-archived-child-row login-history-hold-row${aSelected ? ' is-selected' : ''}" data-sighist-row-index="${aIdx}" title="${sigHistSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+                <td>${aFirstCell}</td>
                 <td class="user-meta">
                   <strong>${escapeHtml(arch.approverName)}</strong>
                   <small>${escapeHtml(formatAdminDisplayRole(arch.role))}${arch.department ? ` &bull; ${escapeHtml(formatAdminDisplayDepartment(arch.department))}` : ''}</small>
@@ -1381,13 +2955,14 @@ function renderSignatureRegistry() {
                 </td>
                 <td><span class="status-badge status-archived">Archived</span></td>
                 <td><small>${escapeHtml(cleanReasonText(arch.reason))}</small></td>
-              </tr>`
-            )
+              </tr>`;
+            })
             .join('');
 
           return primaryRowHtml + archivedRowsHtml;
         })
         .join('');
+      updateSigHistBulkBar();
     }
   }
 }
@@ -1515,13 +3090,6 @@ const selectedLhKeys = new Set();
 let suppressNextLhClick = false;
 const lhBulkBar = document.getElementById('lhBulkBar');
 const reqBulkBar = document.getElementById('reqBulkBar');
-
-const SELECT_ALL_ICON_SVG =
-  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 7 17l-5-5"></path><path d="m22 10-7.5 7.5L13 16"></path></svg>';
-const SELECT_OTHERS_ICON_SVG =
-  '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"></rect><path d="m14 6 2 2 4-4"></path><rect x="13" y="13" width="8" height="8" rx="2"></rect><path d="m4 17 2 2 4-4"></path></svg>';
-const CHECKMARK_MINI_SVG =
-  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
 function getLoginHistoryRowKey(item) {
   if (!item) return '';
@@ -2788,13 +4356,31 @@ function switchAdminView(viewKey) {
     section?.classList.toggle('hidden', key !== resolvedView);
   });
 
+  if (resolvedView !== 'approvals' && pendingSelectMode) {
+    pendingSelectMode = false;
+    selectedPendingKeys.clear();
+  }
+  if (resolvedView !== 'active-users' && managedSelectMode) {
+    managedSelectMode = false;
+    selectedManagedKeys.clear();
+  }
+  if (resolvedView !== 'sig-requests' && sigReqSelectMode) {
+    sigReqSelectMode = false;
+    selectedSigReqKeys.clear();
+  }
   if (resolvedView !== 'requisitions' && reqSelectMode) {
     reqSelectMode = false;
     selectedReqKeys.clear();
   }
-  if (resolvedView !== 'history' && lhSelectMode) {
-    lhSelectMode = false;
-    selectedLhKeys.clear();
+  if (resolvedView !== 'history') {
+    if (lhSelectMode) {
+      lhSelectMode = false;
+      selectedLhKeys.clear();
+    }
+    if (sigHistSelectMode) {
+      sigHistSelectMode = false;
+      selectedSigHistKeys.clear();
+    }
   }
 
   if (resolvedView === 'requisitions') {

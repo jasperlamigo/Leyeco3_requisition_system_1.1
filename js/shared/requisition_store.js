@@ -1297,6 +1297,15 @@
    * ----------------------------------------------------------------------- */
   function parseRfSortKey(req) {
     const raw = String(req?.rf_control_no || '').trim();
+    const seqMatch = raw.match(/^RF-(\d{4})-(\d+)$/i);
+    if (seqMatch) {
+      return {
+        year: Number(seqMatch[1]) || 0,
+        seq: Number(seqMatch[2]) || 0,
+        id: Number(req?.id) || 0,
+        raw,
+      };
+    }
     const match = raw.match(/(\d{4})-(\d+)/);
     return {
       year: match ? Number(match[1]) || 0 : 0,
@@ -1339,8 +1348,79 @@
     return getRequisitions().find((r) => Number(r.id) === Number(id)) || null;
   }
 
+  let lastIssuedNumericId = 0;
+  const SAFE_ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+  function randomCryptoInt(maxExclusive) {
+    const max = Math.max(1, Math.floor(Number(maxExclusive) || 1));
+    try {
+      const cryptoObj = global.crypto || (typeof crypto !== 'undefined' ? crypto : null);
+      if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+        const buf = new Uint32Array(1);
+        cryptoObj.getRandomValues(buf);
+        return buf[0] % max;
+      }
+    } catch (_e) {
+      // Fallback below
+    }
+    return Math.floor(Math.random() * max);
+  }
+
+  function randomUnambiguousCode(length = 4) {
+    let out = '';
+    for (let i = 0; i < length; i += 1) {
+      out += SAFE_ID_ALPHABET[randomCryptoInt(SAFE_ID_ALPHABET.length)];
+    }
+    return out;
+  }
+
+  function hashShortToken(seed, length = 2) {
+    const raw = String(seed || '').trim();
+    if (!raw) return randomUnambiguousCode(length);
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i += 1) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    let out = '';
+    let val = h >>> 0;
+    for (let i = 0; i < length; i += 1) {
+      out += SAFE_ID_ALPHABET[val % SAFE_ID_ALPHABET.length];
+      val = Math.floor(val / SAFE_ID_ALPHABET.length) ^ ((val << 5) >>> 0);
+    }
+    return out;
+  }
+
+  function generateUniqueNumericId(existingList = null) {
+    const existingIds = new Set(
+      (Array.isArray(existingList) ? existingList : [])
+        .map((r) => Number(r?.id))
+        .filter((n) => Number.isFinite(n) && n > 0)
+    );
+    const nowMs = Date.now();
+    let candidate = nowMs * 1000 + randomCryptoInt(1000);
+    while (candidate <= lastIssuedNumericId || existingIds.has(candidate)) {
+      candidate = Math.max(lastIssuedNumericId, nowMs * 1000) + 1 + randomCryptoInt(17);
+    }
+    lastIssuedNumericId = candidate;
+    return candidate;
+  }
+
+  function generateUniqueRequisitionDocId(numericId, ownerSeed = '') {
+    const userTag = hashShortToken(ownerSeed, 4).toLowerCase();
+    const randTag = randomUnambiguousCode(6).toLowerCase();
+    return `req_${numericId}_${userTag}_${randTag}`;
+  }
+
+  function generateUniqueNotifDocId(numericId, ownerSeed = '') {
+    const userTag = hashShortToken(ownerSeed, 3).toLowerCase();
+    const randTag = randomUnambiguousCode(5).toLowerCase();
+    return `notif_${numericId}_${userTag}_${randTag}`;
+  }
+
   function generateUniqueRfControlNo(list, numericId, currentUser) {
-    const now = new Date(numericId);
+    const msStamp = numericId > 100000000000000 ? Math.floor(numericId / 1000) : numericId;
+    const now = new Date(msStamp);
     const year = now.getFullYear();
     const existingSet = new Set(
       (Array.isArray(list) ? list : []).map((r) => String(r?.rf_control_no || '').trim().toUpperCase())
@@ -1359,14 +1439,14 @@
       return candidate;
     }
     // Requestors can only list their own requisitions per Firestore rules (QAP).
-    // Use a date-coded + random 3-digit suffix so concurrent requestors never collide on RF-YYYY-001.
+    // Use date + user hash + high-entropy crypto token (>1B combinations/day) so concurrent requestors never collide.
     const mm = String(now.getMonth() + 1).padStart(2, '0');
     const dd = String(now.getDate()).padStart(2, '0');
-    let suffix = String(numericId % 1000).padStart(3, '0');
-    let candidate = `RF-${year}-${mm}${dd}-${suffix}`;
+    const fbUid = global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || currentUser?.uid || currentUser?.email || '';
+    const userPrefix = hashShortToken(fbUid, 2);
+    let candidate = `RF-${year}-${mm}${dd}-${userPrefix}${randomUnambiguousCode(4)}`;
     while (existingSet.has(candidate.toUpperCase())) {
-      suffix = String(Math.floor(Math.random() * 1000)).padStart(3, '0');
-      candidate = `RF-${year}-${mm}${dd}-${suffix}`;
+      candidate = `RF-${year}-${mm}${dd}-${userPrefix}${randomUnambiguousCode(4)}`;
     }
     return candidate;
   }
@@ -1381,12 +1461,13 @@
     submittedByRole = null,
   }) {
     const list = getRequisitions();
-    const numericId = Date.now();
+    const numericId = generateUniqueNumericId(list);
     const currentUser = getAuthoritativeSessionUser();
     const fbAuthUser = global.LeyecoFirebaseSDK?.getAuthUser?.() || null;
+    const ownerUid = fbAuthUser?.uid || currentUser?.uid || '';
+    const reqId = generateUniqueRequisitionDocId(numericId, ownerUid || fbAuthUser?.email || currentUser?.email || '');
     const rfControlNo = generateUniqueRfControlNo(list, numericId, currentUser);
     const nowText = formatNow();
-    const profiles = getProfiles();
     const cleanItems = (items || []).map((item) => ({
       qty: Number(item.qty || 1),
       unit: (item.unit || '').trim(),
@@ -1399,13 +1480,14 @@
 
     const newReq = {
       id: numericId,
+      reqId,
       rf_control_no: rfControlNo,
       date: formatDateOnly(),
       department,
       requestor: requestorName,
       requestor_email: fbAuthUser?.email || currentUser?.email || '',
       created_by_id: currentUser?.id || null,
-      ownerUid: fbAuthUser?.uid || currentUser?.uid || '',
+      ownerUid,
       submitted_by_role: submittedByRole || null,
       requestor_role: String(requestorRole || submittedByRole || currentUser?.role || '').trim(),
       purpose,
@@ -1543,9 +1625,14 @@
       throw new Error('Please sign in with your verified Firebase account before submitting.');
     }
     const { newReq, list } = buildNewRequisitionRecord(params);
+    // Atomically allocates the next sequential RF-YYYY-001, 002, 003... via Firestore transaction.
     const saved = await sdk.saveRequisition(newReq, 'create');
     if (!saved) {
       throw new Error('Cloud Firestore did not confirm saving your requisition. Please try again.');
+    }
+    if (saved && typeof saved === 'object') {
+      if (saved.rfControlNo) newReq.rf_control_no = saved.rfControlNo;
+      if (saved.reqId) newReq.reqId = saved.reqId;
     }
     return finalizeCreatedRequisition(newReq, list, { skipMainReqSave: true });
   }
@@ -2620,6 +2707,133 @@
     return readJson(STORAGE_KEYS.SIG_HISTORY, defaultSigHistory);
   }
 
+  function removeSigRequestLocally(entry = {}) {
+    const targetId = Number(entry?.id ?? entry?.numericId);
+    const hasNumId = Number.isFinite(targetId) && targetId > 0;
+    const targetReqId = String(entry?.requestId || entry?.docId || '').trim();
+    const list = getChangeRequests();
+    const next = list.filter((cr) => {
+      if (!cr) return false;
+      if (hasNumId && Number(cr.id) === targetId) return false;
+      if (targetReqId && String(cr.requestId || '').trim() === targetReqId) return false;
+      return true;
+    });
+    if (next.length !== list.length) {
+      writeJson(STORAGE_KEYS.CHANGE_REQUESTS, next);
+      if (hasNumId) dismissNotificationsLocallyByRef(String(targetId), ['signature change']);
+      notifyStoreListeners(STORAGE_KEYS.CHANGE_REQUESTS);
+    }
+    return true;
+  }
+
+  function removeSigRequestsLocallyBatch(entries = []) {
+    const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    if (!list.length) return false;
+    list.forEach((entry) => removeSigRequestLocally(entry));
+    return true;
+  }
+
+  function removeSigHistoryLocally(entry = {}) {
+    const targetId = Number(entry?.id ?? entry?.numericId);
+    const hasNumId = Number.isFinite(targetId) && targetId > 0;
+    const targetHistId = String(entry?.historyId || entry?.docId || '').trim();
+    const targetSigUrl = String(entry?.signatureDataUrl || '').trim();
+    const targetUid = String(entry?.ownerUid || entry?.uid || '').trim();
+    const targetEmail = String(entry?.ownerEmail || entry?.email || '').trim().toLowerCase();
+    const targetNameLower = String(entry?.approverName || entry?.fullName || '').trim().toLowerCase();
+    const targetRoleKey = String(entry?.roleKey || entry?.role || '').trim();
+    const clearActive = Boolean(entry?.clearActiveSignature || entry?.status === 'Active');
+
+    const history = getSigHistory();
+    const nextHistory = history.filter((h) => {
+      if (!h) return false;
+      if (hasNumId && Number(h.id) === targetId) return false;
+      if (targetHistId && String(h.historyId || '').trim() === targetHistId) return false;
+      if (targetSigUrl && String(h.signatureDataUrl || '').trim() === targetSigUrl) {
+        const hUid = String(h.ownerUid || '').trim();
+        const hEm = String(h.ownerEmail || h.email || '').trim().toLowerCase();
+        const hNm = String(h.approverName || '').trim().toLowerCase();
+        if (
+          (targetUid && hUid === targetUid) ||
+          (targetEmail && hEm === targetEmail) ||
+          (targetNameLower && hNm === targetNameLower)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    if (nextHistory.length !== history.length) {
+      writeJson(STORAGE_KEYS.SIG_HISTORY, nextHistory);
+    }
+
+    if (clearActive) {
+      const userMap = getUserSignatures();
+      let userMapChanged = false;
+      Object.keys(userMap).forEach((k) => {
+        const rec = userMap[k];
+        if (!rec) return;
+        const kLower = String(k || '').trim().toLowerCase();
+        const rUid = String(rec.uid || '').trim();
+        const rEm = String(rec.email || '').trim().toLowerCase();
+        const rNm = String(rec.fullName || '').trim().toLowerCase();
+        const rUrl = String(rec.specimenSignature || '').trim();
+        const ownerMatches =
+          (targetUid && rUid === targetUid) ||
+          (targetEmail && (kLower === targetEmail || rEm === targetEmail)) ||
+          (targetNameLower && rNm === targetNameLower);
+        if (ownerMatches && (!targetSigUrl || rUrl === targetSigUrl)) {
+          delete userMap[k];
+          userMapChanged = true;
+        }
+      });
+      if (userMapChanged) {
+        saveUserSignatures(userMap);
+      }
+
+      const profiles = getProfiles();
+      let profChanged = false;
+      Object.keys(profiles).forEach((pKey) => {
+        const p = profiles[pKey];
+        if (!p) return;
+        const pEm = String(p.email || '').trim().toLowerCase();
+        const pNm = String(p.fullName || '').trim().toLowerCase();
+        const pUrl = String(p.specimenSignature || '').trim();
+        const roleMatch = Boolean(targetRoleKey && String(pKey).toLowerCase() === targetRoleKey.toLowerCase());
+        const ownerMatches =
+          (targetEmail && pEm === targetEmail) ||
+          (targetNameLower && pNm === targetNameLower) ||
+          roleMatch;
+        if (ownerMatches && ((targetSigUrl && pUrl === targetSigUrl) || (!targetSigUrl && pUrl))) {
+          profiles[pKey] = Object.assign({}, p, {
+            specimenSignature: null,
+            registeredAt: null,
+            simulateFirstLogin: false,
+          });
+          profChanged = true;
+        }
+      });
+      if (profChanged) {
+        writeJson(STORAGE_KEYS.USERS_SIGNATURES, profiles);
+      }
+    }
+
+    notifyStoreListeners(STORAGE_KEYS.SIG_HISTORY);
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:signature-updated'));
+    } catch (_e) {
+      // ignore
+    }
+    return true;
+  }
+
+  function removeSigHistoryLocallyBatch(entries = []) {
+    const list = Array.isArray(entries) ? entries.filter(Boolean) : [];
+    if (!list.length) return false;
+    list.forEach((entry) => removeSigHistoryLocally(entry));
+    return true;
+  }
+
   /* --------------------------------------------------------------------------
    * Notifications (`leyeco_notifications_v1`)
    * ----------------------------------------------------------------------- */
@@ -2664,8 +2878,8 @@
 
   let notifSeqCounter = 0;
   function nextMonotonicNotifId() {
-    const now = Date.now();
-    notifSeqCounter = now > notifSeqCounter ? now : notifSeqCounter + 1;
+    const nowBase = Date.now() * 1000 + randomCryptoInt(1000);
+    notifSeqCounter = nowBase > notifSeqCounter ? nowBase : notifSeqCounter + 1 + randomCryptoInt(7);
     return notifSeqCounter;
   }
 
@@ -2683,10 +2897,13 @@
     { targetRole = 'All', targetUid = '', targetEmail = '', title, message, type = 'info', ref = '' },
     options = {}
   ) {
-    ensureScopedNotificationCache();
+    const owner = ensureScopedNotificationCache();
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+    const id = nextMonotonicNotifId();
+    const notifId = generateUniqueNotifDocId(id, targetUid || owner?.uid || targetEmail || owner?.email || '');
     const entry = {
-      id: nextMonotonicNotifId(),
+      id,
+      notifId,
       targetRole,
       targetUid: String(targetUid || ''),
       targetEmail: String(targetEmail || '').trim().toLowerCase(),
@@ -2854,12 +3071,12 @@
 
   function markNotificationRead(id) {
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
-    const hit = list.find((n) => Number(n.id) === Number(id));
+    const hit = list.find((n) => Number(n.id) === Number(id) || (n.notifId && String(n.notifId) === String(id)));
     if (hit) {
       hit.read = true;
       if (!hit.readAt) hit.readAt = formatNow();
       writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
-      pushCloud((sdk) => sdk.markNotificationRead(Number(id), hit.readAt));
+      pushCloud((sdk) => sdk.markNotificationRead(hit.notifId || Number(id), hit.readAt));
     }
     return list;
   }
@@ -2867,44 +3084,49 @@
   function markAllNotificationsRead(roleFilter = null) {
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
     const nowText = formatNow();
-    const updatedIds = [];
+    const updatedKeys = [];
     list.forEach((n) => {
       if (matchesRoleFilter(n, roleFilter) && !n.read) {
         n.read = true;
         n.readAt = nowText;
-        updatedIds.push(Number(n.id));
+        updatedKeys.push(n.notifId || Number(n.id));
       }
     });
     writeJson(STORAGE_KEYS.NOTIFICATIONS, list);
-    if (updatedIds.length) {
-      pushCloud((sdk) => Promise.all(updatedIds.map((nid) => sdk.markNotificationRead(nid, nowText))));
+    if (updatedKeys.length) {
+      pushCloud((sdk) => Promise.all(updatedKeys.map((nid) => sdk.markNotificationRead(nid, nowText))));
     }
     return list;
   }
 
   function clearReadNotifications(roleFilter = null) {
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
-    const removedIds = [];
+    const removedKeys = [];
     const filtered = list.filter((n) => {
       if (!n.read) return true;
       const shouldRemove = matchesRoleFilter(n, roleFilter);
-      if (shouldRemove) removedIds.push(Number(n.id));
+      if (shouldRemove) removedKeys.push(n.notifId || Number(n.id));
       return !shouldRemove;
     });
     writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
-    if (removedIds.length) {
-      pushCloud((sdk) => Promise.all(removedIds.map((nid) => sdk.deleteNotification(nid))));
+    if (removedKeys.length) {
+      pushCloud((sdk) => Promise.all(removedKeys.map((nid) => sdk.deleteNotification(nid))));
     }
     return filtered;
   }
 
   function deleteNotificationById(notifId) {
     const idNum = Number(notifId);
-    if (!Number.isFinite(idNum)) return [];
+    const idStr = String(notifId || '').trim();
+    if (!Number.isFinite(idNum) && !idStr) return [];
     const list = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
-    const filtered = list.filter((n) => Number(n.id) !== idNum);
+    const hit = list.find((n) => (Number.isFinite(idNum) && Number(n.id) === idNum) || (idStr && String(n.notifId || '') === idStr));
+    const cloudKey = hit?.notifId || (Number.isFinite(idNum) ? idNum : idStr);
+    const filtered = list.filter((n) => n !== hit);
     writeJson(STORAGE_KEYS.NOTIFICATIONS, filtered);
-    pushCloud((sdk) => sdk.deleteNotification(idNum));
+    if (cloudKey) {
+      pushCloud((sdk) => sdk.deleteNotification(cloudKey));
+    }
     return filtered;
   }
 
@@ -6408,8 +6630,12 @@
     getChangeRequests,
     submitChangeRequest,
     reviewChangeRequest,
+    removeSigRequestLocally,
+    removeSigRequestsLocallyBatch,
     getSigHistory,
     getSignatureHistory: getSigHistory,
+    removeSigHistoryLocally,
+    removeSigHistoryLocallyBatch,
     getNotifications,
     addNotification,
     isServerHydrated: () => Boolean(serverHydrated),

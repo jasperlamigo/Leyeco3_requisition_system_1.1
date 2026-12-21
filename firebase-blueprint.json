@@ -1265,6 +1265,63 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SystemCounter": {
+      "title": "SystemCounter",
+      "description": "PII-free atomic yearly sequential counter for FM-PUR-05 RF Control Numbers (RF-YYYY-001, 002, 003...).",
+      "type": "object",
+      "properties": {
+        "counterId": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^rf_[0-9]{4}$",
+          "description": "Yearly counter document ID (e.g., rf_2026)."
+        },
+        "year": {
+          "type": "number",
+          "description": "Calendar year represented by this counter."
+        },
+        "lastSeq": {
+          "type": "number",
+          "description": "Last issued sequential integer RF number for the year."
+        },
+        "lastReqId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Requisition document ID atomically bound to this increment, or 'seed' when initialized by Admin/Approver."
+        },
+        "lastRfControlNo": {
+          "type": "string",
+          "minLength": 11,
+          "maxLength": 40,
+          "pattern": "^RF-[0-9]{4}-[0-9]{3,}$",
+          "description": "Formatted RF Control Number matching lastSeq (e.g., RF-2026-001)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the staff member who incremented or seeded the counter."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last counter increment."
+        }
+      },
+      "required": [
+        "counterId",
+        "year",
+        "lastSeq",
+        "lastReqId",
+        "lastRfControlNo",
+        "updatedByUid",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1279,6 +1336,10 @@
     "/system_meta/{docId}": {
       "schema": { "$ref": "#/entities/AdminStatusMeta" },
       "description": "PII-free public single-doc status flag (system_meta/admin_status) checked prior to registration."
+    },
+    "/system_counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SystemCounter" },
+      "description": "PII-free atomic sequential RF Control Number counters per year (e.g., system_counters/rf_2026)."
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserAccount" },

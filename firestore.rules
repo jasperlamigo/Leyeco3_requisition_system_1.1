@@ -173,6 +173,34 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidRfCounterId(counterId) {
+      return counterId is string && counterId.size() == 7 && counterId.matches('^rf_[0-9]{4}$');
+    }
+
+    function isValidSystemCounter(data, counterId) {
+      return data.keys().hasAll([
+          'counterId', 'year', 'lastSeq', 'lastReqId', 'lastRfControlNo', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'counterId', 'year', 'lastSeq', 'lastReqId', 'lastRfControlNo', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.counterId is string && data.counterId == counterId && isValidRfCounterId(data.counterId) &&
+        data.year is int && data.year >= 2024 && data.year <= 2100 &&
+        data.counterId == 'rf_' + string(data.year) &&
+        data.lastSeq is int && data.lastSeq >= 1 && data.lastSeq <= 999999 &&
+        data.lastReqId is string && isValidId(data.lastReqId) &&
+        data.lastRfControlNo is string && data.lastRfControlNo.size() >= 11 && data.lastRfControlNo.size() <= 40 &&
+        data.lastRfControlNo.matches('^RF-[0-9]{4}-[0-9]{3,}$') &&
+        data.lastRfControlNo.split('-')[1] == string(data.year) &&
+        (
+          (data.lastSeq < 10 && data.lastRfControlNo == 'RF-' + string(data.year) + '-00' + string(data.lastSeq)) ||
+          (data.lastSeq >= 10 && data.lastSeq < 100 && data.lastRfControlNo == 'RF-' + string(data.year) + '-0' + string(data.lastSeq)) ||
+          (data.lastSeq >= 100 && data.lastRfControlNo == 'RF-' + string(data.year) + '-' + string(data.lastSeq))
+        ) &&
+        data.updatedByUid is string && isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
     function isFirstAdminBootstrapLockFree() {
       return !exists(/databases/$(database)/documents/system/admin_bootstrap) &&
         !(
@@ -799,6 +827,59 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // 1c. Atomic Sequential Requisition RF Counters (PII-free; strict +1 per requisition)
+    match /system_counters/{counterId} {
+      allow get: if isVerifiedUser() && isValidRfCounterId(counterId) && isActiveStaff();
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidRfCounterId(counterId) &&
+        isValidSystemCounter(incoming(), counterId) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isActiveStaff() &&
+        (
+          (
+            incoming().lastReqId == 'seed' &&
+            (isAdmin() || isApproverStaff()) &&
+            incoming().lastSeq >= 1
+          ) ||
+          (
+            incoming().lastReqId != 'seed' &&
+            (
+              incoming().lastSeq == 1 ||
+              ((isAdmin() || isApproverStaff()) && incoming().lastSeq >= 1)
+            ) &&
+            existsAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)) &&
+            getAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)).data.ownerUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)).data.rfControlNo == incoming().lastRfControlNo
+          )
+        );
+      allow update: if isVerifiedUser() && isValidRfCounterId(counterId) &&
+        isValidSystemCounter(incoming(), counterId) &&
+        incoming().counterId == existing().counterId &&
+        incoming().year == existing().year &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastSeq', 'lastReqId', 'lastRfControlNo', 'updatedByUid', 'updatedAt'
+        ]) &&
+        isActiveStaff() &&
+        (
+          (
+            incoming().lastSeq == existing().lastSeq + 1 &&
+            incoming().lastReqId != 'seed' &&
+            existsAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)) &&
+            getAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)).data.ownerUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/requisitions/$(incoming().lastReqId)).data.rfControlNo == incoming().lastRfControlNo
+          ) ||
+          (
+            isAdmin() &&
+            incoming().lastReqId == 'seed' &&
+            incoming().lastSeq > existing().lastSeq
+          )
+        );
+      allow delete: if false;
+    }
+
     // 2. Staff Users (Strict PII Isolation)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -925,7 +1006,11 @@ service cloud.firestore {
             isActiveStaff() &&
             incoming().ownerUid == request.auth.uid &&
             incoming().status == 'Pending Approval' &&
-            incoming().currentStage == 'Department Head'
+            incoming().currentStage == 'Department Head' &&
+            incoming().rfControlNo.matches('^RF-[0-9]{4}-[0-9]{3,}$') &&
+            existsAfter(/databases/$(database)/documents/system_counters/$('rf_' + incoming().rfControlNo.split('-')[1])) &&
+            getAfter(/databases/$(database)/documents/system_counters/$('rf_' + incoming().rfControlNo.split('-')[1])).data.lastReqId == reqId &&
+            getAfter(/databases/$(database)/documents/system_counters/$('rf_' + incoming().rfControlNo.split('-')[1])).data.lastRfControlNo == incoming().rfControlNo
           )
         );
       allow update: if isVerifiedUser() && isValidId(reqId) &&
