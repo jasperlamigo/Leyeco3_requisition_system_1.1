@@ -59,12 +59,14 @@ for (const dir of staticDirs) {
 
 app.get('/manifest.webmanifest', (_req, res) => {
   res.type('application/manifest+json');
+  res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, 'manifest.webmanifest'));
 });
 
 app.get('/sw.js', (_req, res) => {
   res.type('application/javascript');
   res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Service-Worker-Allowed', '/');
   res.sendFile(path.join(__dirname, 'sw.js'));
 });
 
@@ -91,6 +93,44 @@ app.get('/firebase-applet-config.json', (_req, res) => {
 
 app.get(['/', '/index.html'], (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
+});
+
+app.get('/api/media/yt-meta', async (req, res) => {
+  const rawVideoId = String(req.query.v || '').trim();
+  const rawListId = String(req.query.list || '').trim();
+  const videoId = /^[A-Za-z0-9_-]{6,20}$/.test(rawVideoId) ? rawVideoId : '';
+  const listId = /^[A-Za-z0-9_-]{6,64}$/.test(rawListId) ? rawListId : '';
+
+  if (!videoId && !listId) {
+    return res.status(400).json({ ok: false, error: 'Invalid YouTube ID' });
+  }
+
+  const canonicalUrl = videoId
+    ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`
+    : `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`;
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`;
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4500);
+    const resp = await fetch(oembedUrl, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    clearTimeout(timeout);
+    if (!resp.ok) {
+      return res.json({ ok: false, title: '', author: '' });
+    }
+    const data = await resp.json();
+    return res.json({
+      ok: true,
+      title: String(data?.title || '').trim(),
+      author: String(data?.author_name || '').trim(),
+    });
+  } catch {
+    return res.json({ ok: false, title: '', author: '' });
+  }
 });
 
 // ---------------------------------------------------------------------------

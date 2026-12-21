@@ -102,7 +102,8 @@
         <ol id="leyecoPwaGuideSteps" class="leyeco-pwa-guide-steps"></ol>
 
         <div class="leyeco-pwa-guide-actions">
-          <button type="button" id="leyecoPwaCopyLinkBtn" class="ghost-3d-btn">Copy App Link</button>
+          <button type="button" id="leyecoPwaShareBtn" class="ghost-3d-btn hidden">Share</button>
+          <button type="button" id="leyecoPwaCopyLinkBtn" class="ghost-3d-btn">Copy Link</button>
           <button type="button" id="leyecoPwaDoneBtn" class="primary-3d-btn">Got it</button>
         </div>
       </div>
@@ -115,6 +116,25 @@
     });
     modal.querySelector('#leyecoPwaGuideCloseBtn')?.addEventListener('click', closeModal);
     modal.querySelector('#leyecoPwaDoneBtn')?.addEventListener('click', closeModal);
+
+    const shareBtn = modal.querySelector('#leyecoPwaShareBtn');
+    if (shareBtn && typeof global.navigator.share === 'function') {
+      shareBtn.classList.remove('hidden');
+      shareBtn.addEventListener('click', async () => {
+        const appUrl = `${global.location.origin}/`;
+        try {
+          await global.navigator.share({
+            title: 'LEYECO III Requisition System',
+            text: 'Open or install the LEYECO III Requisition System on your phone.',
+            url: appUrl,
+          });
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            notifyTop('Share Unavailable', 'Use Copy Link to send the app link.', true);
+          }
+        }
+      });
+    }
 
     modal.querySelector('#leyecoPwaCopyLinkBtn')?.addEventListener('click', async () => {
       const appUrl = `${global.location.origin}/`;
@@ -129,11 +149,18 @@
     return modal;
   }
 
+  function detectIOSNonSafariBrowser() {
+    if (!detectIOS() || detectInAppBrowser()) return false;
+    const ua = String(global.navigator.userAgent || '');
+    return /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo/i.test(ua);
+  }
+
   function openGuideModal() {
     const modal = ensureInstallGuideModal();
     const stepsEl = modal.querySelector('#leyecoPwaGuideSteps');
     const isIOS = detectIOS();
     const inApp = detectInAppBrowser();
+    const iosOtherBrowser = detectIOSNonSafariBrowser();
 
     if (stepsEl) {
       if (inApp) {
@@ -148,11 +175,17 @@
             <li>Tap <strong>Open in Chrome</strong> (or external browser).</li>
             <li>Tap <strong>Install App</strong> or Chrome menu <strong>⋮ → Install app / Add to Home screen</strong>.</li>
           `;
+      } else if (iosOtherBrowser) {
+        stepsEl.innerHTML = `
+          <li>Tap <strong>Share (↑)</strong> in this browser or tap <strong>Copy Link</strong> below.</li>
+          <li>Open the link in <strong>Safari</strong> (Apple requires Safari for Home Screen Web Apps).</li>
+          <li>In Safari, tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
+        `;
       } else if (isIOS) {
         stepsEl.innerHTML = `
           <li>Tap the <strong>Share (↑)</strong> button in Safari's toolbar.</li>
           <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-          <li>Tap <strong>Add</strong> — LEYECO III will appear on your Home Screen like Messenger.</li>
+          <li>Tap <strong>Add</strong> — LEYECO III will appear on your Home Screen like a native app.</li>
         `;
       } else {
         stepsEl.innerHTML = `
@@ -259,8 +292,16 @@
     document.body.appendChild(banner);
   }
 
+  function isCreateAccountView() {
+    if (document.body?.classList.contains('auth-register-view')) return true;
+    if (document.getElementById('authDualCard')?.classList.contains('mobile-show-register')) return true;
+    const p = String(global.location.pathname || '').toLowerCase();
+    return p.endsWith('/create_acc.html');
+  }
+
   function showInstallPopup(force = false) {
     if (detectStandalone()) return;
+    if (!force && isCreateAccountView()) return;
     if (!force && isDismissedThisSession()) return;
 
     // On iOS Safari (where beforeinstallprompt is unsupported), show the dedicated non-intrusive bottom banner
@@ -360,9 +401,25 @@
     }
   }
 
+  function syncInstallTriggers() {
+    const installed = detectStandalone();
+    document.querySelectorAll('[data-pwa-install-btn]').forEach((el) => {
+      el.classList.toggle('hidden', installed);
+      if (!el.__leyecoPwaBound) {
+        el.__leyecoPwaBound = true;
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          promptInstall();
+        });
+      }
+    });
+  }
+
   function initPWA() {
     registerServiceWorker();
     syncOfflineIndicator(false);
+    syncInstallTriggers();
 
     if (detectStandalone()) return;
 
@@ -378,6 +435,7 @@
   global.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
+    syncInstallTriggers();
     if (!detectStandalone()) {
       clearTimeout(popupTimer);
       const existingCard = document.getElementById('leyecoInstallHeadsUp');
@@ -396,6 +454,7 @@
     deferredPrompt = null;
     removeInstallPopup();
     removeIosBanner();
+    syncInstallTriggers();
     notifyTop('LEYECO III Installed', 'App added to your device! Open it anytime from your Home Screen.');
   });
 
@@ -414,6 +473,7 @@
     isIOS: detectIOS,
     isIOSSafari: detectIOSSafari,
     isInAppBrowser: detectInAppBrowser,
+    syncInstallTriggers,
     promptInstall,
     showInstallPopup,
     showIosInstallBanner,

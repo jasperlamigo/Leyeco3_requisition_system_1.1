@@ -704,8 +704,13 @@
     filterNode: null,
     noiseBuffer: null,
     gestureBound: false,
-    customTracks: [], // [{ id, category, name, blob, url, addedAt }]
+    customTracks: [], // [{ id, category, name, sourceKind, sourceType, blob, url, externalUrl, ytVideoId, ytPlaylistId, addedAt }]
     audioEl: null,
+    ytPlayer: null,
+    ytReady: false,
+    ytApiPromise: null,
+    ytPendingTrack: null,
+    ytActiveTrackId: null,
     loadedCustomId: null,
     idbLoaded: false,
     shuffleHistory: [],
@@ -749,17 +754,27 @@
           if (t.url) URL.revokeObjectURL(t.url);
         });
         bgmState.customTracks = records
-          .filter((r) => r && r.id && r.blob)
+          .filter((r) => r && r.id && (r.blob || r.externalUrl || r.ytVideoId || r.ytPlaylistId))
           .sort((a, b) => Number(a.addedAt || 0) - Number(b.addedAt || 0))
-          .map((r) => ({
-            id: String(r.id),
-            category: r.category === 'christmas' ? 'christmas' : 'normal',
-            name: String(r.name || 'Custom Music'),
-            sourceKind: r.sourceKind === 'video' ? 'video' : 'audio',
-            blob: r.blob,
-            url: URL.createObjectURL(r.blob),
-            addedAt: Number(r.addedAt || Date.now()),
-          }));
+          .map((r) => {
+            const sourceKind = r.sourceKind === 'video' ? 'video' : 'audio';
+            const sourceType =
+              r.sourceType ||
+              (r.ytVideoId || r.ytPlaylistId ? 'youtube' : r.externalUrl ? 'stream' : 'file');
+            return {
+              id: String(r.id),
+              category: r.category === 'video' || sourceKind === 'video' ? 'video' : 'music',
+              name: String(r.name || 'Custom Music'),
+              sourceKind,
+              sourceType,
+              blob: r.blob || null,
+              url: r.blob ? URL.createObjectURL(r.blob) : String(r.externalUrl || ''),
+              externalUrl: String(r.externalUrl || ''),
+              ytVideoId: String(r.ytVideoId || ''),
+              ytPlaylistId: String(r.ytPlaylistId || ''),
+              addedAt: Number(r.addedAt || Date.now()),
+            };
+          });
         bgmState.idbLoaded = true;
         renderBgmTrackList();
         syncBgmPopoverUI();
@@ -894,6 +909,19 @@
     const vol01 = Math.min(1, Math.max(0, Number(targetVol) || 0));
     if (bgmState.audioEl) {
       bgmState.audioEl.volume = vol01;
+    }
+    if (bgmState.ytPlayer && bgmState.ytReady) {
+      try {
+        const pct = Math.round(vol01 * 100);
+        if (pct <= 0) {
+          bgmState.ytPlayer.mute?.();
+        } else {
+          bgmState.ytPlayer.unMute?.();
+          bgmState.ytPlayer.setVolume?.(pct);
+        }
+      } catch (e) {
+        // ignore YouTube volume sync error
+      }
     }
     if (!bgmState.masterGain || !sharedAudioCtx) return;
     const now = sharedAudioCtx.currentTime;
@@ -1142,9 +1170,227 @@
     }
   }
 
+  function stopYoutubeOnly() {
+    bgmState.ytPendingTrack = null;
+    if (bgmState.ytPlayer && bgmState.ytReady) {
+      try {
+        bgmState.ytPlayer.pauseVideo?.();
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  function ensureYtApiLoaded() {
+    if (global.YT && typeof global.YT.Player === 'function') {
+      return Promise.resolve(global.YT);
+    }
+    if (bgmState.ytApiPromise) {
+      return bgmState.ytApiPromise;
+    }
+    bgmState.ytApiPromise = new Promise((resolve, reject) => {
+      const prevReady = global.onYouTubeIframeAPIReady;
+      const timer = setTimeout(() => {
+        reject(new Error('YouTube player timed out'));
+      }, 12000);
+
+      global.onYouTubeIframeAPIReady = () => {
+        clearTimeout(timer);
+        if (typeof prevReady === 'function') {
+          try {
+            prevReady();
+          } catch (e) {
+            // ignore
+          }
+        }
+        resolve(global.YT);
+      };
+
+      if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+        const s = document.createElement('script');
+        s.src = 'https://www.youtube.com/iframe_api';
+        s.async = true;
+        s.onerror = () => {
+          clearTimeout(timer);
+          bgmState.ytApiPromise = null;
+          reject(new Error('Unable to load YouTube player'));
+        };
+        document.head.appendChild(s);
+      }
+    });
+    return bgmState.ytApiPromise;
+  }
+
+  function applyYtVolumeNow(player) {
+    if (!player) return;
+    const pct = Math.round(Math.min(1, Math.max(0, Number(bgmState.prefs.volume) || 0)) * 100);
+    try {
+      if (pct <= 0) {
+        player.mute?.();
+      } else {
+        player.unMute?.();
+        player.setVolume?.(pct);
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  function playYoutubeTrack(track) {
+    if (!track || (!track.ytVideoId && !track.ytPlaylistId)) return;
+    bgmState.ytPendingTrack = track;
+
+    const loadOnPlayer = (player) => {
+      applyYtVolumeNow(player);
+      if (bgmState.ytActiveTrackId === track.id) {
+        try {
+          player.playVideo?.();
+          bgmState.isPlaying = true;
+          bgmState.waitingForGesture = false;
+          syncBgmPopoverUI();
+          return;
+        } catch (e) {
+          // fallback to load
+        }
+      }
+      bgmState.ytActiveTrackId = track.id;
+      try {
+        if (track.ytVideoId) {
+          player.loadVideoById({ videoId: track.ytVideoId });
+        } else if (track.ytPlaylistId) {
+          player.loadPlaylist({ list: track.ytPlaylistId, listType: 'playlist', index: 0 });
+        }
+        bgmState.isPlaying = true;
+        bgmState.waitingForGesture = false;
+        syncBgmPopoverUI();
+      } catch (e) {
+        bgmState.isPlaying = false;
+        bgmState.waitingForGesture = true;
+        bindBgmAutoResumeGesture();
+        syncBgmPopoverUI();
+      }
+    };
+
+    if (bgmState.ytPlayer && bgmState.ytReady) {
+      loadOnPlayer(bgmState.ytPlayer);
+      return;
+    }
+
+    let host = document.getElementById('leyecoYtPlayerHost');
+    if (!host && document.body) {
+      host = document.createElement('div');
+      host.id = 'leyecoYtPlayerHost';
+      host.setAttribute('aria-hidden', 'true');
+      host.style.cssText =
+        'position:fixed;bottom:6px;right:6px;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:1;overflow:hidden;';
+      const inner = document.createElement('div');
+      inner.id = 'leyecoYtPlayerFrame';
+      host.appendChild(inner);
+      document.body.appendChild(host);
+    }
+
+    ensureYtApiLoaded()
+      .then((YT) => {
+        if (!bgmState.prefs.enabled) return;
+        const pending = bgmState.ytPendingTrack || track;
+        if (bgmState.ytPlayer && bgmState.ytReady) {
+          loadOnPlayer(bgmState.ytPlayer);
+          return;
+        }
+        const playerVars = {
+          autoplay: 1,
+          controls: 0,
+          playsinline: 1,
+          rel: 0,
+          modestbranding: 1,
+          enablejsapi: 1,
+          origin: global.location.origin,
+        };
+        if (!pending.ytVideoId && pending.ytPlaylistId) {
+          playerVars.listType = 'playlist';
+          playerVars.list = pending.ytPlaylistId;
+        }
+        bgmState.ytActiveTrackId = pending.id;
+        bgmState.ytPlayer = new YT.Player('leyecoYtPlayerFrame', {
+          height: '2',
+          width: '2',
+          host: 'https://www.youtube-nocookie.com',
+          videoId: pending.ytVideoId || undefined,
+          playerVars,
+          events: {
+            onReady: (ev) => {
+              bgmState.ytReady = true;
+              applyYtVolumeNow(ev.target);
+              if (bgmState.prefs.enabled) {
+                try {
+                  ev.target.playVideo();
+                  bgmState.isPlaying = true;
+                  bgmState.waitingForGesture = false;
+                  syncBgmPopoverUI();
+                } catch (e) {
+                  bgmState.waitingForGesture = true;
+                  bindBgmAutoResumeGesture();
+                  syncBgmPopoverUI();
+                }
+              }
+            },
+            onStateChange: (ev) => {
+              const YTState = global.YT?.PlayerState;
+              if (!YTState) return;
+              if (ev.data === YTState.PLAYING) {
+                bgmState.isPlaying = true;
+                bgmState.waitingForGesture = false;
+                applyYtVolumeNow(ev.target);
+                syncBgmPopoverUI();
+              } else if (ev.data === YTState.PAUSED) {
+                if (bgmState.isPlaying && !bgmState.prefs.enabled) {
+                  bgmState.isPlaying = false;
+                  syncBgmPopoverUI();
+                }
+              } else if (ev.data === YTState.ENDED) {
+                if (!bgmState.prefs.enabled) return;
+                const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
+                const list = getPlaylistForCategory(cat);
+                if (bgmState.prefs.loopMode === 'one' || list.length <= 1) {
+                  ev.target.seekTo?.(0, true);
+                  ev.target.playVideo?.();
+                } else {
+                  stepBgmTrack(1);
+                }
+              }
+            },
+            onError: () => {
+              bgmState.isPlaying = false;
+              syncBgmPopoverUI();
+              showHeadsUpNotification({
+                title: 'YouTube Track Restricted',
+                message: 'This YouTube link blocks embedded playback. Try another song link.',
+                type: 'error',
+                playSound: false,
+                notifyDevice: false,
+              });
+            },
+          },
+        });
+      })
+      .catch(() => {
+        bgmState.isPlaying = false;
+        bgmState.waitingForGesture = false;
+        syncBgmPopoverUI();
+        showHeadsUpNotification({
+          title: 'YouTube Unavailable',
+          message: 'Could not connect to YouTube player right now. Check your internet connection.',
+          type: 'error',
+          playSound: false,
+          notifyDevice: false,
+        });
+      });
+  }
+
   function stopBgmPlayback(keepEnabledPref = false) {
     stopSynthOnly();
     stopCustomAudioOnly();
+    stopYoutubeOnly();
     bgmState.isPlaying = false;
     bgmState.waitingForGesture = false;
     if (!keepEnabledPref) {
@@ -1167,8 +1413,16 @@
     bgmState.prefs.enabled = true;
     saveBgmPrefs(bgmState.prefs);
 
+    if (!selected.isBuiltin && selected.sourceType === 'youtube') {
+      stopSynthOnly();
+      stopCustomAudioOnly();
+      playYoutubeTrack(selected);
+      return;
+    }
+
     if (!selected.isBuiltin && selected.url) {
       stopSynthOnly();
+      stopYoutubeOnly();
       const audio = ensureBgmAudioEl();
       if (bgmState.loadedCustomId !== selected.id || audio.src !== selected.url) {
         audio.src = selected.url;
@@ -1197,6 +1451,7 @@
     }
 
     stopCustomAudioOnly();
+    stopYoutubeOnly();
     const ctx = ensureBgmAudioGraph();
     if (!ctx) return;
 
@@ -1272,7 +1527,10 @@
     if (!list.length) return;
     const current = getSelectedTrackForCategory(cat);
     if (list.length === 1) {
-      if (bgmState.audioEl && !list[0].isBuiltin) {
+      if (list[0].sourceType === 'youtube' && bgmState.ytPlayer && bgmState.ytReady) {
+        bgmState.ytPlayer.seekTo?.(0, true);
+        if (bgmState.prefs.enabled) bgmState.ytPlayer.playVideo?.();
+      } else if (bgmState.audioEl && !list[0].isBuiltin) {
         bgmState.audioEl.currentTime = 0;
         if (bgmState.prefs.enabled) bgmState.audioEl.play().catch(() => {});
       }
@@ -1557,15 +1815,289 @@
     inputEl.click();
   }
 
+  function parseMusicLinkInput(rawInput) {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return null;
+
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      return null;
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const isYoutubeHost =
+      host === 'youtu.be' ||
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com');
+
+    if (isYoutubeHost) {
+      let videoId = '';
+      let playlistId = String(parsedUrl.searchParams.get('list') || '').trim();
+
+      if (host === 'youtu.be') {
+        videoId = parsedUrl.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      } else {
+        const vParam = String(parsedUrl.searchParams.get('v') || '').trim();
+        if (vParam) {
+          videoId = vParam;
+        } else {
+          const parts = parsedUrl.pathname.replace(/^\/+/, '').split('/');
+          if (['shorts', 'live', 'embed', 'v'].includes(parts[0]) && parts[1]) {
+            videoId = parts[1];
+          }
+        }
+      }
+
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) videoId = '';
+      if (!/^[A-Za-z0-9_-]{6,64}$/.test(playlistId)) playlistId = '';
+
+      if (videoId || playlistId) {
+        return {
+          sourceType: 'youtube',
+          externalUrl: trimmed,
+          ytVideoId: videoId,
+          ytPlaylistId: playlistId,
+        };
+      }
+      return null;
+    }
+
+    return {
+      sourceType: 'stream',
+      externalUrl: trimmed,
+      ytVideoId: '',
+      ytPlaylistId: '',
+    };
+  }
+
+  async function fetchYoutubeTrackTitle(videoId, playlistId) {
+    if (!videoId && !playlistId) return '';
+    try {
+      const params = new URLSearchParams();
+      if (videoId) params.set('v', videoId);
+      if (playlistId) params.set('list', playlistId);
+      const resp = await fetch(`/api/media/yt-meta?${params.toString()}`);
+      if (!resp.ok) return '';
+      const data = await resp.json();
+      if (data && data.title) {
+        return data.author ? `${data.title} — ${data.author}` : data.title;
+      }
+    } catch {
+      // ignore metadata lookup failure
+    }
+    return '';
+  }
+
+  function ensureBgmLinkModal() {
+    let modal = document.getElementById('bgmLinkModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'bgmLinkModal';
+    modal.className = 'global-settings-backdrop hidden no-print';
+    modal.innerHTML = `
+      <div class="global-settings-dialog bgm-link-dialog" role="dialog" aria-modal="true" aria-labelledby="bgmLinkModalTitle">
+        <div class="leyeco-pwa-guide-head">
+          <div class="bgm-link-emblem" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l12-2v13"></path>
+              <circle cx="6" cy="18" r="3"></circle>
+              <circle cx="18" cy="16" r="3"></circle>
+            </svg>
+          </div>
+          <div>
+            <h3 id="bgmLinkModalTitle">Connect YT Music / Link</h3>
+            <p class="leyeco-pwa-guide-sub">Paste any YouTube Music, YouTube, or direct MP3 link.</p>
+          </div>
+          <button type="button" id="bgmLinkCloseBtn" class="leyeco-headsup-close" aria-label="Close" title="Close">&#10005;</button>
+        </div>
+
+        <div class="bgm-link-quick-apps">
+          <a href="https://music.youtube.com" target="_blank" rel="noopener noreferrer" class="bgm-quick-app-link is-ytm">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"></circle>
+              <polygon points="10 8 16 12 10 16 10 8"></polygon>
+            </svg>
+            <span>Open YT Music</span>
+          </a>
+          <a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer" class="bgm-quick-app-link is-yt">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="4"></rect>
+              <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"></polygon>
+            </svg>
+            <span>Open YouTube</span>
+          </a>
+        </div>
+
+        <form id="bgmLinkForm" class="bgm-link-form">
+          <label for="bgmLinkUrlInput" class="bgm-link-label">Music / Video Link</label>
+          <input
+            type="url"
+            id="bgmLinkUrlInput"
+            class="bgm-link-input"
+            placeholder="https://music.youtube.com/watch?v=..."
+            autocomplete="off"
+            required
+          />
+
+          <label for="bgmLinkTitleInput" class="bgm-link-label">Track Name <small>(Optional — auto-detected)</small></label>
+          <input
+            type="text"
+            id="bgmLinkTitleInput"
+            class="bgm-link-input"
+            placeholder="e.g. Chill Office Mix"
+            maxlength="120"
+            autocomplete="off"
+          />
+
+          <div class="bgm-link-actions">
+            <button type="button" id="bgmLinkCancelBtn" class="ghost-3d-btn">Cancel</button>
+            <button type="submit" id="bgmLinkSaveBtn" class="primary-3d-btn">Add &amp; Play</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => modal.classList.add('hidden');
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+    modal.querySelector('#bgmLinkCloseBtn')?.addEventListener('click', closeModal);
+    modal.querySelector('#bgmLinkCancelBtn')?.addEventListener('click', closeModal);
+
+    modal.querySelector('#bgmLinkForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const urlInput = modal.querySelector('#bgmLinkUrlInput');
+      const titleInput = modal.querySelector('#bgmLinkTitleInput');
+      const saveBtn = modal.querySelector('#bgmLinkSaveBtn');
+      const rawUrl = String(urlInput?.value || '').trim();
+      const parsed = parseMusicLinkInput(rawUrl);
+
+      if (!parsed) {
+        showHeadsUpNotification({
+          title: 'Invalid Music Link',
+          message: 'Please paste a valid YouTube, YouTube Music, or audio stream link.',
+          type: 'error',
+          playSound: false,
+          notifyDevice: false,
+        });
+        return;
+      }
+
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Connecting...';
+      }
+
+      let trackTitle = String(titleInput?.value || '').trim();
+      if (!trackTitle && parsed.sourceType === 'youtube') {
+        trackTitle = await fetchYoutubeTrackTitle(parsed.ytVideoId, parsed.ytPlaylistId);
+      }
+      if (!trackTitle) {
+        if (parsed.sourceType === 'youtube') {
+          trackTitle = parsed.ytPlaylistId && !parsed.ytVideoId ? 'YouTube Music Playlist' : 'YouTube Music Track';
+        } else {
+          try {
+            const pathSeg = new URL(parsed.externalUrl).pathname.split('/').pop() || '';
+            trackTitle = cleanTrackFileName(decodeURIComponent(pathSeg));
+          } catch {
+            trackTitle = 'Online Music Stream';
+          }
+        }
+      }
+
+      const targetTab = modal.dataset.targetTab === 'video' ? 'video' : 'music';
+      const sourceKind = targetTab === 'video' ? 'video' : 'audio';
+      const record = {
+        id: `bgm_link_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        category: targetTab,
+        name: trackTitle,
+        sourceKind,
+        sourceType: parsed.sourceType,
+        externalUrl: parsed.externalUrl,
+        ytVideoId: parsed.ytVideoId,
+        ytPlaylistId: parsed.ytPlaylistId,
+        addedAt: Date.now(),
+      };
+
+      try {
+        await saveBgmTrackToDb(record);
+      } catch {
+        // fallback in-memory if IndexedDB unavailable
+      }
+
+      bgmState.customTracks.push({
+        id: record.id,
+        category: targetTab,
+        name: record.name,
+        sourceKind,
+        sourceType: parsed.sourceType,
+        blob: null,
+        url: parsed.externalUrl,
+        externalUrl: parsed.externalUrl,
+        ytVideoId: parsed.ytVideoId,
+        ytPlaylistId: parsed.ytPlaylistId,
+        addedAt: record.addedAt,
+      });
+
+      bgmState.prefs.mode = targetTab;
+      bgmState.activeCategory = targetTab;
+      if (!bgmState.prefs.selectedTrackIds) {
+        bgmState.prefs.selectedTrackIds = getDefaultBgmPrefs().selectedTrackIds;
+      }
+      bgmState.prefs.selectedTrackIds[targetTab] = record.id;
+      saveBgmPrefs(bgmState.prefs);
+
+      if (saveBtn) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Add & Play';
+      }
+      if (urlInput) urlInput.value = '';
+      if (titleInput) titleInput.value = '';
+      closeModal();
+
+      startBgmPlayback(true);
+      showHeadsUpNotification({
+        title: parsed.sourceType === 'youtube' ? 'YT Music Connected' : 'Music Link Added',
+        message: `Playing "${record.name}".`,
+        type: 'success',
+        playSound: false,
+        notifyDevice: false,
+      });
+    });
+
+    return modal;
+  }
+
+  function openBgmLinkModal(kind = 'music') {
+    const modal = ensureBgmLinkModal();
+    modal.dataset.targetTab = kind === 'video' ? 'video' : 'music';
+    const titleEl = modal.querySelector('#bgmLinkModalTitle');
+    if (titleEl) {
+      titleEl.textContent = kind === 'video' ? 'Add YouTube / Video Link' : 'Connect YT Music / Link';
+    }
+    closeBgmPopoverImmediately(true);
+    modal.classList.remove('hidden');
+    setTimeout(() => {
+      modal.querySelector('#bgmLinkUrlInput')?.focus();
+    }, 60);
+  }
+
   function toggleBgmEnabled() {
     const cat = resolveEffectiveBgmTrack(bgmState.prefs.mode);
     const list = getPlaylistForCategory(cat);
     if (!list.length) {
-      // Clicking Play on an empty My Music or Video Audio tab opens the matching picker directly
+      // Clicking Play on an empty My Music or Video Audio tab opens the YT / Music Link connector
       if (cat === 'video') {
-        openBgmMediaPicker('video');
+        openBgmLinkModal('video');
       } else if (cat === 'music') {
-        openBgmMediaPicker('music');
+        openBgmLinkModal('music');
       }
       return;
     }
@@ -1593,6 +2125,7 @@
     const rowsHtml = list
       .map((item) => {
         const isActive = Boolean(selected && item.id === selected.id);
+        const ytTag = item.sourceType === 'youtube' ? '<span class="bgm-yt-badge">YT</span>' : '';
         return `
           <div class="bgm-track-row${isActive ? ' active' : ''}" data-bgm-track-id="${escapeHtml(item.id)}">
             <button type="button" class="bgm-track-select-btn" data-bgm-select-id="${escapeHtml(item.id)}" title="${escapeHtml(item.name)}">
@@ -1604,6 +2137,7 @@
                 }
               </span>
               <span class="bgm-track-name">${escapeHtml(item.name)}</span>
+              ${ytTag}
             </button>
             ${
               item.isBuiltin
@@ -1625,15 +2159,25 @@
     let addRowHtml = '';
     if (cat === 'music' || cat === 'video') {
       const actionAttr = cat === 'video' ? 'video' : 'music';
-      const label = cat === 'video' ? 'Add Video Audio' : 'Add Music';
+      const fileLabel = cat === 'video' ? 'Add Video' : 'Add File';
+      const linkLabel = 'YT / Link';
       addRowHtml = `
-        <button type="button" class="bgm-add-inline-btn" data-bgm-add-kind="${actionAttr}" title="${label}" aria-label="${label}">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19"></line>
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span>${label}</span>
-        </button>
+        <div class="bgm-add-actions-row">
+          <button type="button" class="bgm-add-inline-btn is-yt-link" data-bgm-add-link="${actionAttr}" title="Connect YouTube / YT Music Link" aria-label="Connect YouTube / YT Music Link">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+            </svg>
+            <span>${linkLabel}</span>
+          </button>
+          <button type="button" class="bgm-add-inline-btn" data-bgm-add-kind="${actionAttr}" title="${fileLabel} from device" aria-label="${fileLabel} from device">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span>${fileLabel}</span>
+          </button>
+        </div>
       `;
     }
 
@@ -1746,8 +2290,9 @@
   window.addEventListener('beforeunload', () => {
     stopSynthOnly();
     stopCustomAudioOnly();
+    stopYoutubeOnly();
     bgmState.customTracks.forEach((t) => {
-      if (t.url) URL.revokeObjectURL(t.url);
+      if (t.blob && t.url) URL.revokeObjectURL(t.url);
     });
   });
 
@@ -2715,6 +3260,21 @@
               </button>
             </div>
 
+            <div class="settings-icon-item" data-label="Install App" id="installAppSettingsItem">
+              <button
+                type="button"
+                id="openInstallAppBtn"
+                class="ghost-3d-btn settings-icon-btn"
+                aria-label="Install App on Android or iPhone"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+              </button>
+            </div>
+
             <div class="settings-icon-item" data-label="Delete Account">
               <button
                 type="button"
@@ -3331,6 +3891,22 @@
       }
       settingsModal?.classList.remove('hidden');
       global.dispatchEvent(new CustomEvent('leyeco:sig-request-submitted'));
+    });
+
+    // Install App (Android / iPhone / Desktop PWA)
+    document.getElementById('openInstallAppBtn')?.addEventListener('click', () => {
+      settingsModal?.classList.add('hidden');
+      closeUserPopoverImmediately(true);
+      if (global.LeyecoPWA && typeof global.LeyecoPWA.promptInstall === 'function') {
+        global.LeyecoPWA.promptInstall();
+      } else {
+        showHeadsUpNotification({
+          title: 'Install App',
+          message: 'Open your browser menu and tap Add to Home Screen or Install App.',
+          type: 'info',
+          notifyDevice: false,
+        });
+      }
     });
 
     // Delete Account Confirmation
@@ -4006,13 +4582,22 @@
 
   function syncSettingsRoleVisibility() {
     const isAdmin = resolveUserIdentity().isAdmin;
+    const isStandalone = Boolean(global.LeyecoPWA?.isStandalone?.());
     const sigItem = document.getElementById('sigChangeSettingsItem');
+    const installItem = document.getElementById('installAppSettingsItem');
     const iconRow = document.querySelector('#globalSettingsModal .global-settings-icon-row');
     if (sigItem) {
       sigItem.classList.toggle('hidden', isAdmin);
     }
+    if (installItem) {
+      installItem.classList.toggle('hidden', isStandalone);
+    }
     if (iconRow) {
-      iconRow.classList.toggle('two-items', isAdmin);
+      const visibleCount = Array.from(iconRow.querySelectorAll('.settings-icon-item')).filter(
+        (item) => !item.classList.contains('hidden')
+      ).length;
+      iconRow.classList.toggle('two-items', visibleCount === 2);
+      iconRow.classList.toggle('four-items', visibleCount >= 4);
     }
   }
 
@@ -5796,6 +6381,12 @@
 
     document.getElementById('bgmTrackList')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      const linkBtn = e.target.closest('[data-bgm-add-link]');
+      if (linkBtn) {
+        const kind = linkBtn.getAttribute('data-bgm-add-link') === 'video' ? 'video' : 'music';
+        openBgmLinkModal(kind);
+        return;
+      }
       const addBtn = e.target.closest('[data-bgm-add-kind]');
       if (addBtn) {
         const kind = addBtn.getAttribute('data-bgm-add-kind') === 'video' ? 'video' : 'music';
@@ -5981,6 +6572,7 @@
       }
 
       const globalModals = [
+        { id: 'bgmLinkModal', closeSel: '#bgmLinkCloseBtn' },
         { id: 'globalAvatarViewerModal', closeSel: null },
         { id: 'globalDeleteAccModal', closeSel: '#cancelDeleteAccBtn' },
         { id: 'globalSigChangeModal', closeSel: '#closeSigChangeModalBtn' },

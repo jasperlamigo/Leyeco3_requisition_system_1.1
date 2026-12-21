@@ -1078,7 +1078,7 @@ body {
   .auth-wrapper,
   .auth-wrapper.auth-dual-wrapper {
     max-width: 360px;
-    padding: 1rem 0.75rem;
+    padding: calc(env(safe-area-inset-top, 0px) + 3.85rem) 0.75rem 1.25rem;
     margin: 0 auto;
   }
 
@@ -1272,13 +1272,19 @@ body {
   }
 }
 
-.auth-theme-fab {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 0.9rem);
-  right: calc(env(safe-area-inset-right, 0px) + 0.9rem);
-  z-index: 40;
+button.auth-theme-fab,
+#themeToggleBtn.auth-theme-fab {
+  position: fixed !important;
+  top: calc(env(safe-area-inset-top, 0px) + 0.9rem) !important;
+  right: calc(env(safe-area-inset-right, 0px) + 0.9rem) !important;
+  left: auto !important;
+  bottom: auto !important;
+  z-index: 45;
   width: 44px;
   height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -1291,9 +1297,66 @@ body {
   transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.auth-theme-fab:hover {
+button.auth-install-fab,
+#authInstallAppBtn.auth-install-fab {
+  position: fixed !important;
+  top: calc(env(safe-area-inset-top, 0px) + 0.9rem) !important;
+  left: calc(env(safe-area-inset-left, 0px) + 0.9rem) !important;
+  right: auto !important;
+  bottom: auto !important;
+  z-index: 45;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+  background: var(--surface-solid);
+  color: var(--primary);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+button.auth-install-fab.hidden,
+#authInstallAppBtn.auth-install-fab.hidden {
+  display: none !important;
+}
+
+button.auth-install-fab:hover,
+#authInstallAppBtn.auth-install-fab:hover {
   transform: translateY(-2px);
   border-color: var(--primary);
+}
+
+button.auth-theme-fab:hover,
+#themeToggleBtn.auth-theme-fab:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary);
+}
+
+body.auth-register-view #authInstallAppBtn,
+body.auth-register-view #themeToggleBtn,
+body.auth-register-view #leyecoInstallHeadsUp,
+body.auth-register-view #leyecoIosInstallBanner,
+body:has(#authDualCard.mobile-show-register) #authInstallAppBtn,
+body:has(#authDualCard.mobile-show-register) #themeToggleBtn,
+body:has(#authDualCard.mobile-show-register) #leyecoInstallHeadsUp,
+body:has(#authDualCard.mobile-show-register) #leyecoIosInstallBanner {
+  display: none !important;
+}
+
+@media (max-width: 600px) {
+  body.auth-register-view .auth-wrapper.auth-dual-wrapper,
+  body:has(#authDualCard.mobile-show-register) .auth-wrapper.auth-dual-wrapper {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
+  }
 }
 
 .reg-google-verify-row {
@@ -1329,9 +1392,21 @@ body {
 }
 
 @media (max-width: 600px) {
-  .auth-theme-fab {
-    top: calc(env(safe-area-inset-top, 0px) + 0.65rem);
-    right: calc(env(safe-area-inset-right, 0px) + 0.65rem);
+  button.auth-install-fab,
+  #authInstallAppBtn.auth-install-fab {
+    top: calc(env(safe-area-inset-top, 0px) + 0.65rem) !important;
+    left: calc(env(safe-area-inset-left, 0px) + 0.65rem) !important;
+    right: auto !important;
+    height: 44px;
+    padding: 0 0.8rem;
+    font-size: 0.78rem;
+  }
+
+  button.auth-theme-fab,
+  #themeToggleBtn.auth-theme-fab {
+    top: calc(env(safe-area-inset-top, 0px) + 0.65rem) !important;
+    right: calc(env(safe-area-inset-right, 0px) + 0.65rem) !important;
+    left: auto !important;
     width: 44px;
     height: 44px;
   }

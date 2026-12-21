@@ -130,11 +130,15 @@ const authDualCard = document.getElementById("authDualCard");
 document.getElementById("mobileShowRegisterBtn")?.addEventListener("click", () => {
   window.LeyecoPendingApprovalScreen?.hide?.();
   authDualCard?.classList.add("mobile-show-register");
+  document.body?.classList.add("auth-register-view");
+  document.getElementById("leyecoInstallHeadsUp")?.remove?.();
+  document.getElementById("leyecoIosInstallBanner")?.remove?.();
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
 document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () => {
   window.LeyecoPendingApprovalScreen?.hide?.();
   authDualCard?.classList.remove("mobile-show-register");
+  document.body?.classList.remove("auth-register-view");
   window.scrollTo({ top: 0, behavior: "smooth" });
 });
 
@@ -174,6 +178,7 @@ document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () =>
     }
 
     cardEl.classList.remove("mobile-show-register");
+    document.body?.classList.remove("auth-register-view");
     cardEl.classList.add("show-pending-approval");
     panelEl.classList.remove("hidden");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -190,6 +195,7 @@ document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () =>
     backBtn.addEventListener("click", () => {
       hide();
       cardEl?.classList.remove("mobile-show-register");
+      document.body?.classList.remove("auth-register-view");
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
   }
