@@ -38,6 +38,7 @@ import {
   onSnapshot,
   runTransaction,
   serverTimestamp,
+  enableNetwork,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'jaspernarido75@gmail.com';
@@ -228,15 +229,40 @@ function isApproverRoleName(roleVal) {
 }
 
 async function getDocFresh(docRef) {
-  try {
-    return await getDocFromServer(docRef);
-  } catch (err) {
-    const msg = String(err?.message || '').toLowerCase();
-    const code = String(err?.code || '').toLowerCase();
-    if (code === 'unavailable' || msg.includes('offline') || msg.includes('network')) {
-      return await getDoc(docRef);
+  const retryDelaysMs = [0, 700, 1600];
+  let lastErr = null;
+  for (let i = 0; i < retryDelaysMs.length; i += 1) {
+    if (retryDelaysMs[i] > 0) {
+      await new Promise((res) => setTimeout(res, retryDelaysMs[i]));
+      if (db) {
+        try {
+          await enableNetwork(db);
+        } catch (_netErr) {
+          // ignore
+        }
+      }
     }
-    throw err;
+    try {
+      return await getDocFromServer(docRef);
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || '').toLowerCase();
+      const code = String(err?.code || '').toLowerCase();
+      const isTransientOffline =
+        code === 'unavailable' ||
+        code === 'deadline-exceeded' ||
+        msg.includes('the client is offline') ||
+        msg.includes('offline') ||
+        msg.includes('network');
+      if (!isTransientOffline) {
+        throw err;
+      }
+    }
+  }
+  try {
+    return await getDoc(docRef);
+  } catch (_cacheErr) {
+    throw lastErr || _cacheErr;
   }
 }
 
@@ -297,7 +323,7 @@ function handleFirestoreError(error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection(retried = false) {
+async function testConnection(retried = 0) {
   if (!db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -305,10 +331,15 @@ async function testConnection(retried = false) {
     const msg = error instanceof Error ? error.message : String(error || '');
     const code = String(error?.code || '').toLowerCase();
     if (msg.includes('the client is offline') || code === 'unavailable') {
-      if (!retried && typeof navigator !== 'undefined' && navigator.onLine !== false) {
+      if (retried < 2 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        try {
+          await enableNetwork(db);
+        } catch (_netErr) {
+          // ignore
+        }
         setTimeout(() => {
-          testConnection(true);
-        }, 1500);
+          testConnection(retried + 1);
+        }, retried === 0 ? 1500 : 3000);
         return;
       }
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
@@ -334,8 +365,8 @@ async function initFirebaseSdk() {
   const targetDbId = firebaseConfig.firestoreDatabaseId || undefined;
   try {
     db = targetDbId
-      ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, targetDbId)
-      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+      ? initializeFirestore(app, { experimentalForceLongPolling: true }, targetDbId)
+      : initializeFirestore(app, { experimentalForceLongPolling: true });
   } catch (_initErr) {
     db = targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
   }
