@@ -257,6 +257,14 @@
     const fullName = String(popUser?.full_name || popUser?.name || fbUser?.displayName || dataset.userName || '').trim();
     const role = String(popUser?.role || popUser?.primaryRole || dataset.userRole || '').trim();
     const secondaryRole = String(popUser?.secondary_role || popUser?.secondaryRole || '').trim();
+    const rawRoles = Array.isArray(popUser?.roles) ? popUser.roles : [];
+    const roles = Array.from(
+      new Set(
+        [...rawRoles, role, secondaryRole]
+          .map((r) => String(r || '').trim())
+          .filter(Boolean)
+      )
+    );
     const department = String(popUser?.department || dataset.userDept || '').trim();
     const gender = popUser?.gender === 'female' || popUser?.gender === 'male' ? popUser.gender : '';
     const id = popUser?.id ? Number(popUser.id) : null;
@@ -271,6 +279,7 @@
       primaryRole: role,
       secondary_role: secondaryRole,
       secondaryRole,
+      roles,
       department,
       gender,
     };
@@ -283,7 +292,10 @@
 
   function isApproverOrAdminRole(user) {
     if (!user) return false;
-    const roles = [user.role, user.secondary_role, user.secondaryRole].map((r) => String(r || '').trim().toLowerCase());
+    const rawRoles = Array.isArray(user.roles) ? user.roles : [];
+    const roles = [...rawRoles, user.role, user.secondary_role, user.secondaryRole].map((r) =>
+      String(r || '').trim().toLowerCase()
+    );
     if (roles.some((r) => r === 'admin' || r === 'super_admin')) return true;
     return roles.some((r) =>
       [
@@ -309,7 +321,14 @@
 
   function isRequisitionOwnedByCaller(req, user = getAuthoritativeSessionUser()) {
     if (!req || !user) return false;
-    if (isAdminRoleString(user.role) || isAdminRoleString(user.secondary_role)) return true;
+    const allRoles = Array.isArray(user.roles) ? user.roles : [];
+    if (
+      isAdminRoleString(user.role) ||
+      isAdminRoleString(user.secondary_role) ||
+      allRoles.some((r) => isAdminRoleString(r))
+    ) {
+      return true;
+    }
     const uUid = String(user.uid || '').trim();
     const rUid = String(req.ownerUid || '').trim();
     if (uUid && rUid) return uUid === rUid;
@@ -1519,6 +1538,17 @@
         },
       ],
     };
+    const autoApprovedRoles = applyOwnRoleAutoApprovals(newReq, {
+      actorName: requestorName,
+      signatureDataUrl,
+      nowText,
+      currentUser,
+      submittedByRole,
+      requestorRole,
+    });
+    if (autoApprovedRoles.length) {
+      newReq._autoApprovedRoles = autoApprovedRoles;
+    }
     return { newReq, list };
   }
 
@@ -1540,25 +1570,40 @@
       canvassProposalNo: suggestNextCanvassProposalNo(),
       rfDate: newReq.date,
     });
-    const createdNotif = addNotification(
-      {
-        targetRole: 'Department Head',
-        title: `New Requisition ${rfControlNo}`,
-        message: `${requestorName} (${department}) submitted FM-PUR-05 awaiting Department Head signature.`,
-        type: 'requisition',
-        ref: rfControlNo,
-      },
-      { skipRemote: true, stage: 'Department Head' }
-    );
+    const nextStage = newReq.current_stage || 'Department Head';
+    const isAutoFinal = newReq.status === 'Approved' || nextStage === 'BAC Canvassing';
+    const displayNextStage = nextStage === 'Warehouse Section Head' ? 'Warehouse Head' : nextStage;
+    const autoRoles = Array.isArray(newReq._autoApprovedRoles) && newReq._autoApprovedRoles.length
+      ? newReq._autoApprovedRoles
+      : getCurrentCycleAutoApprovedSlots(newReq).labels;
+    const autoSummary = autoRoles.length
+      ? ` Auto-approved own role(s): ${autoRoles.join(', ')}.`
+      : '';
+    if (newReq._autoApprovedRoles) delete newReq._autoApprovedRoles;
+
+    const createdNotif = isAutoFinal
+      ? null
+      : addNotification(
+          {
+            targetRole: nextStage,
+            title: `New Requisition ${rfControlNo}`,
+            message: `${requestorName} (${department}) submitted FM-PUR-05 awaiting ${displayNextStage} signature.${autoSummary}`,
+            type: 'requisition',
+            ref: rfControlNo,
+          },
+          { skipRemote: true, stage: displayNextStage }
+        );
     const adminNotif = addNotification(
       {
         targetRole: 'Admin',
         title: `New Requisition ${rfControlNo}`,
-        message: `${requestorName} (${department}) submitted ${rfControlNo} awaiting Department Head signature.`,
+        message: isAutoFinal
+          ? `${requestorName} (${department}) submitted ${rfControlNo}. All pre-approval roles auto-approved; ready for BAC.${autoSummary}`
+          : `${requestorName} (${department}) submitted ${rfControlNo} awaiting ${displayNextStage} signature.${autoSummary}`,
         type: 'requisition',
         ref: rfControlNo,
       },
-      { skipRemote: true, skipEmail: true, stage: 'Department Head' }
+      { skipRemote: true, skipEmail: true, stage: displayNextStage }
     );
     const submitActorNotif = addNotification(
       {
@@ -1566,21 +1611,25 @@
         targetUid: newReq.ownerUid || '',
         targetEmail: newReq.requestor_email || '',
         title: `${rfControlNo} Submitted`,
-        message: `${rfControlNo} submitted on FM-PUR-05 and forwarded to Department Head for approval.`,
+        message: isAutoFinal
+          ? `${rfControlNo} submitted on FM-PUR-05.${autoSummary} Ready for BAC Canvassing.`
+          : `${rfControlNo} submitted on FM-PUR-05.${autoSummary} Forwarded to ${displayNextStage} for approval.`,
         type: 'signature',
         ref: rfControlNo,
       },
       {
         skipRemote: true,
         extraEmails: newReq.requestor_email ? [newReq.requestor_email] : [],
-        stage: 'Department Head',
+        stage: displayNextStage,
       }
     );
     const bacCanvassNotif = addNotification(
       {
         targetRole: 'BAC Canvassing',
         title: `New Requisition ${rfControlNo} (BAC Canvassing)`,
-        message: `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Canvassing & signature anytime.`,
+        message: isAutoFinal
+          ? `${requestorName} (${department}) submitted ${rfControlNo}. All pre-approval signatures complete — ready for BAC Canvassing.`
+          : `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Canvassing & signature anytime.`,
         type: 'requisition',
         ref: rfControlNo,
       },
@@ -1590,7 +1639,9 @@
       {
         targetRole: 'BAC Abstract',
         title: `New Requisition ${rfControlNo} (BAC Abstract)`,
-        message: `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Abstract review & signature anytime.`,
+        message: isAutoFinal
+          ? `${requestorName} (${department}) submitted ${rfControlNo}. All pre-approval signatures complete — ready for BAC Abstract.`
+          : `${requestorName} (${department}) submitted ${rfControlNo}. Ready for BAC Abstract review & signature anytime.`,
         type: 'requisition',
         ref: rfControlNo,
       },
@@ -1598,12 +1649,12 @@
     );
     pushCloud((sdk) => {
       const ops = [
-        sdk.createNotification(createdNotif),
+        createdNotif ? sdk.createNotification(createdNotif) : null,
         sdk.createNotification(adminNotif),
         sdk.createNotification(submitActorNotif),
         sdk.createNotification(bacCanvassNotif),
         sdk.createNotification(bacAbstractNotif),
-      ];
+      ].filter(Boolean);
       if (!skipMainReqSave) ops.unshift(sdk.saveRequisition(newReq, 'create'));
       return Promise.all(ops);
     });
@@ -1722,6 +1773,117 @@
     return clean;
   }
 
+  const PRE_APPROVAL_STAGES = [
+    'Department Head',
+    'Warehouse Section Head',
+    'Budget Officer',
+    'Auditor',
+    'General Manager',
+  ];
+
+  function formatDisplayStageLabel(stage) {
+    return stage === 'Warehouse Section Head' ? 'Warehouse Head' : String(stage || '').trim();
+  }
+
+  function resolveCreatorOwnApproverRoles(currentUser, submittedByRole = '', requestorRole = '') {
+    const extraRoles = Array.isArray(currentUser?.roles) ? currentUser.roles : [];
+    const candidates = [
+      ...extraRoles,
+      currentUser?.role,
+      currentUser?.secondary_role,
+      currentUser?.secondaryRole,
+      submittedByRole,
+      requestorRole,
+    ];
+    const matched = new Set();
+    candidates.forEach((raw) => {
+      const canonical = normalizeApproverRoleKey(raw);
+      if (PRE_APPROVAL_STAGES.includes(canonical)) {
+        matched.add(canonical);
+      }
+    });
+    return PRE_APPROVAL_STAGES.filter((stage) => matched.has(stage));
+  }
+
+  function getCurrentCycleAutoApprovedSlots(req) {
+    const history = Array.isArray(req?.approval_history) ? req.approval_history : [];
+    let cycleStart = 0;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const act = String(history[i]?.action || '').trim();
+      if (act === 'Revised & Resubmitted' || act === 'Submitted & Signed') {
+        cycleStart = i;
+        break;
+      }
+    }
+    const slotKeys = new Set();
+    const labels = [];
+    for (let i = cycleStart; i < history.length; i += 1) {
+      const entry = history[i];
+      if (entry && String(entry.action || '').trim() === 'Auto-Approved (Own Role)' && entry.slotKey) {
+        const sk = String(entry.slotKey).trim();
+        if (!slotKeys.has(sk)) {
+          slotKeys.add(sk);
+          labels.push(formatDisplayStageLabel(entry.role || sk));
+        }
+      }
+    }
+    return { slotKeys, labels };
+  }
+
+  function applyOwnRoleAutoApprovals(req, {
+    actorName,
+    signatureDataUrl,
+    nowText,
+    currentUser,
+    submittedByRole = '',
+    requestorRole = '',
+  }) {
+    if (!req) return [];
+    const ownStages = resolveCreatorOwnApproverRoles(currentUser, submittedByRole, requestorRole);
+    if (!ownStages.length) return [];
+
+    if (!req.signatories) req.signatories = createEmptySignatories();
+    req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
+
+    const autoApprovedLabels = [];
+    ownStages.forEach((stage) => {
+      const slotKey = ROLE_TO_SLOT[stage];
+      if (!slotKey || !req.signatories[slotKey]) return;
+      req.signatories[slotKey] = Object.assign({}, req.signatories[slotKey], {
+        name: actorName,
+        signature_data_url: signatureDataUrl,
+        signed_at: nowText,
+        status: 'signed',
+      });
+      req.approval_history.push({
+        approverName: actorName,
+        role: stage,
+        slotKey,
+        action: 'Auto-Approved (Own Role)',
+        remarks: "Automatically approved at requestor's own role upon submission.",
+        timestamp: nowText,
+        signatureDataUrl,
+      });
+      autoApprovedLabels.push(formatDisplayStageLabel(stage));
+    });
+
+    let cursorIdx = 0;
+    while (cursorIdx < STAGE_FLOW.length - 1) {
+      const candStage = STAGE_FLOW[cursorIdx];
+      const candSlotKey = ROLE_TO_SLOT[candStage];
+      const candSlot = candSlotKey ? req.signatories[candSlotKey] : null;
+      if (candSlot && candSlot.status === 'signed' && candSlot.signature_data_url) {
+        cursorIdx += 1;
+      } else {
+        break;
+      }
+    }
+    const nextStage = STAGE_FLOW[cursorIdx] || 'BAC Canvassing';
+    req.current_stage = nextStage;
+    req.status = nextStage === 'BAC Canvassing' ? 'Approved' : 'Pending Approval';
+    return autoApprovedLabels;
+  }
+
   function getApproverRoleAliases(roleKey) {
     const canonical = normalizeApproverRoleKey(roleKey);
     if (canonical === 'Warehouse Section Head') return ['Warehouse Section Head', 'Warehouse Head'];
@@ -1747,9 +1909,9 @@
     const roleAliases = getApproverRoleAliases(canonicalRole);
     const slotKey = ROLE_TO_SLOT[canonicalRole];
     const nowText = formatNow();
-    const isFinal = canonicalRole === 'General Manager';
-    const nextStageIdx = STAGE_FLOW.indexOf(canonicalRole) + 1;
-    const nextStage = STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+    const startNextIdx = STAGE_FLOW.indexOf(canonicalRole) + 1;
+    let nextStage = STAGE_FLOW[startNextIdx] || 'BAC Canvassing';
+    let isFinal = nextStage === 'BAC Canvassing';
 
     let warehouseReevalNote = '';
     if (Array.isArray(updatedItems) && updatedItems.length === req.items.length) {
@@ -1789,8 +1951,10 @@
 
       if (balanceOrQtyModified || totalChanged) {
         const clearedDownstream = [];
+        const { slotKeys: ownAutoSlots } = getCurrentCycleAutoApprovedSlots(req);
         if (req.signatories) {
           ['budget_approved', 'checked_by', 'approved_by'].forEach((downKey) => {
+            if (ownAutoSlots.has(downKey)) return;
             const existingSlot = req.signatories[downKey];
             if (existingSlot && (existingSlot.signature_data_url || existingSlot.status === 'signed')) {
               clearedDownstream.push(existingSlot.role_label || downKey);
@@ -1831,10 +1995,29 @@
       });
     }
 
+    let cursorIdx = startNextIdx >= 0 ? startNextIdx : STAGE_FLOW.length - 1;
+    const skippedOwnRoles = [];
+    while (cursorIdx < STAGE_FLOW.length - 1) {
+      const candStage = STAGE_FLOW[cursorIdx];
+      const candSlotKey = ROLE_TO_SLOT[candStage];
+      const candSlot = candSlotKey ? req.signatories?.[candSlotKey] : null;
+      if (candSlot && candSlot.status === 'signed' && candSlot.signature_data_url) {
+        skippedOwnRoles.push(formatDisplayStageLabel(candStage));
+        cursorIdx += 1;
+      } else {
+        break;
+      }
+    }
+    nextStage = STAGE_FLOW[cursorIdx] || 'BAC Canvassing';
+    isFinal = nextStage === 'BAC Canvassing';
+
     const baseRemark =
       (remarks || '').trim() ||
-      (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${nextStage}.`);
-    const combinedRemark = warehouseReevalNote ? `${baseRemark} — ${warehouseReevalNote}` : baseRemark;
+      (isFinal ? 'Final internal approval granted.' : `Signed and forwarded to ${formatDisplayStageLabel(nextStage)}.`);
+    const skipNote = skippedOwnRoles.length
+      ? `Skipped pre-signed own-role stage(s): ${skippedOwnRoles.join(', ')}.`
+      : '';
+    const combinedRemark = [baseRemark, warehouseReevalNote, skipNote].filter(Boolean).join(' — ');
 
     const historyEntry = {
       approverName: actorName,
@@ -1867,12 +2050,17 @@
 
     const displayNextStage = nextStage === 'Warehouse Section Head' ? 'Warehouse Head' : nextStage;
     const displayActorRole = canonicalRole === 'Warehouse Section Head' ? 'Warehouse Head' : canonicalRole;
+    const isGmActor = canonicalRole === 'General Manager';
+    const finalTitle = isGmActor ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Ready for BAC`;
+    const finalMsg = isGmActor
+      ? `${actorName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+      : `${actorName} (${displayActorRole}) completed approval for ${req.rf_control_no} (remaining stage(s) already signed). Ready for BAC Canvassing.`;
     const notifStage = addNotification(
       {
         targetRole: nextStage,
-        title: isFinal ? `${req.rf_control_no} Approved by GM` : `${req.rf_control_no} Signed (${displayActorRole})`,
+        title: isFinal ? finalTitle : `${req.rf_control_no} Signed (${displayActorRole})`,
         message: isFinal
-          ? `${actorName} signed Final Approval for ${req.rf_control_no}. Ready for BAC Canvassing.`
+          ? finalMsg
           : `${actorName} (${displayActorRole}) signed ${req.rf_control_no}. Forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
@@ -1886,7 +2074,9 @@
         targetEmail: req.requestor_email || '',
         title: isFinal ? `${req.rf_control_no} Ready for BAC` : `${req.rf_control_no} Signed by ${displayActorRole}`,
         message: isFinal
-          ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
+          ? (isGmActor
+            ? `Your requisition ${req.rf_control_no} received General Manager final signature.`
+            : `Your requisition ${req.rf_control_no} completed all required approvals and is ready for BAC Canvassing.`)
           : `Your requisition ${req.rf_control_no} was approved by ${actorName} (${displayActorRole}) and forwarded to ${displayNextStage}.`,
         type: 'signature',
         ref: req.rf_control_no,
@@ -2212,6 +2402,18 @@
       timestamp: nowText,
       signatureDataUrl,
     });
+    const currentUser = getAuthoritativeSessionUser();
+    const autoApprovedRoles = applyOwnRoleAutoApprovals(req, {
+      actorName: req.requestor,
+      signatureDataUrl,
+      nowText,
+      currentUser,
+      submittedByRole: req.submitted_by_role || '',
+      requestorRole: req.requestor_role || requestorRole || '',
+    });
+    if (autoApprovedRoles.length) {
+      req._autoApprovedRoles = autoApprovedRoles;
+    }
     return req;
   }
 
@@ -2223,25 +2425,40 @@
     dismissNotificationsLocallyByRef(req.rf_control_no, ['returned', 'disapproved']);
     const adminDismissTerms = ['new requisition', 'resubmitted', 'signed (', 'returned', 'disapproved'];
     dismissNotificationsLocallyByRef(req.rf_control_no, adminDismissTerms, ['Admin']);
+    const nextStage = req.current_stage || 'Department Head';
+    const isAutoFinal = req.status === 'Approved' || nextStage === 'BAC Canvassing';
+    const displayNextStage = formatDisplayStageLabel(nextStage);
+    const autoRoles = Array.isArray(req._autoApprovedRoles) && req._autoApprovedRoles.length
+      ? req._autoApprovedRoles
+      : getCurrentCycleAutoApprovedSlots(req).labels;
+    const autoSummary = autoRoles.length
+      ? ` Auto-approved own role(s): ${autoRoles.join(', ')}.`
+      : '';
+    if (req._autoApprovedRoles) delete req._autoApprovedRoles;
+
     const resubNotif = addNotification(
       {
-        targetRole: 'Department Head',
+        targetRole: nextStage,
         title: `Resubmitted Requisition ${req.rf_control_no}`,
-        message: `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no} for Department Head approval.`,
+        message: isAutoFinal
+          ? `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no}. All pre-approval roles auto-approved; ready for BAC Canvassing.${autoSummary}`
+          : `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no} for ${displayNextStage} approval.${autoSummary}`,
         type: 'requisition',
         ref: req.rf_control_no,
       },
-      { skipRemote: true }
+      { skipRemote: true, stage: displayNextStage }
     );
     const resubAdminNotif = addNotification(
       {
         targetRole: 'Admin',
         title: `Resubmitted Requisition ${req.rf_control_no}`,
-        message: `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no}.`,
+        message: isAutoFinal
+          ? `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no}. Ready for BAC.${autoSummary}`
+          : `${req.requestor} (${req.department}) revised and resubmitted ${req.rf_control_no} awaiting ${displayNextStage}.${autoSummary}`,
         type: 'requisition',
         ref: req.rf_control_no,
       },
-      { skipRemote: true, skipEmail: true, stage: 'Department Head' }
+      { skipRemote: true, skipEmail: true, stage: displayNextStage }
     );
     const callerIsAdmin = isUserAdmin();
     pushCloud((sdk) => {

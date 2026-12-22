@@ -51,6 +51,21 @@ app.disable('x-powered-by');
 app.set('trust proxy', true);
 app.use(express.json({ limit: '16kb' }));
 
+// Force uncached file download for PowerPoint presentations in /assets
+app.get('/assets/*.pptx', (req, res, next) => {
+  const fileName = path.basename(req.path || '');
+  if (!fileName || fileName.includes('..')) return next();
+  const assetPath = path.join(__dirname, 'assets', fileName);
+  const rootPath = path.join(__dirname, fileName);
+  const target = fs.existsSync(assetPath) ? assetPath : fs.existsSync(rootPath) ? rootPath : null;
+  if (!target) return next();
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+  res.type('application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  return res.sendFile(target);
+});
+
 // Static frontend assets (explicitly scoped so server/config files are never exposed)
 const staticDirs = ['assets', 'css', 'html', 'js'];
 for (const dir of staticDirs) {
@@ -2177,13 +2192,44 @@ app.post('/api/db/auth/register', async (req, res) => {
       });
     }
 
+    const rawRolesArr = Array.isArray(body.roles) ? body.roles : [];
+    const hasAdminInRoles = rawRolesArr.some((r) => {
+      const rl = String(r || '').trim().toLowerCase();
+      return rl === 'admin' || rl === 'super_admin';
+    });
+    if (hasAdminInRoles && !isBootstrapAdmin) {
+      return res.status(403).json({
+        success: false,
+        error: 'Admin cannot be requested alongside other roles.',
+      });
+    }
     const safeRole = isBootstrapAdmin
       ? 'Admin'
       : ALLOWED_PRIMARY_ROLES.has(rawRole) && rawRole.toLowerCase() !== 'admin' && rawRole
         ? rawRole
         : 'Requestor';
-    const safeSecRole =
-      !isBootstrapAdmin && ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole !== safeRole ? rawSecRole : '';
+    const dedupRoles = [];
+    const seenRoleKeys = new Set();
+    const pushRole = (val) => {
+      const clean = String(val || '').trim();
+      if (!clean || (!isBootstrapAdmin && clean.toLowerCase() === 'admin')) return;
+      if (!isBootstrapAdmin && !ALLOWED_PRIMARY_ROLES.has(clean) && !ALLOWED_SECONDARY_ROLES.has(clean)) return;
+      const k = clean.toLowerCase();
+      if (seenRoleKeys.has(k)) return;
+      seenRoleKeys.add(k);
+      dedupRoles.push(clean);
+    };
+    if (isBootstrapAdmin) {
+      pushRole('Admin');
+    } else {
+      pushRole(safeRole);
+      pushRole(rawSecRole);
+      rawRolesArr.forEach(pushRole);
+    }
+    const hasNonReq = dedupRoles.some((r) => r.toLowerCase() !== 'requestor' && r.toLowerCase() !== 'requester');
+    const safeRoles = (hasNonReq ? dedupRoles.filter((r) => r.toLowerCase() !== 'requestor' && r.toLowerCase() !== 'requester') : dedupRoles).slice(0, 12);
+    const finalPrimary = safeRoles[0] || safeRole;
+    const safeSecRole = safeRoles[1] || '';
 
     newUser = {
       id: Date.now() + Math.floor(Math.random() * 1000),
@@ -2195,12 +2241,13 @@ app.post('/api/db/auth/register', async (req, res) => {
       password_hash: hashDbPassword(password),
       department,
       gender,
-      role: safeRole,
+      role: finalPrimary,
       secondary_role: safeSecRole,
-      status: isBootstrapAdmin ? 'active' : 'pending',
+      roles: safeRoles,
+      status: 'active',
       avatar_url: null,
       created_at: dbNowIso(),
-      last_login_at: null,
+      last_login_at: dbNowIso(),
     };
     regVerifiedTokenMap.delete(tokenHash);
     db.users.push(newUser);
@@ -2213,6 +2260,15 @@ app.post('/api/db/auth/register', async (req, res) => {
         claimedAt: dbNowIso(),
       };
     }
+    appendDbLoginHistory(db, {
+      full_name: newUser.full_name,
+      email: newUser.email,
+      role: newUser.role,
+      department: newUser.department,
+      method: 'Registration',
+      status: 'Success',
+    });
+    issueSessionCookie(req, res, db, newUser);
     saveAccountsDb(db);
   } finally {
     if (isBootstrapAdmin) {
@@ -2222,6 +2278,8 @@ app.post('/api/db/auth/register', async (req, res) => {
 
   const safeRole = newUser.role;
   const safeSecRole = newUser.secondary_role;
+  const safeUser = sanitizeDbUser(newUser);
+  const redirectUrl = roleRedirectForDb(safeUser.role);
 
   if (isBootstrapAdmin) {
     await sendServerNotificationEmail(req, {
@@ -2230,53 +2288,53 @@ app.post('/api/db/auth/register', async (req, res) => {
       message: `Hi ${fullName}, your LEYECO III Administrator account is now active in the database. The Admin role is now hidden on the registration page for future users.`,
       ref: email,
       stage: 'Administrator Active',
-      actions: [{ label: 'Open Admin Portal', url: '/html/auth/index.html', variant: 'approve' }],
+      actions: [{ label: 'Open Admin Portal', url: '/html/admin/dashboard.html', variant: 'approve' }],
     }).catch(() => {});
 
     broadcastAdminEvent('users_changed', {
       reason: 'admin_bootstrapped',
-      user: sanitizeDbUser(newUser),
+      user: safeUser,
     });
 
     return res.status(201).json({
       success: true,
+      activatedImmediately: true,
       adminCreated: true,
       hasDatabaseAdmin: true,
       user_id: newUser.id,
-      user: sanitizeDbUser(newUser),
-      message: `Administrator account created for ${fullName}. Admin role is now hidden for new registrations.`,
+      user: safeUser,
+      redirect: redirectUrl,
+      loginGreetingMode: 'first_login',
+      message: `Administrator account created for ${fullName}. Entering Admin Portal...`,
     });
   }
 
   broadcastAdminEvent('users_changed', {
-    reason: 'registration_pending',
-    user: sanitizeDbUser(newUser),
+    reason: 'registration_active',
+    user: safeUser,
   });
 
   const adminEmails = getAdminNotificationEmails(db);
-  const acceptToken = createAdminEmailActionToken(email, 'accept');
-  const rejectToken = createAdminEmailActionToken(email, 'reject');
   const [adminMailSettled] = await Promise.allSettled([
     adminEmails.length
       ? sendServerNotificationEmail(req, {
           to: adminEmails,
-          title: 'New Account Registration Pending Approval',
-          message: `${fullName} (${department}) registered with email ${email} requesting the ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} role. Review & Approve or Reject directly below.`,
+          title: 'New Staff Account Registered',
+          message: `${fullName} (${department}) registered with email ${email} as ${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''} and is now active.`,
           ref: email,
-          stage: 'Pending Admin Approval',
+          stage: 'Active Account',
           actions: [
-            { label: '✓ Review & Accept', url: `/api/db/admin/email-decision?t=${encodeURIComponent(acceptToken)}`, variant: 'approve' },
-            { label: '✕ Review & Reject', url: `/api/db/admin/email-decision?t=${encodeURIComponent(rejectToken)}`, variant: 'reject' },
+            { label: 'View Active Users', url: '/html/admin/dashboard.html', variant: 'primary' },
           ],
         })
       : Promise.resolve({ sent: false, configured: false }),
     sendServerNotificationEmail(req, {
       to: [email],
-      title: 'Registration Received — Pending Admin Approval',
-      message: `Hi ${fullName}, your LEYECO III Requisition System registration (${department} — ${safeRole}) has been submitted and is currently pending Administrator approval.`,
+      title: 'Welcome to LEYECO III Requisition System',
+      message: `Hi ${fullName}, your LEYECO III Requisition System account (${department} — ${safeRole}) is now active and ready to use.`,
       ref: email,
-      stage: 'Pending Admin Approval',
-      actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'primary' }],
+      stage: 'Account Active',
+      actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
     }),
   ]);
 
@@ -2285,11 +2343,15 @@ app.post('/api/db/auth/register', async (req, res) => {
 
   return res.status(201).json({
     success: true,
+    activatedImmediately: true,
     adminCreated: false,
     adminNotified,
     hasDatabaseAdmin: adminExists,
     user_id: newUser.id,
-    message: `Registration submitted for ${fullName} (${department}). Status: Pending Approval until an Administrator activates your account and assigns your role.`,
+    user: safeUser,
+    redirect: redirectUrl,
+    loginGreetingMode: 'first_login',
+    message: `Account created for ${fullName} (${department}). Entering your portal...`,
   });
 });
 
@@ -2333,6 +2395,26 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
     !requestedBootstrapAdmin && ALLOWED_SECONDARY_ROLES.has(rawSecRole) && rawSecRole.toLowerCase() !== 'admin' && rawSecRole !== role
       ? rawSecRole
       : '';
+  const requestedRoles = (() => {
+    if (requestedBootstrapAdmin) return ['Admin'];
+    const rawArr = Array.isArray(body.roles) ? body.roles : [role, secondaryRole];
+    const seen = new Set();
+    const out = [];
+    rawArr.forEach((r) => {
+      const val = String(r || '').trim();
+      if (!val || val.toLowerCase() === 'admin') return;
+      if (!ALLOWED_PRIMARY_ROLES.has(val) && !ALLOWED_SECONDARY_ROLES.has(val)) return;
+      const key = val.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(val);
+    });
+    const hasNonReq = out.some((r) => r.toLowerCase() !== 'requestor');
+    const clean = (hasNonReq ? out.filter((r) => r.toLowerCase() !== 'requestor') : out).slice(0, 12);
+    return clean.length ? clean : [role];
+  })();
+  const finalPrimaryRole = requestedRoles[0] || role;
+  const finalSecRole = requestedRoles[1] || secondaryRole;
   const passwordHash = '';
 
   let existing = db.users.find((u) => String(u?.email || '').toLowerCase() === email);
@@ -2399,14 +2481,17 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
     existing.full_name = fullName;
     existing.department = department;
     existing.gender = gender;
-    existing.role = role;
-    existing.secondary_role = secondaryRole;
-    existing.status = 'pending';
+    existing.role = finalPrimaryRole;
+    existing.secondary_role = finalSecRole;
+    existing.roles = requestedRoles;
+    existing.status = 'active';
     if (passwordHash) existing.password_hash = passwordHash;
     existing.updated_at = dbNowIso();
+    existing.last_login_at = dbNowIso();
+    issueSessionCookie(req, res, db, existing);
     saveAccountsDb(db);
     broadcastAdminEvent('users_changed', {
-      reason: 'registration_pending',
+      reason: 'registration_active',
       user: sanitizeDbUser(existing),
     });
   } else if (!existing) {
@@ -2420,18 +2505,20 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       password_hash: passwordHash,
       department,
       gender,
-      role,
-      secondary_role: secondaryRole,
-      status: 'pending',
+      role: finalPrimaryRole,
+      secondary_role: finalSecRole,
+      roles: requestedRoles,
+      status: 'active',
       avatar_url: verified.photoUrl ? String(verified.photoUrl).slice(0, 150000) : null,
       created_at: dbNowIso(),
       updated_at: dbNowIso(),
-      last_login_at: null,
+      last_login_at: dbNowIso(),
     };
     db.users.push(existing);
+    issueSessionCookie(req, res, db, existing);
     saveAccountsDb(db);
     broadcastAdminEvent('users_changed', {
-      reason: 'registration_pending',
+      reason: 'registration_active',
       user: sanitizeDbUser(existing),
     });
   } else {
@@ -2444,33 +2531,35 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       existing.password_hash = passwordHash;
       changed = true;
     }
+    if (String(existing.status || '').toLowerCase() === 'pending') {
+      existing.status = 'active';
+      changed = true;
+    }
+    issueSessionCookie(req, res, db, existing);
     if (changed) saveAccountsDb(db);
   }
 
   const adminEmails = getAdminNotificationEmails(db);
-  const acceptToken = createAdminEmailActionToken(email, 'accept');
-  const rejectToken = createAdminEmailActionToken(email, 'reject');
   const [adminMailSettled] = await Promise.allSettled([
     adminEmails.length
       ? sendServerNotificationEmail(req, {
           to: adminEmails,
-          title: 'New Google Account Registration Pending Approval',
-          message: `${fullName} (${department}) registered via Google (${email}) requesting the ${role}${secondaryRole ? ' + ' + secondaryRole : ''} role. Review & Approve or Reject directly below.`,
+          title: 'New Staff Account Registered (Google)',
+          message: `${fullName} (${department}) registered via Google (${email}) as ${role}${secondaryRole ? ' + ' + secondaryRole : ''} and is now active.`,
           ref: email,
-          stage: 'Pending Admin Approval',
+          stage: 'Active Account',
           actions: [
-            { label: '✓ Review & Accept', url: `/api/db/admin/email-decision?t=${encodeURIComponent(acceptToken)}`, variant: 'approve' },
-            { label: '✕ Review & Reject', url: `/api/db/admin/email-decision?t=${encodeURIComponent(rejectToken)}`, variant: 'reject' },
+            { label: 'View Active Users', url: '/html/admin/dashboard.html', variant: 'primary' },
           ],
         })
       : Promise.resolve({ sent: false, configured: false }),
     sendServerNotificationEmail(req, {
       to: [email],
-      title: 'Registration Received — Pending Admin Approval',
-      message: `Hi ${fullName}, your LEYECO III Requisition System registration via Google (${department} — ${role}) has been submitted and is currently pending Administrator approval.`,
+      title: 'Welcome to LEYECO III Requisition System',
+      message: `Hi ${fullName}, your LEYECO III Requisition System account (${department} — ${role}) is now active and ready to use.`,
       ref: email,
-      stage: 'Pending Admin Approval',
-      actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'primary' }],
+      stage: 'Account Active',
+      actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
     }),
   ]);
 
@@ -2479,8 +2568,10 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
 
   return res.status(200).json({
     success: true,
+    activatedImmediately: true,
     adminNotified,
     user: sanitizeDbUser(existing),
+    redirect: roleRedirectForDb(existing.role),
   });
 });
 
@@ -4741,6 +4832,24 @@ app.post('/api/db/admin/sync-firestore-user', async (req, res) => {
   if (body.role !== undefined && ALLOWED_PRIMARY_ROLES.has(reqRole)) target.role = reqRole;
   if (body.secondary_role !== undefined || body.secondaryRole !== undefined) {
     target.secondary_role = ALLOWED_SECONDARY_ROLES.has(reqSec) && reqSec !== target.role ? reqSec : '';
+  }
+  if (Array.isArray(body.roles)) {
+    const cleaned = [];
+    const seen = new Set();
+    body.roles.forEach((r) => {
+      const val = String(r || '').trim();
+      if (!val || (!ALLOWED_PRIMARY_ROLES.has(val) && !ALLOWED_SECONDARY_ROLES.has(val))) return;
+      const key = val.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      cleaned.push(val);
+    });
+    const hasNonReq = cleaned.some((r) => r.toLowerCase() !== 'requestor');
+    target.roles = (hasNonReq ? cleaned.filter((r) => r.toLowerCase() !== 'requestor') : cleaned).slice(0, 12);
+    if (target.roles.length) {
+      target.role = target.roles[0];
+      target.secondary_role = target.roles[1] || '';
+    }
   }
   target.updated_at = dbNowIso();
 

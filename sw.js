@@ -1,6 +1,6 @@
 /* LEYECO III — Installable PWA & Notification Service Worker */
 
-const CACHE_NAME = 'leyeco-pwa-shell-v95';
+const CACHE_NAME = 'leyeco-pwa-shell-v113';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -61,7 +61,8 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname.startsWith('/php/') ||
-    url.pathname === '/firebase-applet-config.json'
+    url.pathname === '/firebase-applet-config.json' ||
+    url.pathname.toLowerCase().endsWith('.pptx')
   ) {
     return;
   }

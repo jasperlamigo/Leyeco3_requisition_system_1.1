@@ -648,7 +648,7 @@
   function formatCanvassRoleSummary(u) {
     const primary = String(u?.role || 'Canvasing').trim();
     const sec = String(u?.secondary_role || u?.secondaryRole || '').trim();
-    if (sec && sec.toLowerCase() !== primary.toLowerCase()) {
+    if (sec && sec.toLowerCase() !== primary.toLowerCase() && sec.toLowerCase() !== 'requestor') {
       return `${primary} / ${sec}`;
     }
     return primary;
@@ -1352,13 +1352,6 @@
     e.preventDefault();
     hideBanner(approverReqBanner);
 
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit this requisition' })
-    ) {
-      return;
-    }
-
     const u = resolveCurrentUserObj();
     const requestorName = (approverReqName?.value || u.full_name || '').trim();
     const requestorRole = (approverReqRole?.value || formatCanvassRoleSummary(u)).trim();
@@ -1386,23 +1379,20 @@
       return;
     }
 
-    if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
-      showBanner(approverReqBanner, 'Please affix your live e-signature before submitting.', true);
-      return;
-    }
-
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
-        lockKey: 'canvass_own_req_submit',
-        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
-        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
-      }))
-    ) {
-      return;
-    }
-
     const submitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
+    if (submitBtn?.disabled) return;
+
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'submit FM-PUR-05',
+          roleKey: u.role || 'Canvasing',
+        })
+      : Store.getCurrentUserSignatureState?.(u.role || 'Canvasing')?.specimenSignature || '';
+
+    if (!signatureDataUrl) {
+      return;
+    }
+
     if (submitBtn) submitBtn.disabled = true;
     try {
       if (editingOwnReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
@@ -1414,7 +1404,7 @@
               department,
               purpose,
               items,
-              signatureDataUrl: approverReqSigPad.toDataURL(),
+              signatureDataUrl,
             })
           : Store.resubmitRequisition({
               reqId: editingOwnReqId,
@@ -1423,7 +1413,7 @@
               department,
               purpose,
               items,
-              signatureDataUrl: approverReqSigPad.toDataURL(),
+              signatureDataUrl,
             }));
         if (!updated) {
           showBanner(approverReqBanner, 'Could not update requisition in Cloud Firestore. Please try again.', true);
@@ -1448,7 +1438,7 @@
             department,
             purpose,
             items,
-            signatureDataUrl: approverReqSigPad.toDataURL(),
+            signatureDataUrl,
             submittedByRole: u.role || 'Canvasing',
           })
         : Store.createRequisition({
@@ -1457,7 +1447,7 @@
             department,
             purpose,
             items,
-            signatureDataUrl: approverReqSigPad.toDataURL(),
+            signatureDataUrl,
             submittedByRole: u.role || 'Canvasing',
           }));
 
@@ -1648,14 +1638,44 @@
     hideBanner(liveSignMessage);
   }
 
-  function openPreparedSignModal() {
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the Purchase Order' })
-    ) {
-      return;
+  async function signPurchaseOrderWithSignature(signatureDataUrl, feedbackBannerEl, triggerBtn) {
+    if (isSigningPo || !selectedReqNo || !signatureDataUrl) return;
+    isSigningPo = true;
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const signerName = resolveCurrentSignerName();
+      const signedAt = Store.formatNow();
+      const savePoFn = Store.saveCanvassPoDraftAsync || Store.saveCanvassPoDraft;
+      await savePoFn(selectedReqNo, {
+        preparedByName: signerName,
+        preparedBySignature: signatureDataUrl,
+        preparedBySignedAt: signedAt,
+      });
+      Store.notifyRequestorBacSigned?.({
+        rfControlNo: selectedReqNo,
+        signerName,
+        signerRole: resolveCurrentSignerRoleLabel(),
+        formLabel: 'Purchase Order (Canvassing)',
+      });
+      closeLiveSigModal();
+      poInlineSignPad?.clear();
+      renderWorkspace();
+      flashPoSavedIndicator();
+      if (feedbackBannerEl) {
+        showBanner(feedbackBannerEl, `Signature submitted for ${signerName}.`);
+      }
+    } catch (err) {
+      if (feedbackBannerEl) {
+        showBanner(feedbackBannerEl, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+      }
+    } finally {
+      isSigningPo = false;
+      if (triggerBtn) triggerBtn.disabled = false;
     }
-    if (!selectedReqNo) return;
+  }
+
+  async function openPreparedSignModal() {
+    if (isSigningPo || !selectedReqNo) return;
     const activeReq = getSelectedRequisition();
     if (activeReq && Store.isSelfApprovalBlocked?.(activeReq)) {
       showBanner(
@@ -1665,21 +1685,13 @@
       );
       return;
     }
-    hideBanner(liveSignMessage);
-    liveSignModal?.classList.remove('hidden');
-    requestAnimationFrame(() => {
-      if (!liveSignPad && liveSignCanvas) {
-        liveSignPad = Store.createSignaturePad(liveSignCanvas);
-        const schedule = () => requestAnimationFrame(updateLiveSigPreview);
-        ['pointerdown', 'pointermove', 'pointerup', 'mouseup', 'touchend'].forEach((evt) => {
-          liveSignCanvas.addEventListener(evt, schedule, { passive: true });
-        });
-      } else {
-        liveSignPad?.clear();
-        liveSignPad?.resize();
-      }
-      updateLiveSigPreview();
-    });
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'sign the Purchase Order',
+        })
+      : Store.getCurrentUserSignatureState?.()?.specimenSignature || '';
+    if (!signatureDataUrl) return;
+    await signPurchaseOrderWithSignature(signatureDataUrl, canvassMessage, openPreparedSignBtn);
   }
 
   openPreparedSignBtn?.addEventListener('click', openPreparedSignModal);
@@ -1801,12 +1813,6 @@
   submitPoInlineSignBtn?.addEventListener('click', async () => {
     if (isSigningPo) return;
     hideBanner(poInlineSigBanner);
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the Purchase Order' })
-    ) {
-      return;
-    }
     if (!selectedReqNo) return;
     const activeReq = getSelectedRequisition();
     if (activeReq && Store.isSelfApprovalBlocked?.(activeReq)) {
@@ -1817,49 +1823,13 @@
       );
       return;
     }
-    if (!poInlineSignPad || poInlineSignPad.isEmpty()) {
-      showBanner(poInlineSigBanner, 'Please draw your signature first before submitting.', true);
-      return;
-    }
-
-    isSigningPo = true;
-    submitPoInlineSignBtn.disabled = true;
-    try {
-      if (
-        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-        !(await Store.verifyPadSignatureMatch(poInlineSignPad, {
-          lockKey: 'canvass_inline_sign',
-          buttonEl: submitPoInlineSignBtn,
-          onMismatch: (msg) => showBanner(poInlineSigBanner, msg, true),
-        }))
-      ) {
-        return;
-      }
-      const signerName = resolveCurrentSignerName();
-      const signatureDataUrl = poInlineSignPad.toDataURL();
-      const signedAt = Store.formatNow();
-      const savePoFn = Store.saveCanvassPoDraftAsync || Store.saveCanvassPoDraft;
-      await savePoFn(selectedReqNo, {
-        preparedByName: signerName,
-        preparedBySignature: signatureDataUrl,
-        preparedBySignedAt: signedAt,
-      });
-      Store.notifyRequestorBacSigned?.({
-        rfControlNo: selectedReqNo,
-        signerName,
-        signerRole: resolveCurrentSignerRoleLabel(),
-        formLabel: 'Purchase Order (Canvassing)',
-      });
-      poInlineSignPad.clear();
-      renderWorkspace();
-      flashPoSavedIndicator();
-      showBanner(poInlineSigBanner, `Signature submitted for ${signerName}.`);
-    } catch (err) {
-      showBanner(poInlineSigBanner, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
-    } finally {
-      isSigningPo = false;
-      submitPoInlineSignBtn.disabled = false;
-    }
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'sign the Purchase Order',
+        })
+      : Store.getCurrentUserSignatureState?.()?.specimenSignature || '';
+    if (!signatureDataUrl) return;
+    await signPurchaseOrderWithSignature(signatureDataUrl, poInlineSigBanner, submitPoInlineSignBtn);
   });
 
   // Issue PO & Dispatch PO Email (Cloud Firestore-authoritative + SMTP dispatch)

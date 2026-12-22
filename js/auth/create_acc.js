@@ -215,11 +215,169 @@ function showMessage(text, isError = false) {
 
 const regRoleSelect = document.getElementById("regRole");
 const regSecondaryRoleSelect = document.getElementById("regSecondaryRole");
+const regAddRoleBtn = document.getElementById("regAddRoleBtn");
+const regExtraRolePicker = document.getElementById("regExtraRolePicker");
+const regConfirmAddRoleBtn = document.getElementById("regConfirmAddRoleBtn");
+const regCancelAddRoleBtn = document.getElementById("regCancelAddRoleBtn");
+const regSelectedRolesChips = document.getElementById("regSelectedRolesChips");
 const cachedAdminOptionEl =
   regRoleSelect?.querySelector?.('option[data-admin-role-option], option[value="Admin"]') || null;
 const cachedSecAdminOptionEl =
   regSecondaryRoleSelect?.querySelector?.('option[data-admin-role-option], option[value="Admin"]') || null;
 let knownHasDatabaseAdmin = null;
+let selectedExtraRoles = [];
+
+const MULTI_ROLE_NON_ADMIN_OPTIONS = [
+  "Department Head",
+  "Warehouse Head",
+  "Budget Officer",
+  "Internal Auditor",
+  "General Manager",
+  "Canvasing",
+  "BAC Member",
+  "BAC Vice-Chairperson",
+  "BAC Chairperson",
+  "BAC Secretary",
+];
+
+function canonRoleAlias(r) {
+  const s = String(r || "").trim().toLowerCase();
+  if (s === "warehouse head" || s === "warehouse section head") return "warehouse head";
+  if (s === "auditor" || s === "internal auditor") return "internal auditor";
+  if (s === "bac vice -chairperson" || s === "bac vice-chairperson") return "bac vice-chairperson";
+  if (s === "canvasing" || s === "canvassing" || s === "canvasser") return "canvasing";
+  if (s === "requester" || s === "requestor") return "requestor";
+  return s;
+}
+
+function getAllSelectedRegRoles() {
+  const primary = String(regRoleSelect?.value || "").trim();
+  const seen = new Set();
+  const list = [];
+  const push = (r) => {
+    const clean = String(r || "").trim();
+    if (!clean) return;
+    const key = canonRoleAlias(clean);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    list.push(clean);
+  };
+  if (primary) push(primary);
+  if (primary !== "Admin") {
+    selectedExtraRoles.forEach((r) => {
+      if (String(r || "").trim() !== "Admin") push(r);
+    });
+  }
+  const hasNonReq = list.some((r) => canonRoleAlias(r) !== "requestor");
+  return hasNonReq ? list.filter((r) => canonRoleAlias(r) !== "requestor") : list;
+}
+
+function renderSelectedRegRolesChips() {
+  if (!regSelectedRolesChips) return;
+  const primary = String(regRoleSelect?.value || "").trim();
+  const isAdminPrimary = primary === "Admin";
+  if (regAddRoleBtn) {
+    regAddRoleBtn.classList.toggle("hidden", isAdminPrimary);
+  }
+  if (isAdminPrimary) {
+    selectedExtraRoles = [];
+    regExtraRolePicker?.classList.add("hidden");
+  }
+  const allRoles = getAllSelectedRegRoles();
+  if (!allRoles.length || (allRoles.length === 1 && !selectedExtraRoles.length)) {
+    regSelectedRolesChips.innerHTML = "";
+    regSelectedRolesChips.classList.add("hidden");
+    return;
+  }
+  regSelectedRolesChips.classList.remove("hidden");
+  regSelectedRolesChips.innerHTML = allRoles
+    .map((r) => {
+      const safe = String(r).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+      const isPrimaryChip = canonRoleAlias(r) === canonRoleAlias(primary);
+      return `<span class="reg-role-chip${isPrimaryChip ? " is-primary" : ""}">
+        <span>${safe}</span>
+        ${isPrimaryChip ? "" : `<button type="button" class="reg-role-chip-remove" data-remove-role="${safe}" aria-label="Remove ${safe}" title="Remove ${safe}">&#10005;</button>`}
+      </span>`;
+    })
+    .join("");
+  regSelectedRolesChips.querySelectorAll("[data-remove-role]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-remove-role") || "";
+      const targetKey = canonRoleAlias(target);
+      selectedExtraRoles = selectedExtraRoles.filter((x) => canonRoleAlias(x) !== targetKey);
+      renderSelectedRegRolesChips();
+      refreshExtraRolePickerOptions();
+      saveRegistrationDraft();
+    });
+  });
+}
+
+function refreshExtraRolePickerOptions() {
+  if (!regSecondaryRoleSelect) return;
+  const chosenKeys = new Set(getAllSelectedRegRoles().map(canonRoleAlias));
+  const opts = ['<option value="">Select additional role...</option>'];
+  MULTI_ROLE_NON_ADMIN_OPTIONS.forEach((roleName) => {
+    if (!chosenKeys.has(canonRoleAlias(roleName))) {
+      opts.push(`<option value="${roleName}">${roleName}</option>`);
+    }
+  });
+  regSecondaryRoleSelect.innerHTML = opts.join("");
+}
+
+function bindMultiRolePicker() {
+  if (!regAddRoleBtn || regAddRoleBtn.dataset.bound) return;
+  regAddRoleBtn.dataset.bound = "1";
+  regAddRoleBtn.addEventListener("click", () => {
+    if (String(regRoleSelect?.value || "").trim() === "Admin") {
+      showMessage("Admin role cannot be combined with other roles.", true);
+      return;
+    }
+    refreshExtraRolePickerOptions();
+    regExtraRolePicker?.classList.remove("hidden");
+    regSecondaryRoleSelect?.focus?.();
+  });
+  regCancelAddRoleBtn?.addEventListener("click", () => {
+    regExtraRolePicker?.classList.add("hidden");
+    if (regSecondaryRoleSelect) regSecondaryRoleSelect.value = "";
+  });
+  const confirmAdd = () => {
+    const picked = String(regSecondaryRoleSelect?.value || "").trim();
+    if (!picked) {
+      showMessage("Please choose a role from the dropdown first.", true);
+      return;
+    }
+    if (picked === "Admin") {
+      showMessage("Admin cannot be added in multi-role selection.", true);
+      return;
+    }
+    const pickedKey = canonRoleAlias(picked);
+    if (getAllSelectedRegRoles().some((x) => canonRoleAlias(x) === pickedKey)) {
+      showMessage(`${picked} is already selected.`, true);
+      return;
+    }
+    if (!String(regRoleSelect?.value || "").trim() || canonRoleAlias(regRoleSelect?.value) === "requestor") {
+      // Promote first real approver/BAC role if primary was empty or redundant Requestor
+      if (regRoleSelect) regRoleSelect.value = picked;
+    } else {
+      selectedExtraRoles.push(picked);
+    }
+    if (regSecondaryRoleSelect) regSecondaryRoleSelect.value = "";
+    regExtraRolePicker?.classList.add("hidden");
+    renderSelectedRegRolesChips();
+    refreshExtraRolePickerOptions();
+    saveRegistrationDraft();
+  };
+  regConfirmAddRoleBtn?.addEventListener("click", confirmAdd);
+  regRoleSelect?.addEventListener("change", () => {
+    const nextPrimaryKey = canonRoleAlias(regRoleSelect.value);
+    if (nextPrimaryKey) {
+      selectedExtraRoles = selectedExtraRoles.filter((x) => canonRoleAlias(x) !== nextPrimaryKey);
+    }
+    renderSelectedRegRolesChips();
+    refreshExtraRolePickerOptions();
+  });
+}
+bindMultiRolePicker();
 
 function applyAdminRoleVisibility(hasDbAdmin) {
   knownHasDatabaseAdmin = Boolean(hasDbAdmin);
@@ -349,12 +507,13 @@ function showPendingApprovalNotice(info = {}) {
   const statusEl = document.getElementById("pendingDetailStatus");
   const subtitleEl = document.getElementById("pendingApprovalSubtitle");
 
-  const primaryRole = String(info.role || "").trim();
-  const secRole = String(info.secondaryRole || info.secondary_role || "").trim();
+  const rolesList = Array.isArray(info.roles) && info.roles.length
+    ? info.roles.filter(Boolean)
+    : [String(info.role || "").trim(), String(info.secondaryRole || info.secondary_role || "").trim()].filter(Boolean);
   if (nameEl) nameEl.textContent = String(info.fullName || info.full_name || "Registered User").trim() || "Registered User";
   if (emailEl) emailEl.textContent = String(info.email || "").trim() || "—";
   if (deptEl) deptEl.textContent = String(info.department || "").trim() || "Pending Assignment";
-  if (roleEl) roleEl.textContent = primaryRole ? `${primaryRole}${secRole ? " / " + secRole : ""}` : "Pending Admin Assignment";
+  if (roleEl) roleEl.textContent = rolesList.length ? rolesList.join(" / ") : "Pending Admin Assignment";
   if (statusEl) statusEl.textContent = String(info.status || "Pending Approval").trim() || "Pending Approval";
   if (subtitleEl && info.customSubtitle) subtitleEl.textContent = info.customSubtitle;
 
@@ -536,19 +695,30 @@ async function waitForCloudAuthSdk(timeoutMs = 15000) {
 
 if (regGoogleVerifyBtn) {
   regGoogleVerifyBtn.addEventListener("click", async () => {
+    if (regGoogleVerifyBtn.disabled) return;
     const labelSpan = regGoogleVerifyBtn.querySelector("span") || regGoogleVerifyBtn;
     regGoogleVerifyBtn.disabled = true;
     labelSpan.textContent = "Connecting to Google...";
     setEmailVerifyStatus("Opening Google verification popup...", "info");
     try {
-      const sdk = await waitForCloudAuthSdk(15000);
-      if (!sdk || typeof sdk.verifyGoogleForRegistration !== "function") {
-        const msg = "Google verification is unavailable right now. Please refresh or use Send Code.";
-        setEmailVerifyStatus(msg, "error");
-        showMessage(msg, true);
-        return;
+      const readySdk =
+        window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.verifyGoogleForRegistration === "function"
+          ? window.LeyecoFirebaseSDK
+          : null;
+      let res;
+      if (readySdk) {
+        const verifyPromise = readySdk.verifyGoogleForRegistration();
+        res = await verifyPromise;
+      } else {
+        const sdk = await waitForCloudAuthSdk(15000);
+        if (!sdk || typeof sdk.verifyGoogleForRegistration !== "function") {
+          const msg = "Google verification is unavailable right now. Please refresh or use Send Code.";
+          setEmailVerifyStatus(msg, "error");
+          showMessage(msg, true);
+          return;
+        }
+        res = await sdk.verifyGoogleForRegistration();
       }
-      const res = await sdk.verifyGoogleForRegistration();
       if (!res?.ok) {
         if (res?.pendingApproval || res?.alreadyPending) {
           setEmailVerifyStatus("");
@@ -755,7 +925,8 @@ function saveRegistrationDraft() {
       department: String(regDepartmentSelectEl?.value || ""),
       gender: String(regGenderSelectEl?.value || ""),
       role: String(regRoleSelect?.value || ""),
-      secondary_role: String(regSecondaryRoleSelect?.value || ""),
+      secondary_role: String(selectedExtraRoles[0] || ""),
+      extra_roles: selectedExtraRoles.slice(),
       email: String(regEmailInput?.value || "").trim(),
     };
     sessionStorage.setItem(REG_DRAFT_STORAGE_KEY, JSON.stringify(draft));
@@ -794,16 +965,59 @@ function restoreRegistrationDraft() {
       const hasOpt = Array.from(regRoleSelect.options || []).some((o) => o.value === draft.role);
       if (hasOpt) regRoleSelect.value = draft.role;
     }
-    if (regSecondaryRoleSelect && !regSecondaryRoleSelect.value && draft.secondary_role) {
-      const hasOpt = Array.from(regSecondaryRoleSelect.options || []).some((o) => o.value === draft.secondary_role);
-      if (hasOpt) regSecondaryRoleSelect.value = draft.secondary_role;
+    if (Array.isArray(draft.extra_roles) && draft.extra_roles.length) {
+      selectedExtraRoles = draft.extra_roles.filter((r) => MULTI_ROLE_NON_ADMIN_OPTIONS.includes(r));
+    } else if (draft.secondary_role && MULTI_ROLE_NON_ADMIN_OPTIONS.includes(draft.secondary_role)) {
+      selectedExtraRoles = [draft.secondary_role];
     }
+    renderSelectedRegRolesChips();
+    refreshExtraRolePickerOptions();
     if (regEmailInput && !regEmailInput.value && draft.email) {
       regEmailInput.value = draft.email;
     }
   } catch (e) {
     // ignore invalid draft JSON
   }
+}
+
+function enterPortalAfterSignup(userObj, fallbackRedirect = "") {
+  if (!userObj) return false;
+  const loginSessionId = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const sessionUser = Object.assign({}, userObj, { loginSessionId });
+  try {
+    sessionStorage.removeItem("leyeco_sig_gate_pending");
+    sessionStorage.setItem("leyeco_login_session_id", loginSessionId);
+  } catch (_e) {
+    // ignore
+  }
+  try {
+    localStorage.setItem("leyeco_current_user", JSON.stringify(sessionUser));
+    localStorage.setItem("leyeco_firebase_session_v1", JSON.stringify(sessionUser));
+  } catch (_e) {
+    // ignore
+  }
+  let targetRedirect =
+    fallbackRedirect ||
+    sessionUser.redirect ||
+    window.LeyecoData?.roleRedirect?.(sessionUser.role) ||
+    "../requestor/dashboard.html";
+  const primaryRoleNorm = String(sessionUser.role || "").trim().toLowerCase();
+  const secondaryRoleRaw = String(sessionUser.secondary_role || sessionUser.secondaryRole || "").trim();
+  const rolesList =
+    Array.isArray(sessionUser.roles) && sessionUser.roles.length
+      ? sessionUser.roles.map((r) => String(r || "").trim()).filter(Boolean)
+      : [sessionUser.role, secondaryRoleRaw].map((r) => String(r || "").trim()).filter(Boolean);
+  const firstNonReqRole = rolesList.find((r) => {
+    const rl = r.toLowerCase();
+    return rl !== "requestor" && rl !== "requester";
+  });
+  if ((primaryRoleNorm === "requestor" || primaryRoleNorm === "requester") && firstNonReqRole) {
+    targetRedirect = window.LeyecoData?.roleRedirect?.(firstNonReqRole) || targetRedirect;
+  }
+  setTimeout(() => {
+    window.location.href = targetRedirect;
+  }, 150);
+  return true;
 }
 
 if (createAccForm) {
@@ -820,15 +1034,15 @@ if (createAccForm) {
     const department = document.getElementById("regDepartment").value;
     const gender = document.getElementById("regGender")?.value || "";
     const roleEl = document.getElementById("regRole");
-    const role = roleEl ? roleEl.value : "";
-    const secRoleEl = document.getElementById("regSecondaryRole");
-    const secondaryRole = secRoleEl && secRoleEl.value !== role ? secRoleEl.value : "";
+    const allSelectedRoles = getAllSelectedRegRoles();
+    const role = allSelectedRoles[0] || (roleEl ? roleEl.value : "");
+    const secondaryRole = allSelectedRoles[1] || "";
     const email = document.getElementById("regEmail").value.trim().toLowerCase();
     const password = document.getElementById("regPassword").value;
     const confirmPassword = document.getElementById("regConfirmPassword").value;
 
     if (!department || !gender || !role) {
-      showMessage("Please select your Department, Gender, and Role.", true);
+      showMessage("Please select your Department, Gender, and at least one Role.", true);
       return;
     }
 
@@ -891,10 +1105,8 @@ if (createAccForm) {
     const submitBtn = createAccForm.querySelector('button[type="submit"]');
     if (submitBtn) {
       submitBtn.disabled = true;
-      (submitBtn.querySelector(".auth-btn-label") || submitBtn).textContent = "Submitting Registration...";
+      (submitBtn.querySelector(".auth-btn-label") || submitBtn).textContent = "Creating Account...";
     }
-
-    const pendingMsg = `Registration submitted for ${name} (${department}). Status: Pending Approval. Once approved by the Administrator, you can sign in on the Login page using Continue with Google${password ? " or your password" : ""}.`;
 
     try {
       if (isGoogleVerified) {
@@ -909,6 +1121,7 @@ if (createAccForm) {
           gender,
           role,
           secondary_role: secondaryRole,
+          roles: allSelectedRoles,
           email,
           password,
           avatarUrl: googleVerifiedProfile?.photoURL || "",
@@ -922,6 +1135,7 @@ if (createAccForm) {
               department: cloudRes.department || department,
               role: cloudRes.role || role,
               secondaryRole: cloudRes.secondaryRole || secondaryRole,
+              roles: cloudRes.roles || allSelectedRoles,
               status: cloudRes.status || "Pending Approval",
             });
             return;
@@ -935,29 +1149,19 @@ if (createAccForm) {
           return;
         }
         clearRegistrationDraft();
+        selectedExtraRoles = [];
         createAccForm.reset();
+        renderSelectedRegRolesChips();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
         if (cloudRes.adminCreated || cloudRes.consumeRecoveryToken) {
           clearAdminRecreateToken();
         }
-        await syncAdminRoleVisibility();
-        if (cloudRes.adminCreated) {
-          showMessage(cloudRes.message || "First Administrator account created. You may now sign in with Google.", false);
-        } else {
-          const shown = showPendingApprovalNotice({
-            fullName: cloudRes.fullName || name,
-            email: cloudRes.email || email,
-            department: cloudRes.department || department,
-            role: cloudRes.role || role,
-            secondaryRole: cloudRes.secondaryRole || secondaryRole,
-            status: "Pending Approval",
-            customSubtitle:
-              "Your registration has been saved online and is waiting for Administrator review and activation.",
-          });
-          if (!shown) {
-            showMessage(cloudRes.message || pendingMsg, false);
-          }
+        if (cloudRes.user) {
+          enterPortalAfterSignup(cloudRes.user, cloudRes.redirect || "");
+          return;
         }
+        await syncAdminRoleVisibility();
+        showMessage(cloudRes.message || "Account created! You may now sign in.", false);
         return;
       }
 
@@ -970,6 +1174,7 @@ if (createAccForm) {
           gender,
           role,
           secondary_role: secondaryRole,
+          roles: allSelectedRoles,
           email,
           password,
           email_verification_token: emailVerificationToken,
@@ -990,29 +1195,19 @@ if (createAccForm) {
           return;
         }
         clearRegistrationDraft();
+        selectedExtraRoles = [];
         createAccForm.reset();
+        renderSelectedRegRolesChips();
         resetEmailVerification({ keepStatus: false, resetCooldown: true });
         if (data.adminCreated) {
           clearAdminRecreateToken();
         }
-        await syncAdminRoleVisibility();
-        if (data.adminCreated) {
-          showMessage(data.message || "First Administrator account created. You may now sign in.", false);
-        } else {
-          const shown = showPendingApprovalNotice({
-            fullName: name,
-            email,
-            department,
-            role,
-            secondaryRole,
-            status: "Pending Approval",
-            customSubtitle:
-              "Your registration has been submitted and is waiting for Administrator review and activation.",
-          });
-          if (!shown) {
-            showMessage(data.message || pendingMsg, false);
-          }
+        if (data.user) {
+          enterPortalAfterSignup(Object.assign({}, data.user, { authSource: "server" }), data.redirect || "");
+          return;
         }
+        await syncAdminRoleVisibility();
+        showMessage(data.message || "Account created! You may now sign in.", false);
         return;
       }
 

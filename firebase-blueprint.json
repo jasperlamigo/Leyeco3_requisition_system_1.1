@@ -145,6 +145,10 @@
           "maxLength": 60,
           "description": "Optional secondary portal role."
         },
+        "roles": {
+          "type": "array",
+          "description": "Optional array of all assigned non-duplicate portal roles (up to 12)."
+        },
         "status": {
           "type": "string",
           "enum": ["pending", "active", "inactive", "deactivated", "rejected"],
@@ -1322,6 +1326,111 @@
         "updatedByUid",
         "updatedAt"
       ]
+    },
+    "RoleRequest": {
+      "title": "RoleRequest",
+      "description": "Request from an active staff member to add an additional non-Admin portal role, requiring Administrator approval.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID matching path variable."
+        },
+        "numericId": {
+          "type": "number",
+          "description": "Numeric request identifier."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the requesting staff member."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the requesting staff member."
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Email address of the requesting staff member."
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Current department of the requesting staff member."
+        },
+        "currentRoles": {
+          "type": "array",
+          "description": "Snapshot of the user's current roles when submitted."
+        },
+        "requestedRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Requested additional non-Admin role."
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional reason for requesting the additional role."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "maxLength": 20,
+          "description": "Administrator review status."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional Administrator note upon review."
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted submission timestamp."
+        },
+        "reviewedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Formatted review timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "requestId",
+        "numericId",
+        "ownerUid",
+        "userName",
+        "userEmail",
+        "department",
+        "currentRoles",
+        "requestedRole",
+        "reason",
+        "status",
+        "adminNote",
+        "submittedAt",
+        "reviewedAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1384,6 +1493,10 @@
     "/drafts/{draftId}": {
       "schema": { "$ref": "#/entities/RequisitionDraft" },
       "description": "Owner-scoped saved FM-PUR-05 requisition drafts persisted before signing and submission."
+    },
+    "/role_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RoleRequest" },
+      "description": "Staff requests for additional non-Admin roles awaiting Administrator approval."
     }
   }
 }

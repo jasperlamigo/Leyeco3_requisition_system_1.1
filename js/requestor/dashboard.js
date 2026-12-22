@@ -910,13 +910,6 @@
   requisitionForm?.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit FM-PUR-05' })
-    ) {
-      return;
-    }
-
     const requestorName = (reqRequestorNameInput?.value || '').trim();
     const requestorRole = (reqRequestorRoleInput?.value || '').trim();
     const department = document.getElementById('reqDepartment')?.value || '';
@@ -924,27 +917,6 @@
 
     if (!requestorName || !requestorRole || !department || !purpose) {
       showBanner(reqBanner, 'Please complete Name, Role, Department, and Purpose before submitting.', true);
-      return;
-    }
-
-    if (!requestorSigPad || requestorSigPad.isEmpty()) {
-      showBanner(reqBanner, 'Please sign on the Requested By Signature Pad before submitting FM-PUR-05.', true);
-      requestorSigCanvas?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: 'Requestor' }) &&
-      !(await Store.verifyPadSignatureMatch(requestorSigPad, {
-        lockKey: 'requestor_req_submit',
-        roleKey: 'Requestor',
-        buttonEl: requisitionForm?.querySelector?.('[type="submit"]') || null,
-        onMismatch: (msg) => {
-          showBanner(reqBanner, msg, true);
-          requestorSigCanvas?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        },
-      }))
-    ) {
       return;
     }
 
@@ -966,6 +938,18 @@
     }
 
     if (submitReqBtn?.disabled) return;
+
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'submit FM-PUR-05',
+          roleKey: 'Requestor',
+        })
+      : Store.getCurrentUserSignatureState?.('Requestor')?.specimenSignature || '';
+
+    if (!signatureDataUrl) {
+      return;
+    }
+
     const prevSubmitDisabled = Boolean(submitReqBtn?.disabled);
     if (submitReqBtn) submitReqBtn.disabled = true;
 
@@ -979,7 +963,7 @@
           department,
           purpose,
           items,
-          signatureDataUrl: requestorSigPad.toDataURL(),
+          signatureDataUrl,
         });
         if (!updated) {
           showBanner(reqBanner, 'Unable to resubmit this requisition. Please verify ownership and try again.', true);
@@ -1002,7 +986,7 @@
         department,
         purpose,
         items,
-        signatureDataUrl: requestorSigPad.toDataURL(),
+        signatureDataUrl,
       });
       if (!created || !created.rf_control_no) {
         showBanner(reqBanner, 'Failed to save requisition in Cloud Firestore. Please try again.', true);

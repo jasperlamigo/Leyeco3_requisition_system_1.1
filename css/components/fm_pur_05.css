@@ -4,15 +4,35 @@
  * ========================================================================== */
 
 .fm-pur-05-scroll {
+  display: block;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   overscroll-behavior-x: contain;
-  padding: 0.35rem 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(2, 132, 199, 0.55) rgba(148, 163, 184, 0.16);
+  padding: 0.35rem 0 0.65rem;
   margin-left: auto;
   margin-right: auto;
   box-sizing: border-box;
+}
+
+.fm-pur-05-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.fm-pur-05-scroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+}
+
+.fm-pur-05-scroll::-webkit-scrollbar-thumb {
+  background: rgba(2, 132, 199, 0.55);
+  border-radius: 999px;
 }
 
 .fm-pur-05-sheet,
@@ -30,6 +50,7 @@
   padding: 1.25rem 1.35rem 1rem;
   font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  touch-action: pan-x pan-y;
 }
 
 /* Header */

@@ -146,6 +146,43 @@ const VALID_SECONDARY_ROLES = new Set([
   'BAC Secretary',
 ]);
 
+function canonicalizeRoleAliasForDedup(roleVal) {
+  const r = String(roleVal || '').trim().toLowerCase();
+  if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
+  if (r === 'auditor' || r === 'internal auditor') return 'internal auditor';
+  if (r === 'bac vice -chairperson' || r === 'bac vice-chairperson') return 'bac vice-chairperson';
+  if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser') return 'canvasing';
+  if (r === 'requester' || r === 'requestor') return 'requestor';
+  return r;
+}
+
+function normalizeUserRolesList({ role = '', secondaryRole = '', roles = null, allowAdmin = true } = {}) {
+  const rawList = [];
+  if (Array.isArray(roles)) rawList.push(...roles);
+  if (role) rawList.push(role);
+  if (secondaryRole) rawList.push(secondaryRole);
+
+  const seen = new Set();
+  const deduped = [];
+  rawList.forEach((entry) => {
+    const clean = String(entry || '').trim();
+    if (!clean) return;
+    if (!VALID_ROLES.has(clean)) return;
+    if (!allowAdmin && clean === 'Admin') return;
+    const key = canonicalizeRoleAliasForDedup(clean);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    deduped.push(clean);
+  });
+
+  const hasNonRequestor = deduped.some((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor');
+  const finalRoles = hasNonRequestor
+    ? deduped.filter((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor')
+    : deduped;
+
+  return finalRoles.slice(0, 12);
+}
+
 const VALID_REQUISITION_STAGES = new Set([
   'Department Head',
   'Warehouse Section Head',
@@ -228,12 +265,161 @@ function isApproverRoleName(roleVal) {
   ].includes(r);
 }
 
+function isTransientFirestoreOfflineError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  const code = String(err?.code || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('the client is offline') ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('could not reach cloud firestore')
+  );
+}
+
+function decodeFirestoreRestValue(v) {
+  if (!v || typeof v !== 'object') return undefined;
+  if ('stringValue' in v) return String(v.stringValue);
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) {
+    const raw = String(v.timestampValue);
+    const ms = Date.parse(raw);
+    if (!Number.isNaN(ms)) {
+      return {
+        seconds: Math.floor(ms / 1000),
+        nanoseconds: (ms % 1000) * 1e6,
+        toDate: () => new Date(ms),
+        toMillis: () => ms,
+        toString: () => raw,
+      };
+    }
+    return raw;
+  }
+  if ('arrayValue' in v) {
+    const vals = Array.isArray(v.arrayValue?.values) ? v.arrayValue.values : [];
+    return vals.map(decodeFirestoreRestValue);
+  }
+  if ('mapValue' in v) {
+    const obj = {};
+    const fields = v.mapValue?.fields || {};
+    for (const [k, fv] of Object.entries(fields)) {
+      obj[k] = decodeFirestoreRestValue(fv);
+    }
+    return obj;
+  }
+  return undefined;
+}
+
+function buildFirestoreRestDocUrl(docPath, includeApiKey = false) {
+  const projectId = String(firebaseConfig?.projectId || '').trim();
+  const databaseId = String(firebaseConfig?.firestoreDatabaseId || '(default)').trim() || '(default)';
+  const apiKey = String(firebaseConfig?.apiKey || '').trim();
+  if (!projectId || !docPath) return '';
+  const encodedPath = String(docPath)
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+  if (!encodedPath) return '';
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/${encodedPath}`;
+  return includeApiKey && apiKey ? `${base}?key=${encodeURIComponent(apiKey)}` : base;
+}
+
+async function fetchDocViaFirestoreRest(docRef) {
+  const docPath = String(docRef?.path || '').trim();
+  if (!docPath || !firebaseConfig?.projectId) return null;
+
+  let idToken = '';
+  if (auth?.currentUser) {
+    try {
+      idToken = await auth.currentUser.getIdToken();
+    } catch (_tokErr) {
+      idToken = '';
+    }
+  }
+
+  const url = buildFirestoreRestDocUrl(docPath, !idToken);
+  if (!url) return null;
+
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+  try {
+    const headers = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+    const resp = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      headers,
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (resp.status === 404) {
+      return {
+        id: docRef.id,
+        ref: docRef,
+        exists: () => false,
+        data: () => undefined,
+        metadata: { fromCache: false, hasPendingWrites: false },
+      };
+    }
+    if (resp.status === 403) {
+      const permErr = new Error('Missing or insufficient permissions.');
+      permErr.code = 'permission-denied';
+      throw permErr;
+    }
+    if (!resp.ok) {
+      return null;
+    }
+    const json = await resp.json();
+    const fields = json?.fields && typeof json.fields === 'object' ? json.fields : {};
+    const decoded = {};
+    for (const [k, fv] of Object.entries(fields)) {
+      decoded[k] = decodeFirestoreRestValue(fv);
+    }
+    return {
+      id: docRef.id,
+      ref: docRef,
+      exists: () => true,
+      data: () => Object.assign({}, decoded),
+      metadata: { fromCache: false, hasPendingWrites: false },
+    };
+  } catch (err) {
+    if (String(err?.code || '').toLowerCase() === 'permission-denied') {
+      throw err;
+    }
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function probeFirestoreRestReachability() {
+  const url = buildFirestoreRestDocUrl('test/connection', true);
+  if (!url) return false;
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+  try {
+    const resp = await fetch(url, {
+      method: 'GET',
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    // 200, 403 (rules denied), or 404 all confirm Firestore REST is reachable and config is valid.
+    return resp.status === 200 || resp.status === 403 || resp.status === 404;
+  } catch (_err) {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function getDocFresh(docRef) {
-  const retryDelaysMs = [0, 700, 1600];
   let lastErr = null;
-  for (let i = 0; i < retryDelaysMs.length; i += 1) {
-    if (retryDelaysMs[i] > 0) {
-      await new Promise((res) => setTimeout(res, retryDelaysMs[i]));
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((res) => setTimeout(res, 400));
       if (db) {
         try {
           await enableNetwork(db);
@@ -246,19 +432,18 @@ async function getDocFresh(docRef) {
       return await getDocFromServer(docRef);
     } catch (err) {
       lastErr = err;
-      const msg = String(err?.message || '').toLowerCase();
-      const code = String(err?.code || '').toLowerCase();
-      const isTransientOffline =
-        code === 'unavailable' ||
-        code === 'deadline-exceeded' ||
-        msg.includes('the client is offline') ||
-        msg.includes('offline') ||
-        msg.includes('network');
-      if (!isTransientOffline) {
+      if (!isTransientFirestoreOfflineError(err)) {
         throw err;
       }
     }
   }
+
+  // Fallback to authenticated Firestore v1 REST API when WebChannel transport is unavailable
+  const restSnap = await fetchDocViaFirestoreRest(docRef);
+  if (restSnap) {
+    return restSnap;
+  }
+
   try {
     return await getDoc(docRef);
   } catch (_cacheErr) {
@@ -325,13 +510,17 @@ function handleFirestoreError(error, operationType, path) {
 
 async function testConnection(retried = 0) {
   if (!db) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    const msg = error instanceof Error ? error.message : String(error || '');
-    const code = String(error?.code || '').toLowerCase();
-    if (msg.includes('the client is offline') || code === 'unavailable') {
-      if (retried < 2 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    if (isTransientFirestoreOfflineError(error)) {
+      const restReachable = await probeFirestoreRestReachability();
+      if (restReachable) {
+        // Firestore backend & configuration are valid; only the WebChannel stream had a transient error.
+        return;
+      }
+      if (retried < 1 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
         try {
           await enableNetwork(db);
         } catch (_netErr) {
@@ -339,7 +528,7 @@ async function testConnection(retried = 0) {
         }
         setTimeout(() => {
           testConnection(retried + 1);
-        }, retried === 0 ? 1500 : 3000);
+        }, 2000);
         return;
       }
       if (typeof navigator === 'undefined' || navigator.onLine !== false) {
@@ -363,10 +552,15 @@ async function initFirebaseSdk() {
   app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
   auth = getAuth(app);
   const targetDbId = firebaseConfig.firestoreDatabaseId || undefined;
+  const firestoreSettings = {
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 30 },
+    useFetchStreams: false,
+  };
   try {
     db = targetDbId
-      ? initializeFirestore(app, { experimentalForceLongPolling: true }, targetDbId)
-      : initializeFirestore(app, { experimentalForceLongPolling: true });
+      ? initializeFirestore(app, firestoreSettings, targetDbId)
+      : initializeFirestore(app, firestoreSettings);
   } catch (_initErr) {
     db = targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
   }
@@ -376,6 +570,22 @@ async function initFirebaseSdk() {
 
   return new Promise((resolve) => {
     let firstResolved = false;
+    const finishInit = () => {
+      if (!firstResolved) {
+        firstResolved = true;
+        clearTimeout(fallbackTimer);
+        resolve(true);
+      }
+    };
+    // Safety fallback so slow storage/auth restoration never stalls readyPromise indefinitely
+    const fallbackTimer = setTimeout(() => {
+      if (!authReady) {
+        authReady = true;
+        currentAuthUser = auth?.currentUser || null;
+      }
+      finishInit();
+    }, 3500);
+
     onAuthStateChanged(auth, (user) => {
       authReady = true;
       currentAuthUser = user || null;
@@ -387,16 +597,36 @@ async function initFirebaseSdk() {
           detail: { ready: true, user: currentAuthUser },
         })
       );
-      if (!firstResolved) {
-        firstResolved = true;
-        resolve(true);
-      }
+      finishInit();
     });
   });
 }
 
+let activeInitPromise = null;
+async function ensureFirebaseSdkReady() {
+  if (auth && db && authReady) return true;
+  if (readyPromise) {
+    const ok = await readyPromise;
+    if (ok && auth && db) return true;
+  }
+  if (!activeInitPromise) {
+    activeInitPromise = initFirebaseSdk()
+      .catch((err) => {
+        console.error('Firebase SDK retry initialization error:', err);
+        authReady = true;
+        return false;
+      })
+      .finally(() => {
+        activeInitPromise = null;
+      });
+  }
+  const retryOk = await activeInitPromise;
+  return Boolean(retryOk && auth && db);
+}
+
 function isSignedInVerified() {
-  return Boolean(authReady && auth?.currentUser && auth.currentUser.emailVerified);
+  const user = auth?.currentUser || currentAuthUser;
+  return Boolean(user && user.emailVerified);
 }
 
 function getRoleRedirect(role) {
@@ -433,6 +663,16 @@ function getRoleRedirect(role) {
 }
 
 function mapUserDocToAppUser(data) {
+  const rawRole = String(data.role || '').trim();
+  const rawSecRole = String(data.secondaryRole || '').trim();
+  const normalizedRoles = normalizeUserRolesList({
+    role: rawRole,
+    secondaryRole: rawSecRole,
+    roles: Array.isArray(data.roles) ? data.roles : null,
+    allowAdmin: true,
+  });
+  const primary = normalizedRoles[0] || rawRole;
+  const secondary = normalizedRoles[1] || '';
   return {
     id: Number(data.numericId) || Date.now(),
     uid: data.uid,
@@ -440,14 +680,33 @@ function mapUserDocToAppUser(data) {
     email: String(data.email || '').trim().toLowerCase(),
     department: String(data.department || '').trim(),
     gender: String(data.gender || '').trim().toLowerCase() === 'female' ? 'female' : 'male',
-    role: String(data.role || '').trim(),
-    secondary_role: String(data.secondaryRole || '').trim(),
+    role: primary,
+    secondary_role: secondary,
+    roles: normalizedRoles,
     status: String(data.status || 'pending').trim().toLowerCase(),
     avatarDataUrl: data.avatarUrl || null,
     avatar_url: data.avatarUrl || null,
     created_at: formatTs(data.createdAt, ''),
     updated_at: formatTs(data.updatedAt, formatTs(data.createdAt, '')),
     authSource: 'firebase',
+  };
+}
+
+function mapRoleRequestDocToApp(data) {
+  return {
+    id: Number(data.numericId) || 0,
+    requestId: String(data.requestId || ''),
+    ownerUid: String(data.ownerUid || ''),
+    userName: String(data.userName || '').trim(),
+    userEmail: String(data.userEmail || '').trim().toLowerCase(),
+    department: String(data.department || '').trim(),
+    currentRoles: Array.isArray(data.currentRoles) ? data.currentRoles : [],
+    requestedRole: String(data.requestedRole || '').trim(),
+    reason: String(data.reason || '').trim(),
+    status: String(data.status || 'pending').trim().toLowerCase(),
+    adminNote: String(data.adminNote || '').trim(),
+    submittedAt: String(data.submittedAt || formatTs(data.createdAt, '')),
+    reviewedAt: String(data.reviewedAt || ''),
   };
 }
 
@@ -545,13 +804,19 @@ async function seedDefaultApproverProfilesIfEmpty() {
 
 function mapGoogleAuthError(err) {
   const code = String(err?.code || '').trim();
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+  if (code === 'auth/popup-closed-by-user') {
     return { ok: false, cancelled: true };
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return {
+      ok: false,
+      error: 'Another Google Sign-In window was interrupted or is already open. Please click Continue with Google again.',
+    };
   }
   if (code === 'auth/popup-blocked') {
     return {
       ok: false,
-      error: 'Google Sign-In popup was blocked by your browser. Please allow popups for this site or sign in using your email and password.',
+      error: 'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again, or sign in with your email and password.',
     };
   }
   if (code === 'auth/unauthorized-domain') {
@@ -567,10 +832,16 @@ function mapGoogleAuthError(err) {
       error: 'Network error while connecting to Google. Please check your internet connection and try again.',
     };
   }
-  if (code === 'auth/operation-not-supported-in-this-environment') {
+  if (code === 'auth/web-storage-unsupported' || code === 'auth/operation-not-supported-in-this-environment') {
     return {
       ok: false,
-      error: 'Google Sign-In is not supported in this browser mode (e.g. strict privacy/file mode). Please open the web link in Chrome or Edge.',
+      error: 'Google Sign-In requires cookies/storage to be enabled. Please open the app link directly in Chrome or Edge.',
+    };
+  }
+  if (code === 'auth/internal-error') {
+    return {
+      ok: false,
+      error: 'Google Sign-In could not complete right now. Please allow popups, check your connection, and try again.',
     };
   }
   return {
@@ -686,8 +957,14 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
   }
 
   const data = userSnap.data() || {};
-  const statusLower = String(data.status || '').trim().toLowerCase();
-  if (statusLower === 'pending' || statusLower === 'deactivated' || (statusLower === 'active' && !String(data.role || '').trim())) {
+  let statusLower = String(data.status || '').trim().toLowerCase();
+  if (statusLower === 'active' && !String(data.role || '').trim()) {
+    data.role = 'Requestor';
+    try {
+      await updateDoc(doc(db, 'users', uid), { role: 'Requestor', updatedAt: serverTimestamp() });
+    } catch (_e) {}
+  }
+  if (statusLower === 'pending' || statusLower === 'deactivated') {
     await signOutFirebase();
     return {
       ok: false,
@@ -697,6 +974,12 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
       department: String(data.department || '').trim(),
       role: String(data.role || '').trim(),
       secondaryRole: String(data.secondaryRole || '').trim(),
+      roles: normalizeUserRolesList({
+        role: data.role || '',
+        secondaryRole: data.secondaryRole || '',
+        roles: Array.isArray(data.roles) ? data.roles : null,
+        allowAdmin: true,
+      }),
       status: statusLower === 'deactivated' ? 'Deactivated' : 'Pending Approval',
       error: 'Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.',
     };
@@ -800,52 +1083,138 @@ async function sendFirebasePasswordReset(emailInput) {
   }
 }
 
-async function signInWithGoogle() {
-  await readyPromise;
-  if (!auth || !db) {
-    return {
-      ok: false,
-      error: 'Firebase authentication failed to initialize. Please refresh the page or check your internet connection.',
-    };
+const GOOGLE_REDIRECT_PENDING_KEY = 'leyeco_google_redirect_pending';
+let googlePopupInFlight = null;
+
+function isTopLevelWindow() {
+  try {
+    return window.self === window.top;
+  } catch {
+    return false;
   }
+}
+
+async function fetchServerFirebaseSession(idToken, timeoutMs = 5500) {
+  if (!idToken) return { ok: false, status: 0, data: null };
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetch('/api/db/auth/firebase-session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+      body: JSON.stringify({ idToken }),
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const data = await resp.json().catch(() => null);
+    return { ok: resp.ok, status: resp.status, data };
+  } catch (_err) {
+    return { ok: false, status: 0, data: null };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function determineCloudLoginGreetingModeSafe(uid, fallbackLastLoginAt = null) {
+  try {
+    return await Promise.race([
+      determineCloudLoginGreetingMode(uid, fallbackLastLoginAt),
+      new Promise((resolve) => setTimeout(() => resolve('none'), 2500)),
+    ]);
+  } catch (_err) {
+    return 'none';
+  }
+}
+
+function signInWithGoogle() {
+  if (googlePopupInFlight) {
+    return googlePopupInFlight;
+  }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
 
-  let result = null;
-  try {
-    result = await signInWithPopup(auth, provider);
-  } catch (err) {
-    const code = String(err?.code || '').trim();
-    const isTopWindow = (() => {
-      try {
-        return window.self === window.top;
-      } catch {
-        return false;
-      }
-    })();
-    if (
-      isTopWindow &&
-      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
-    ) {
-      try {
-        await signInWithRedirect(auth, provider);
-        return { ok: false, redirecting: true };
-      } catch (redirErr) {
-        return mapGoogleAuthError(redirErr);
-      }
-    }
-    return mapGoogleAuthError(err);
-  }
+  // CRITICAL: Call signInWithPopup SYNCHRONOUSLY inside the click handler turn
+  // whenever auth is already initialized so browsers preserve user activation and never block the popup.
+  const immediatePopupPromise = auth ? signInWithPopup(auth, provider) : null;
 
-  return await finalizeGoogleSignIn(result?.user);
+  const run = (async () => {
+    let result = null;
+    try {
+      if (immediatePopupPromise) {
+        result = await immediatePopupPromise;
+        if (!db) {
+          await ensureFirebaseSdkReady();
+        }
+      } else {
+        const initialized = await ensureFirebaseSdkReady();
+        if (!initialized || !auth || !db) {
+          return {
+            ok: false,
+            error: 'Firebase authentication failed to initialize. Please refresh the page or check your internet connection.',
+          };
+        }
+        result = await signInWithPopup(auth, provider);
+      }
+    } catch (err) {
+      const code = String(err?.code || '').trim();
+      if (
+        isTopLevelWindow() &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          try {
+            sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+          } catch (_e) {
+            // ignore storage errors
+          }
+          await signInWithRedirect(auth, provider);
+          return { ok: false, redirecting: true };
+        } catch (redirErr) {
+          try {
+            sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+          } catch (_e) {
+            // ignore
+          }
+          return mapGoogleAuthError(redirErr);
+        }
+      }
+      return mapGoogleAuthError(err);
+    }
+
+    if (result?.user) {
+      authReady = true;
+      currentAuthUser = result.user;
+    }
+    return await finalizeGoogleSignIn(result?.user);
+  })().finally(() => {
+    googlePopupInFlight = null;
+  });
+
+  googlePopupInFlight = run;
+  return run;
 }
 
 async function consumeGoogleRedirectResult() {
-  await readyPromise;
-  if (!auth || !db) return null;
+  if (!isTopLevelWindow()) return null;
+  let pendingRedirect = false;
+  try {
+    pendingRedirect = sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+    if (pendingRedirect) {
+      sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    }
+  } catch (_e) {
+    pendingRedirect = false;
+  }
+  if (!pendingRedirect) return null;
+
+  const initialized = await ensureFirebaseSdkReady();
+  if (!initialized || !auth || !db) return null;
   try {
     const result = await getRedirectResult(auth);
     if (!result || !result.user) return null;
+    authReady = true;
+    currentAuthUser = result.user;
     return await finalizeGoogleSignIn(result.user);
   } catch (err) {
     return mapGoogleAuthError(err);
@@ -860,27 +1229,98 @@ async function finalizeGoogleSignIn(fbUser) {
     return { ok: false, error: 'Your Google email address must be verified to sign in.' };
   }
 
+  if (!db) {
+    await ensureFirebaseSdkReady();
+  }
+
   const uid = fbUser.uid;
   const email = fbUser.email.trim();
   const isBootstrap = email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
   const userPath = `users/${uid}`;
 
   let userSnap = null;
-  try {
-    userSnap = await getDocFresh(doc(db, 'users', uid));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, userPath);
+  let firestoreReadFailed = false;
+  if (db) {
+    try {
+      userSnap = await getDocFresh(doc(db, 'users', uid));
+    } catch (err) {
+      firestoreReadFailed = true;
+      console.warn('Google Sign-In Firestore profile lookup failed; falling back to server verification:', err?.message || err);
+    }
+  } else {
+    firestoreReadFailed = true;
+  }
+
+  if (firestoreReadFailed) {
+    try {
+      const idToken = await fbUser.getIdToken();
+      const srv = await fetchServerFirebaseSession(idToken);
+      const srvData = srv.data;
+      if (srv.ok && srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active' && srvData.user?.role) {
+        const serverAppUser = Object.assign({}, srvData.user, {
+          uid,
+          provider: 'Google',
+          authSource: 'firebase',
+          loginGreetingMode: srvData.loginGreetingMode || 'none',
+        });
+        return {
+          ok: true,
+          user: serverAppUser,
+          redirect: srvData.redirect || getRoleRedirect(serverAppUser.role),
+        };
+      }
+      if (srvData?.status === 'pending' || srvData?.status === 'deactivated') {
+        await signOutFirebase();
+        const pUser = srvData?.pendingUser || {};
+        return {
+          ok: false,
+          pendingApproval: true,
+          email,
+          fullName: String(pUser.full_name || fbUser.displayName || '').trim(),
+          department: String(pUser.department || '').trim(),
+          role: String(pUser.role || '').trim(),
+          secondaryRole: String(pUser.secondary_role || '').trim(),
+          status: srvData.status === 'deactivated' ? 'Deactivated' : 'Pending Approval',
+          error: 'Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.',
+        };
+      }
+      if (srvData?.status === 'rejected') {
+        await signOutFirebase();
+        return {
+          ok: false,
+          error: 'Your account registration was rejected. Please contact the Administrator or re-register in Create Account.',
+        };
+      }
+      if (srv.ok && srvData?.success && !srvData?.sessionIssued && !srvData?.status) {
+        return {
+          ok: false,
+          notRegistered: true,
+          googleVerified: true,
+          uid,
+          email,
+          displayName: String(fbUser.displayName || '').trim(),
+          photoURL: String(fbUser.photoURL || '').trim(),
+          error: `Google verified (${email})! Complete your Department, Gender, and Role in Create Account, then click Register.`,
+        };
+      }
+    } catch (_fallbackErr) {
+      // fall through to clean error message
+    }
+    return {
+      ok: false,
+      error: 'Unable to connect to the account database right now. Please check your internet connection and try again.',
+    };
   }
 
   if (isBootstrap) {
     const adminPath = `admins/${uid}`;
     let adminSnap = null;
     try {
-      adminSnap = await getDoc(doc(db, 'admins', uid));
+      adminSnap = await getDocFresh(doc(db, 'admins', uid));
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, adminPath);
+      console.warn('Bootstrap admin lookup warning:', err?.message || err);
     }
-    if (!adminSnap.exists()) {
+    if (!adminSnap || !adminSnap.exists()) {
       try {
         await setDoc(doc(db, 'admins', uid), {
           uid,
@@ -889,12 +1329,12 @@ async function finalizeGoogleSignIn(fbUser) {
           createdAt: serverTimestamp(),
         });
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, adminPath);
+        console.warn('Bootstrap admin create warning:', adminPath, err?.message || err);
       }
     }
     markCloudAdminExists(uid, email).catch(() => {});
 
-    if (!userSnap.exists()) {
+    if (!userSnap || !userSnap.exists()) {
       const adminUserDoc = {
         uid,
         numericId: Date.now(),
@@ -911,10 +1351,10 @@ async function finalizeGoogleSignIn(fbUser) {
       };
       try {
         await setDoc(doc(db, 'users', uid), adminUserDoc);
+        userSnap = await getDocFresh(doc(db, 'users', uid));
       } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, userPath);
+        console.warn('Bootstrap user create warning:', userPath, err?.message || err);
       }
-      userSnap = await getDoc(doc(db, 'users', uid));
     } else {
       const existingData = userSnap.data();
       if (existingData.role !== 'Admin' || existingData.status !== 'active') {
@@ -924,27 +1364,34 @@ async function finalizeGoogleSignIn(fbUser) {
             status: 'active',
             updatedAt: serverTimestamp(),
           });
-          userSnap = await getDoc(doc(db, 'users', uid));
+          userSnap = await getDocFresh(doc(db, 'users', uid));
         } catch (err) {
-          handleFirestoreError(err, OperationType.UPDATE, userPath);
+          console.warn('Bootstrap user update warning:', userPath, err?.message || err);
         }
       }
     }
 
-    const appUser = mapUserDocToAppUser(userSnap.data());
+    const bootstrapData = (userSnap && userSnap.exists() ? userSnap.data() : null) || {
+      uid,
+      numericId: Date.now(),
+      fullName: capStr(fbUser.displayName || 'System Administrator', 120, 'System Administrator'),
+      email: capStr(email, 200, email),
+      department: 'Administration',
+      gender: 'male',
+      role: 'Admin',
+      secondaryRole: '',
+      status: 'active',
+      avatarUrl: safeStr(fbUser.photoURL || '', 150000),
+    };
+    const appUser = mapUserDocToAppUser(bootstrapData);
     appUser.provider = 'Google';
     appUser.loginEventRecorded = true;
-    const greetingMode = await determineCloudLoginGreetingMode(uid, appUser.last_login_at);
+    const greetingMode = await determineCloudLoginGreetingModeSafe(uid, appUser.last_login_at);
     appUser.loginGreetingMode = greetingMode;
     try {
       const idToken = await fbUser.getIdToken();
       if (idToken) {
-        await fetch('/api/db/auth/firebase-session', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-          body: JSON.stringify({ idToken }),
-        });
+        await fetchServerFirebaseSession(idToken);
       }
     } catch (_err) {
       // Non-fatal if server session mirror fails
@@ -966,18 +1413,13 @@ async function finalizeGoogleSignIn(fbUser) {
   }
 
   // Non-bootstrap Google user
-  if (!userSnap.exists()) {
+  if (!userSnap || !userSnap.exists()) {
     try {
       const idToken = await fbUser.getIdToken();
       if (idToken) {
-        const srvResp = await fetch('/api/db/auth/firebase-session', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-          body: JSON.stringify({ idToken }),
-        });
-        const srvData = await srvResp.json().catch(() => null);
-        if (srvResp.ok && srvData?.sessionIssued && srvData.user?.status === 'active' && srvData.user?.role) {
+        const srv = await fetchServerFirebaseSession(idToken);
+        const srvData = srv.data;
+        if (srv.ok && srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active' && srvData.user?.role) {
           const serverAppUser = Object.assign({}, srvData.user, {
             uid,
             provider: 'Google',
@@ -1037,14 +1479,9 @@ async function finalizeGoogleSignIn(fbUser) {
     try {
       const idToken = await fbUser.getIdToken();
       if (idToken) {
-        const srvResp = await fetch('/api/db/auth/firebase-session', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-          body: JSON.stringify({ idToken }),
-        });
-        const srvData = await srvResp.json().catch(() => null);
-        if (srvResp.ok && srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active' && srvData.user?.role) {
+        const srv = await fetchServerFirebaseSession(idToken);
+        const srvData = srv.data;
+        if (srv.ok && srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active' && srvData.user?.role) {
           const serverAppUser = Object.assign({}, mapUserDocToAppUser(data), srvData.user, {
             uid,
             provider: 'Google',
@@ -1077,6 +1514,12 @@ async function finalizeGoogleSignIn(fbUser) {
         department: String(data.department || '').trim(),
         role: userRoleTrimmed,
         secondaryRole: String(data.secondaryRole || '').trim(),
+        roles: normalizeUserRolesList({
+          role: userRoleTrimmed,
+          secondaryRole: data.secondaryRole || '',
+          roles: Array.isArray(data.roles) ? data.roles : null,
+          allowAdmin: true,
+        }),
         status: userStatusLower === 'deactivated' ? 'Deactivated' : 'Pending Approval',
         error: 'Account status: Pending Approval. Please wait for the Administrator to activate your account and assign your role.',
       };
@@ -1098,17 +1541,12 @@ async function finalizeGoogleSignIn(fbUser) {
   const appUser = mapUserDocToAppUser(data);
   appUser.provider = 'Google';
   appUser.loginEventRecorded = true;
-  const greetingMode = await determineCloudLoginGreetingMode(uid, appUser.last_login_at);
+  const greetingMode = await determineCloudLoginGreetingModeSafe(uid, appUser.last_login_at);
   appUser.loginGreetingMode = greetingMode;
   try {
     const idToken = await fbUser.getIdToken();
     if (idToken) {
-      await fetch('/api/db/auth/firebase-session', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-        body: JSON.stringify({ idToken }),
-      });
+      await fetchServerFirebaseSession(idToken);
     }
   } catch (_err) {
     // Non-fatal if server session mirror fails
@@ -1129,111 +1567,133 @@ async function finalizeGoogleSignIn(fbUser) {
   };
 }
 
-async function verifyGoogleForRegistration() {
-  await readyPromise;
-  if (!auth || !db) {
-    return {
-      ok: false,
-      error: 'Firebase authentication is not ready yet. Please refresh the page and try again.',
-    };
+function verifyGoogleForRegistration() {
+  if (googlePopupInFlight) {
+    return googlePopupInFlight;
   }
+
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  let result = null;
-  try {
-    result = await signInWithPopup(auth, provider);
-  } catch (err) {
-    return mapGoogleAuthError(err);
-  }
+  const immediatePopupPromise = auth ? signInWithPopup(auth, provider) : null;
 
-  const fbUser = result?.user;
-  if (!fbUser || !fbUser.email || !fbUser.emailVerified) {
-    await signOutFirebase();
-    return { ok: false, error: 'A verified Google email address is required.' };
-  }
-
-  const uid = fbUser.uid;
-  const email = fbUser.email.trim().toLowerCase();
-  try {
-    const userSnap = await getDocFresh(doc(db, 'users', uid));
-    if (userSnap.exists()) {
-      const existing = userSnap.data() || {};
-      const st = String(existing.status || '').toLowerCase();
-      if (st === 'active') {
-        await signOutFirebase();
-        return {
-          ok: false,
-          alreadyExists: true,
-          error: `An active account already exists for ${email}. Please sign in using Continue with Google.`,
-        };
-      }
-      if (st === 'pending' || st === 'deactivated') {
-        await signOutFirebase();
-        return {
-          ok: false,
-          alreadyPending: true,
-          pendingApproval: true,
-          email,
-          fullName: String(existing.fullName || fbUser.displayName || '').trim(),
-          department: String(existing.department || '').trim(),
-          role: String(existing.role || '').trim(),
-          secondaryRole: String(existing.secondaryRole || '').trim(),
-          status: st === 'deactivated' ? 'Deactivated' : 'Pending Approval',
-          error: `An account with ${email} is already registered and pending Administrator approval.`,
-        };
-      }
-    } else {
-      // Also check server DB so a server-pending Google user does not loop back into registration
-      try {
-        const idToken = await fbUser.getIdToken();
-        if (idToken) {
-          const srvResp = await fetch('/api/db/auth/firebase-session', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
-            body: JSON.stringify({ idToken }),
-          });
-          const srvData = await srvResp.json().catch(() => null);
-          if (srvData?.sessionIssued && srvData.user?.status === 'active') {
-            await signOutFirebase();
-            return {
-              ok: false,
-              alreadyExists: true,
-              error: `An active account already exists for ${email}. Please sign in using Continue with Google.`,
-            };
-          }
-          if (srvData?.status === 'pending' || srvData?.status === 'deactivated') {
-            await signOutFirebase();
-            const pUser = srvData?.pendingUser || {};
-            return {
-              ok: false,
-              alreadyPending: true,
-              pendingApproval: true,
-              email,
-              fullName: String(pUser.full_name || fbUser.displayName || '').trim(),
-              department: String(pUser.department || '').trim(),
-              role: String(pUser.role || '').trim(),
-              secondaryRole: String(pUser.secondary_role || '').trim(),
-              status: srvData.status === 'deactivated' ? 'Deactivated' : 'Pending Approval',
-              error: `An account with ${email} is already registered and pending Administrator approval.`,
-            };
-          }
+  const run = (async () => {
+    let result = null;
+    try {
+      if (immediatePopupPromise) {
+        result = await immediatePopupPromise;
+        if (!db) {
+          await ensureFirebaseSdkReady();
         }
-      } catch (_srvErr) {
-        // Non-fatal; allow fresh registration to continue
+      } else {
+        const initialized = await ensureFirebaseSdkReady();
+        if (!initialized || !auth || !db) {
+          return {
+            ok: false,
+            error: 'Firebase authentication is not ready yet. Please refresh the page and try again.',
+          };
+        }
+        result = await signInWithPopup(auth, provider);
       }
+    } catch (err) {
+      return mapGoogleAuthError(err);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
-  }
 
-  return {
-    ok: true,
-    uid,
-    email,
-    displayName: String(fbUser.displayName || '').trim(),
-    photoURL: String(fbUser.photoURL || '').trim(),
-  };
+    const fbUser = result?.user;
+    if (!fbUser || !fbUser.email || !fbUser.emailVerified) {
+      await signOutFirebase();
+      return { ok: false, error: 'A verified Google email address is required.' };
+    }
+    authReady = true;
+    currentAuthUser = fbUser;
+
+    const uid = fbUser.uid;
+    const email = fbUser.email.trim().toLowerCase();
+    try {
+      const userSnap = await getDocFresh(doc(db, 'users', uid));
+      if (userSnap.exists()) {
+        const existing = userSnap.data() || {};
+        const st = String(existing.status || '').toLowerCase();
+        if (st === 'active') {
+          await signOutFirebase();
+          return {
+            ok: false,
+            alreadyExists: true,
+            error: `An active account already exists for ${email}. Please sign in using Continue with Google.`,
+          };
+        }
+        if (st === 'pending' || st === 'deactivated') {
+          await signOutFirebase();
+          return {
+            ok: false,
+            alreadyPending: true,
+            pendingApproval: true,
+            email,
+            fullName: String(existing.fullName || fbUser.displayName || '').trim(),
+            department: String(existing.department || '').trim(),
+            role: String(existing.role || '').trim(),
+            secondaryRole: String(existing.secondaryRole || '').trim(),
+            roles: normalizeUserRolesList({
+              role: existing.role || '',
+              secondaryRole: existing.secondaryRole || '',
+              roles: Array.isArray(existing.roles) ? existing.roles : null,
+              allowAdmin: true,
+            }),
+            status: st === 'deactivated' ? 'Deactivated' : 'Pending Approval',
+            error: `An account with ${email} is already registered and pending Administrator approval.`,
+          };
+        }
+      } else {
+        try {
+          const idToken = await fbUser.getIdToken();
+          if (idToken) {
+            const srv = await fetchServerFirebaseSession(idToken);
+            const srvData = srv.data;
+            if (srvData?.sessionIssued && String(srvData.user?.status || '').toLowerCase() === 'active') {
+              await signOutFirebase();
+              return {
+                ok: false,
+                alreadyExists: true,
+                error: `An active account already exists for ${email}. Please sign in using Continue with Google.`,
+              };
+            }
+            if (srvData?.status === 'pending' || srvData?.status === 'deactivated') {
+              await signOutFirebase();
+              const pUser = srvData?.pendingUser || {};
+              return {
+                ok: false,
+                alreadyPending: true,
+                pendingApproval: true,
+                email,
+                fullName: String(pUser.full_name || fbUser.displayName || '').trim(),
+                department: String(pUser.department || '').trim(),
+                role: String(pUser.role || '').trim(),
+                secondaryRole: String(pUser.secondary_role || '').trim(),
+                status: srvData.status === 'deactivated' ? 'Deactivated' : 'Pending Approval',
+                error: `An account with ${email} is already registered and pending Administrator approval.`,
+              };
+            }
+          }
+        } catch (_srvErr) {
+          // Non-fatal; allow fresh registration to continue
+        }
+      }
+    } catch (err) {
+      console.warn('Google verification Firestore check warning:', err?.message || err);
+    }
+
+    return {
+      ok: true,
+      uid,
+      email,
+      displayName: String(fbUser.displayName || '').trim(),
+      photoURL: String(fbUser.photoURL || '').trim(),
+    };
+  })().finally(() => {
+    googlePopupInFlight = null;
+  });
+
+  googlePopupInFlight = run;
+  return run;
 }
 
 async function registerCloudPendingUser(profile = {}) {
@@ -1263,13 +1723,20 @@ async function registerCloudPendingUser(profile = {}) {
   const gender = String(profile.gender || '').toLowerCase() === 'female' ? 'female' : 'male';
   const rawRole = String(profile.role || 'Requestor').trim();
   const rawSecRole = String(profile.secondary_role ?? profile.secondaryRole ?? '').trim();
+  const rawRolesArr = Array.isArray(profile.roles) ? profile.roles : [];
   const requestedAdminPrimary = rawRole.toLowerCase() === 'admin' || rawRole.toLowerCase() === 'super_admin';
-  const requestedAdminSecondary = rawSecRole.toLowerCase() === 'admin' || rawSecRole.toLowerCase() === 'super_admin';
+  const requestedAdminSecondary =
+    rawSecRole.toLowerCase() === 'admin' ||
+    rawSecRole.toLowerCase() === 'super_admin' ||
+    rawRolesArr.some((r) => {
+      const rl = String(r || '').trim().toLowerCase();
+      return rl === 'admin' || rl === 'super_admin';
+    });
 
   if (requestedAdminSecondary) {
     return {
       ok: false,
-      error: 'Admin cannot be assigned as a Secondary Role.',
+      error: 'Admin cannot be requested alongside other roles.',
     };
   }
 
@@ -1439,6 +1906,24 @@ async function registerCloudPendingUser(profile = {}) {
       }
     }
 
+    const adminAppUser = mapUserDocToAppUser({
+      uid,
+      numericId,
+      fullName,
+      email: authEmail,
+      department,
+      gender,
+      role: 'Admin',
+      secondaryRole: '',
+      roles: ['Admin'],
+      status: 'active',
+      avatarUrl,
+    });
+    adminAppUser.provider = 'Google';
+    adminAppUser.authSource = 'firebase';
+    adminAppUser.loginEventRecorded = true;
+    adminAppUser.loginGreetingMode = 'first_login';
+
     try {
       const idToken = await fbUser.getIdToken();
       if (idToken) {
@@ -1457,32 +1942,49 @@ async function registerCloudPendingUser(profile = {}) {
             isBootstrapAdmin: true,
             admin_recreate_token: recoveryToken,
           }),
-        });
+        }).catch(() => {});
+        await fetch('/api/db/auth/firebase-session', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+          body: JSON.stringify({ idToken }),
+        }).catch(() => {});
       }
     } catch (_err) {
       // Non-fatal: Firestore atomic bootstrap already succeeded
     }
 
-    await signOutFirebase();
+    recordLoginEvent({
+      full_name: fullName,
+      email: authEmail,
+      role: 'Admin',
+      department,
+      method: 'Google Sign-Up',
+      status: 'Success',
+    }).catch(() => {});
+
     return {
       ok: true,
       adminCreated: true,
+      activatedImmediately: true,
       consumeRecoveryToken: true,
       hasDatabaseAdmin: true,
       uid,
       user_id: numericId,
-      message: `First Administrator account created for ${fullName}. Admin registration is now permanently locked for all future users.`,
+      user: adminAppUser,
+      redirect: getRoleRedirect('Admin'),
+      message: `First Administrator account created for ${fullName}. Entering Admin Dashboard...`,
     };
   }
 
-  const safeRole =
-    rawRole && rawRole !== 'Admin' && VALID_ROLES.has(rawRole)
-      ? rawRole
-      : 'Requestor';
-  const safeSecRole =
-    rawSecRole && rawSecRole !== 'Admin' && rawSecRole !== safeRole && VALID_SECONDARY_ROLES.has(rawSecRole)
-      ? rawSecRole
-      : '';
+  const safeRoles = normalizeUserRolesList({
+    role: rawRole,
+    secondaryRole: rawSecRole,
+    roles: rawRolesArr,
+    allowAdmin: false,
+  });
+  const safeRole = safeRoles[0] || 'Requestor';
+  const safeSecRole = safeRoles[1] || '';
 
   let existingSnap = null;
   try {
@@ -1503,6 +2005,12 @@ async function registerCloudPendingUser(profile = {}) {
     }
     if (st === 'pending' || st === 'deactivated') {
       await signOutFirebase();
+      const exRoles = normalizeUserRolesList({
+        role: existing.role || safeRole,
+        secondaryRole: existing.secondaryRole || '',
+        roles: Array.isArray(existing.roles) ? existing.roles : null,
+        allowAdmin: false,
+      });
       return {
         ok: false,
         pendingApproval: true,
@@ -1512,6 +2020,7 @@ async function registerCloudPendingUser(profile = {}) {
         department: String(existing.department || department).trim(),
         role: String(existing.role || safeRole).trim(),
         secondaryRole: String(existing.secondaryRole || '').trim(),
+        roles: exRoles,
         status: st === 'deactivated' ? 'Deactivated' : 'Pending Approval',
         error: `An account with ${authEmail} is already registered and pending Administrator approval.`,
       };
@@ -1523,13 +2032,14 @@ async function registerCloudPendingUser(profile = {}) {
         gender,
         role: safeRole,
         secondaryRole: safeSecRole,
-        status: 'pending',
+        roles: safeRoles,
+        status: 'active',
         avatarUrl,
         updatedAt: serverTimestamp(),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, userPath);
-      return { ok: false, error: 'Unable to update your pending registration in Firebase. Please try again.' };
+      return { ok: false, error: 'Unable to update your registration in Firebase. Please try again.' };
     }
   } else {
     const userDoc = {
@@ -1541,7 +2051,8 @@ async function registerCloudPendingUser(profile = {}) {
       gender,
       role: safeRole,
       secondaryRole: safeSecRole,
-      status: 'pending',
+      roles: safeRoles,
+      status: 'active',
       avatarUrl,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1554,13 +2065,13 @@ async function registerCloudPendingUser(profile = {}) {
     }
   }
 
-  // Create live online Admin notification directly in Firestore
-  const roleDisplay = `${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''}`;
+  // Create live online Admin notification directly in Firestore (informational)
+  const roleDisplay = safeRoles.length ? safeRoles.join(' + ') : `${safeRole}${safeSecRole ? ' + ' + safeSecRole : ''}`;
   await createNotification({
     targetRole: 'Admin',
     targetUid: '',
-    title: 'New Account Registration',
-    message: `${fullName} (${department}) registered as ${roleDisplay} and is awaiting approval.`,
+    title: 'New Account Registered',
+    message: `${fullName} (${department}) created an account as ${roleDisplay} and is now active.`,
     type: 'info',
     ref: authEmail,
   }).catch(() => {});
@@ -1578,7 +2089,7 @@ async function registerCloudPendingUser(profile = {}) {
     }
   }
 
-  // Mirror notification/SSE only (never send or store password on server JSON DB)
+  // Mirror active account to server DB and immediately issue server session cookie
   try {
     const idToken = await fbUser.getIdToken();
     if (idToken) {
@@ -1594,17 +2105,53 @@ async function registerCloudPendingUser(profile = {}) {
           gender,
           role: safeRole,
           secondary_role: safeSecRole,
+          roles: safeRoles,
+          autoActivate: true,
         }),
-      });
+      }).catch(() => {});
+      await fetch('/api/db/auth/firebase-session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+        body: JSON.stringify({ idToken }),
+      }).catch(() => {});
     }
   } catch (_err) {
-    // Non-fatal: Firestore registration & Admin notification already succeeded
+    // Non-fatal: Firestore registration already succeeded
   }
 
-  await signOutFirebase();
+  const appUser = mapUserDocToAppUser({
+    uid,
+    numericId,
+    fullName,
+    email: authEmail,
+    department,
+    gender,
+    role: safeRole,
+    secondaryRole: safeSecRole,
+    roles: safeRoles,
+    status: 'active',
+    avatarUrl,
+  });
+  appUser.provider = 'Google';
+  appUser.authSource = 'firebase';
+  appUser.loginEventRecorded = true;
+  appUser.loginGreetingMode = 'first_login';
+
+  recordLoginEvent({
+    full_name: fullName,
+    email: authEmail,
+    role: safeRole,
+    department,
+    method: 'Google Sign-Up',
+    status: 'Success',
+  }).catch(() => {});
+  recordLoginNotifications(appUser, 'Google Sign-Up', 'first_login').catch(() => {});
+
   return {
     ok: true,
-    pendingApproval: true,
+    activatedImmediately: true,
+    pendingApproval: false,
     uid,
     user_id: numericId,
     email: authEmail,
@@ -1612,8 +2159,11 @@ async function registerCloudPendingUser(profile = {}) {
     department,
     role: safeRole,
     secondaryRole: safeSecRole,
-    status: 'Pending Approval',
-    message: `Registration saved online for ${fullName} (${department} — ${roleDisplay}). Status: Pending Approval. Once approved by the Administrator, sign in with Continue with Google.`,
+    roles: safeRoles,
+    status: 'active',
+    user: appUser,
+    redirect: getRoleRedirect(safeRole),
+    message: `Account created for ${fullName} (${department} — ${roleDisplay}). Entering portal...`,
   };
 }
 
@@ -1671,13 +2221,49 @@ async function adminUpdateUser(uid, patch) {
   if (patch.gender !== undefined) {
     updatePayload.gender = patch.gender === 'female' ? 'female' : 'male';
   }
-  if (patch.role !== undefined) {
-    const r = String(patch.role || '').trim();
-    if (VALID_ROLES.has(r)) updatePayload.role = r;
-  }
-  if (patch.secondary_role !== undefined || patch.secondaryRole !== undefined) {
-    const sr = String(patch.secondary_role ?? patch.secondaryRole ?? '').trim();
-    if (VALID_SECONDARY_ROLES.has(sr)) updatePayload.secondaryRole = sr;
+  if (Array.isArray(patch.roles)) {
+    const normalizedRoles = normalizeUserRolesList({
+      roles: patch.roles,
+      role: patch.role ?? '',
+      secondaryRole: patch.secondary_role ?? patch.secondaryRole ?? '',
+      allowAdmin: true,
+    });
+    if (normalizedRoles.length) {
+      updatePayload.roles = normalizedRoles;
+      updatePayload.role = normalizedRoles[0];
+      updatePayload.secondaryRole =
+        normalizedRoles[1] && VALID_SECONDARY_ROLES.has(normalizedRoles[1])
+          ? normalizedRoles[1]
+          : '';
+    }
+  } else {
+    if (patch.role !== undefined) {
+      const r = String(patch.role || '').trim();
+      if (VALID_ROLES.has(r)) updatePayload.role = r;
+    }
+    const effectivePrimaryRole =
+      updatePayload.role !== undefined
+        ? updatePayload.role
+        : String(patch.role || '').trim();
+    if (patch.secondary_role !== undefined || patch.secondaryRole !== undefined) {
+      let sr = String(patch.secondary_role ?? patch.secondaryRole ?? '').trim();
+      if (
+        sr.toLowerCase() === 'requestor' &&
+        effectivePrimaryRole &&
+        effectivePrimaryRole.toLowerCase() !== 'requestor'
+      ) {
+        sr = '';
+      }
+      if (VALID_SECONDARY_ROLES.has(sr)) updatePayload.secondaryRole = sr;
+    }
+    if (updatePayload.role !== undefined || updatePayload.secondaryRole !== undefined) {
+      const syncedRoles = normalizeUserRolesList({
+        role: updatePayload.role ?? '',
+        secondaryRole: updatePayload.secondaryRole ?? '',
+        allowAdmin: true,
+      });
+      if (syncedRoles.length) updatePayload.roles = syncedRoles;
+    }
   }
   if (patch.status !== undefined) {
     const st = String(patch.status || '').trim();
@@ -2360,8 +2946,8 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
             requestor: capStr(req.requestor, 120, 'Staff'),
             ownerUid: auth.currentUser.uid,
             purpose: capStr(req.purpose, 1000, 'Requisition request'),
-            currentStage: 'Department Head',
-            status: 'Pending Approval',
+            currentStage: normalizeStage(req.current_stage || 'Department Head'),
+            status: normalizeStatus(req.status || 'Pending Approval'),
             submittedByRole: safeStr(req.submitted_by_role || '', 60),
             items: sanitizeItems(req.items),
             signatories: sanitizeSignatories(req.signatories),
@@ -2580,8 +3166,8 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
         items: sanitizeItems(req.items),
         signatories: sanitizeSignatories(req.signatories),
         approvalHistory: sanitizeApprovalHistory(req.approval_history),
-        currentStage: 'Department Head',
-        status: 'Pending Approval',
+        currentStage: normalizeStage(req.current_stage || 'Department Head'),
+        status: normalizeStatus(req.status || 'Pending Approval'),
         updatedAt: serverTimestamp(),
       };
     } else {
@@ -2655,6 +3241,138 @@ async function reviewSignatureChangeRequest(numericId, status, reviewedAt) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
   return false;
+}
+
+async function createRoleRequest(req = {}) {
+  await readyPromise;
+  if (!isSignedInVerified() || !req) return { ok: false, error: 'Please sign in first.' };
+  const requestedRole = String(req.requestedRole || '').trim();
+  if (!requestedRole || requestedRole === 'Admin' || !VALID_SECONDARY_ROLES.has(requestedRole)) {
+    return { ok: false, error: 'Please select a valid role to request.' };
+  }
+  const numericId = Number(req.id) || Date.now();
+  const randSuffix = Math.random().toString(36).slice(2, 6);
+  const requestId = `rolereq_${numericId}_${randSuffix}`;
+  const path = `role_requests/${requestId}`;
+  const currentRoles = normalizeUserRolesList({
+    roles: Array.isArray(req.currentRoles) ? req.currentRoles : null,
+    role: req.currentRole || '',
+    secondaryRole: req.currentSecondaryRole || '',
+    allowAdmin: true,
+  });
+  const payload = {
+    requestId,
+    numericId,
+    ownerUid: auth.currentUser.uid,
+    userName: capStr(req.userName || auth.currentUser.displayName || auth.currentUser.email, 120, 'Staff'),
+    userEmail: capStr(req.userEmail || auth.currentUser.email, 200, 'user@leyeco.org').toLowerCase(),
+    department: safeStr(req.department || '', 120),
+    currentRoles,
+    requestedRole,
+    reason: safeStr(req.reason || 'Requesting additional system role.', 500),
+    status: 'pending',
+    adminNote: '',
+    submittedAt: capStr(req.submittedAt, 64, displayNow()),
+    reviewedAt: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'role_requests', requestId), payload);
+    return { ok: true, requestId, request: mapRoleRequestDocToApp(payload) };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+    return { ok: false, error: 'Unable to submit role request right now.' };
+  }
+}
+
+async function fetchRoleRequests({ isAdminView = false } = {}) {
+  await readyPromise;
+  if (!isSignedInVerified()) return [];
+  const uid = auth.currentUser.uid;
+  try {
+    const q = isAdminView
+      ? query(collection(db, 'role_requests'), limit(80))
+      : query(collection(db, 'role_requests'), where('ownerUid', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => mapRoleRequestDocToApp(d.data()))
+      .sort((a, b) => Number(b.id) - Number(a.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'role_requests');
+    return [];
+  }
+}
+
+async function reviewRoleRequest(requestId, status, adminNote = '') {
+  await readyPromise;
+  if (!isSignedInVerified() || !requestId) return { ok: false, error: 'Invalid request.' };
+  const cleanId = String(requestId).trim();
+  const nextStatus = status === 'approved' ? 'approved' : 'rejected';
+  const reqPath = `role_requests/${cleanId}`;
+  try {
+    const reqRef = doc(db, 'role_requests', cleanId);
+    const reqSnap = await getDoc(reqRef);
+    if (!reqSnap.exists()) return { ok: false, error: 'Role request not found.' };
+    const reqData = reqSnap.data() || {};
+    if (String(reqData.status || '') !== 'pending') {
+      return { ok: false, error: 'This role request has already been reviewed.' };
+    }
+
+    const reviewedAt = displayNow();
+    await updateDoc(reqRef, {
+      status: nextStatus,
+      adminNote: safeStr(adminNote || '', 300),
+      reviewedAt,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (nextStatus === 'approved' && reqData.ownerUid && reqData.requestedRole) {
+      const userRef = doc(db, 'users', reqData.ownerUid);
+      const userSnap = await getDoc(userRef);
+      if (userSnap.exists()) {
+        const uData = userSnap.data() || {};
+        const existingRoles = Array.isArray(uData.roles) && uData.roles.length
+          ? uData.roles
+          : [uData.role, uData.secondaryRole].filter(Boolean);
+        const nextRoles = normalizeUserRolesList({
+          roles: [...existingRoles, reqData.requestedRole],
+          allowAdmin: true,
+        });
+        const nextPrimary = nextRoles[0] || uData.role || '';
+        const nextSecondary =
+          nextRoles[1] && VALID_SECONDARY_ROLES.has(nextRoles[1]) ? nextRoles[1] : '';
+        await updateDoc(userRef, {
+          role: nextPrimary,
+          secondaryRole: nextSecondary,
+          roles: nextRoles,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    return {
+      ok: true,
+      status: nextStatus,
+      request: mapRoleRequestDocToApp({ ...reqData, status: nextStatus, adminNote, reviewedAt }),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, reqPath);
+    return { ok: false, error: 'Unable to update role request in Firebase.' };
+  }
+}
+
+async function deleteRoleRequest(requestId) {
+  await readyPromise;
+  if (!isSignedInVerified() || !requestId) return false;
+  const cleanId = String(requestId).trim();
+  const reqPath = `role_requests/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'role_requests', cleanId));
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, reqPath);
+    return false;
+  }
 }
 
 async function createSignatureHistory(entry) {
@@ -4171,10 +4889,16 @@ async function fetchCloudState(activeUser) {
   const email = String(auth.currentUser.email || '').toLowerCase();
   const role = activeUser?.role || '';
   const secondaryRole = activeUser?.secondary_role || '';
+  const allRoles = normalizeUserRolesList({
+    role,
+    secondaryRole,
+    roles: Array.isArray(activeUser?.roles) ? activeUser.roles : null,
+    allowAdmin: true,
+  });
   const isAdmin =
     email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() ||
-    String(role).toLowerCase() === 'admin';
-  const isApprover = isAdmin || isApproverRoleName(role) || isApproverRoleName(secondaryRole);
+    allRoles.some((r) => String(r).toLowerCase() === 'admin');
+  const isApprover = isAdmin || allRoles.some((r) => isApproverRoleName(r));
 
   // 1. Approver Profiles
   const profilesMap = {};
@@ -4323,6 +5047,8 @@ async function fetchCloudState(activeUser) {
   };
 }
 
+let latestLiveRoleRequests = null;
+
 function stopLiveSync() {
   activeUnsubscribers.forEach((unsub) => {
     try {
@@ -4332,6 +5058,7 @@ function stopLiveSync() {
     }
   });
   activeUnsubscribers = [];
+  latestLiveRoleRequests = null;
 }
 
 function startLiveSync(activeUser, onUpdate) {
@@ -4478,6 +5205,33 @@ function startLiveSync(activeUser, onUpdate) {
     }
   );
   activeUnsubscribers.push(unsubCr);
+
+  const rrQuery = isAdmin
+    ? query(collection(db, 'role_requests'), limit(80))
+    : query(collection(db, 'role_requests'), where('ownerUid', '==', uid), limit(50));
+  const unsubRr = onSnapshot(
+    rrQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapRoleRequestDocToApp(d.data()))
+        .sort((a, b) => Number(b.id) - Number(a.id));
+      latestLiveRoleRequests = list.slice();
+      onUpdate({ roleRequests: list });
+      try {
+        window.dispatchEvent(
+          new CustomEvent('leyeco:role-requests-live-changed', {
+            detail: { source: 'firestore', requests: list, isAdmin },
+          })
+        );
+      } catch (_e) {
+        // ignore dispatch error
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, 'role_requests');
+    }
+  );
+  activeUnsubscribers.push(unsubRr);
 
   const shQuery = isAdmin
     ? query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(150))
@@ -4632,8 +5386,8 @@ async function getAdminBootstrapStatus(recoveryToken = '') {
     let recoveryTokenValid = false;
 
     const [bootstrapRes, legacyRes] = await Promise.allSettled([
-      getDocFromServer(doc(db, 'system', 'admin_bootstrap')),
-      getDocFromServer(doc(db, 'system_meta', 'admin_status')),
+      getDocFresh(doc(db, 'system', 'admin_bootstrap')),
+      getDocFresh(doc(db, 'system_meta', 'admin_status')),
     ]);
 
     if (bootstrapRes.status === 'fulfilled') {
@@ -4857,6 +5611,12 @@ window.LeyecoFirebaseSDK = {
   reviewSignatureChangeRequest,
   deleteSignatureChangeRequest,
   deleteSignatureChangeRequestsBatch,
+  createRoleRequest,
+  fetchRoleRequests,
+  getLatestLiveRoleRequests: () => (Array.isArray(latestLiveRoleRequests) ? latestLiveRoleRequests.slice() : null),
+  reviewRoleRequest,
+  deleteRoleRequest,
+  normalizeUserRolesList,
   createSignatureHistory,
   archiveUserSignatureHistory,
   deleteSignatureHistoryRecord,

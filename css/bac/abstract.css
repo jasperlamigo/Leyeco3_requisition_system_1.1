@@ -6,13 +6,30 @@
 .bac-main {
   width: 100%;
   max-width: 1220px;
+  min-width: 0;
   margin: 0 auto;
+  box-sizing: border-box;
+}
+
+#bacFormView,
+#bacFormPreviewContainer {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+#bacFormPreviewContainer {
+  display: block;
 }
 
 .bac-sheet-wrap {
   padding: 0.75rem 0.9rem 1rem !important;
+  width: 100%;
   max-width: 1180px;
+  min-width: 0;
   margin: 0 auto;
+  box-sizing: border-box;
 }
 
 .bac-form-top-bar {
@@ -21,13 +38,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-bottom: 0.65rem;
   padding-bottom: 0.55rem;
   border-bottom: 1px dashed var(--border);
+  box-sizing: border-box;
 }
 
 .bac-req-select-inline {
-  min-width: 240px;
+  width: 100%;
+  min-width: 0;
   max-width: 470px;
   flex: 1 1 260px;
   padding: 0.48rem 0.75rem;
@@ -38,6 +60,9 @@
   font-size: 0.85rem;
   font-weight: 700;
   outline: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
   transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
@@ -52,6 +77,7 @@
   gap: 0.35rem;
   flex-shrink: 0;
   flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .bac-save-icon {
@@ -213,8 +239,25 @@
     flex-direction: column;
     align-items: stretch;
   }
+  .bac-req-select-inline {
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 42px;
+  }
   .bac-toolbar-actions {
+    width: 100%;
     justify-content: flex-end;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  #bacFormView > .panel-card.bac-sheet-wrap:hover,
+  [data-theme="dark"] #bacFormView > .panel-card.bac-sheet-wrap:hover {
+    transform: none !important;
   }
 }
 

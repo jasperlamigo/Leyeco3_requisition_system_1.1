@@ -160,11 +160,10 @@ document.getElementById("mobileBackToLoginBtn")?.addEventListener("click", () =>
     const fullName = String(info.fullName || info.full_name || "Registered User").trim() || "Registered User";
     const email = String(info.email || "").trim() || "—";
     const dept = String(info.department || "").trim() || "Pending Assignment";
-    const primaryRole = String(info.role || "").trim();
-    const secRole = String(info.secondaryRole || info.secondary_role || "").trim();
-    const roleText = primaryRole
-      ? `${primaryRole}${secRole ? " / " + secRole : ""}`
-      : "Pending Admin Assignment";
+    const rolesList = Array.isArray(info.roles) && info.roles.length
+      ? info.roles.map((r) => String(r || "").trim()).filter(Boolean)
+      : [String(info.role || "").trim(), String(info.secondaryRole || info.secondary_role || "").trim()].filter(Boolean);
+    const roleText = rolesList.length ? rolesList.join(" / ") : "Pending Admin Assignment";
     const statusText = String(info.status || "Pending Approval").trim() || "Pending Approval";
 
     if (nameEl) nameEl.textContent = fullName;
@@ -381,8 +380,8 @@ function completeLogin(user) {
   try {
     sessionStorage.removeItem("leyeco_sig_verified_session");
     sessionStorage.removeItem("leyeco_session_login_sig_v1");
+    sessionStorage.removeItem("leyeco_sig_gate_pending");
     sessionStorage.setItem("leyeco_login_session_id", loginSessionId);
-    sessionStorage.setItem("leyeco_sig_gate_pending", loginSessionId);
   } catch (e) {
     // ignore
   }
@@ -398,14 +397,18 @@ function completeLogin(user) {
   let targetRedirect = sessionUser.redirect || getRedirectForRole(sessionUser.role);
   const primaryRoleNorm = String(sessionUser.role || "").trim().toLowerCase();
   const secondaryRoleRaw = String(sessionUser.secondary_role || sessionUser.secondaryRole || "").trim();
-  const secondaryRoleNorm = secondaryRoleRaw.toLowerCase();
+  const rolesList = Array.isArray(sessionUser.roles) && sessionUser.roles.length
+    ? sessionUser.roles.map((r) => String(r || "").trim()).filter(Boolean)
+    : [sessionUser.role, secondaryRoleRaw].map((r) => String(r || "").trim()).filter(Boolean);
+  const firstNonReqRole = rolesList.find((r) => {
+    const rl = r.toLowerCase();
+    return rl !== "requestor" && rl !== "requester";
+  });
   if (
     (primaryRoleNorm === "requestor" || primaryRoleNorm === "requester") &&
-    secondaryRoleRaw &&
-    secondaryRoleNorm !== "requestor" &&
-    secondaryRoleNorm !== "requester"
+    firstNonReqRole
   ) {
-    targetRedirect = getRedirectForRole(secondaryRoleRaw);
+    targetRedirect = getRedirectForRole(firstNonReqRole);
   }
   try {
     const nextRaw = new URLSearchParams(window.location.search || "").get("next") || "";
@@ -629,6 +632,7 @@ function handleGoogleSignInOutcome(res) {
       department: res.department || "",
       role: res.role || "",
       secondaryRole: res.secondaryRole || "",
+      roles: Array.isArray(res.roles) ? res.roles : undefined,
       status: res.status || "Pending Approval",
     });
     if (!shown) {
@@ -669,6 +673,7 @@ function handleGoogleSignInOutcome(res) {
     }
     if (authDualCard) {
       authDualCard.classList.add("mobile-show-register");
+      document.body?.classList.add("auth-register-view");
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
     setTimeout(() => {
@@ -698,20 +703,33 @@ function handleGoogleSignInOutcome(res) {
 const googleSignInBtn = document.getElementById("googleSignInBtn");
 if (googleSignInBtn) {
   googleSignInBtn.addEventListener("click", async () => {
+    if (googleSignInBtn.disabled) return;
     hideAuthMessage();
     setGoogleButtonBusy(googleSignInBtn, true);
     try {
-      const sdk = await waitForFirebaseSdk(15000);
-      if (!sdk || typeof sdk.signInWithGoogle !== "function") {
-        showAuthMessage(
-          window.location.protocol === "file:"
-            ? "Google Sign-In requires opening the app through its web link (not a local HTML file)."
-            : "Google Sign-In service is still loading or blocked by your browser. Please check your internet connection, disable strict tracker blockers, or sign in with your email and password.",
-          true
-        );
-        return;
+      // Call signInWithGoogle synchronously before any await when SDK is already loaded
+      // so browsers preserve user activation and never block the Google popup.
+      const readySdk =
+        window.LeyecoFirebaseSDK && typeof window.LeyecoFirebaseSDK.signInWithGoogle === "function"
+          ? window.LeyecoFirebaseSDK
+          : null;
+      let res;
+      if (readySdk) {
+        const signInPromise = readySdk.signInWithGoogle();
+        res = await signInPromise;
+      } else {
+        const sdk = await waitForFirebaseSdk(15000);
+        if (!sdk || typeof sdk.signInWithGoogle !== "function") {
+          showAuthMessage(
+            window.location.protocol === "file:"
+              ? "Google Sign-In requires opening the app through its web link (not a local HTML file)."
+              : "Google Sign-In service is still loading or blocked by your browser. Please check your internet connection, disable strict tracker blockers, or sign in with your email and password.",
+            true
+          );
+          return;
+        }
+        res = await sdk.signInWithGoogle();
       }
-      const res = await sdk.signInWithGoogle();
       handleGoogleSignInOutcome(res);
     } catch (err) {
       showAuthMessage(
@@ -723,8 +741,15 @@ if (googleSignInBtn) {
     }
   });
 
-  // Complete Google redirect flow if popup was blocked on desktop/laptop and redirected
+  // Only consume redirect result when this tab explicitly initiated a Google redirect fallback
   (async () => {
+    let hasPendingRedirect = false;
+    try {
+      hasPendingRedirect = sessionStorage.getItem("leyeco_google_redirect_pending") === "1";
+    } catch (_e) {
+      hasPendingRedirect = false;
+    }
+    if (!hasPendingRedirect) return;
     try {
       const sdk = await waitForFirebaseSdk(15000);
       if (!sdk || typeof sdk.consumeGoogleRedirectResult !== "function") return;

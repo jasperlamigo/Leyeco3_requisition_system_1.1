@@ -341,29 +341,12 @@
   }
 
   function openFirstLoginModalIfNeeded(forceSetup = false) {
-    if (window.LeyecoUserPopover?.requireSignatureSecurity) {
-      if (forceSetup) {
-        window.LeyecoUserPopover.openSignatureSecurityModal?.({ forceSetup: true });
-        return true;
-      }
-      return !window.LeyecoUserPopover.requireSignatureSecurity({
-        actionLabel: 'approve & sign forms',
-      });
+    if (!forceSetup) {
+      firstLoginModal?.classList.add('hidden');
+      return false;
     }
-    const profile = Store.getProfile(ROLE);
-    if (!profile.specimenSignature || profile.simulateFirstLogin) {
-      hideBanner(firstLoginMessage);
-      firstLoginModal?.classList.remove('hidden');
-      updateFirstLoginModalPreview();
-      requestAnimationFrame(() => {
-        if (!firstLoginPad) {
-          firstLoginPad = Store.createSignaturePad(firstLoginCanvas);
-        } else {
-          firstLoginPad.clear();
-          firstLoginPad.resize();
-        }
-        updateFirstLoginModalPreview();
-      });
+    if (window.LeyecoUserPopover?.openSignatureSecurityModal) {
+      window.LeyecoUserPopover.openSignatureSecurityModal({ forceSetup: true });
       return true;
     }
     return false;
@@ -1820,29 +1803,20 @@
       return;
     }
 
-    if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
-      showBanner(
-        approverReqBanner,
-        'Please affix your Requested By live e-signature before submitting FM-PUR-05.',
-        true
-      );
-      return;
-    }
-
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: ROLE }) &&
-      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
-        lockKey: 'approver_own_req_submit',
-        roleKey: ROLE,
-        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
-        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
-      }))
-    ) {
-      return;
-    }
-
     const ownSubmitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
     if (ownSubmitBtn?.disabled) return;
+
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'submit FM-PUR-05',
+          roleKey: ROLE,
+        })
+      : Store.getCurrentUserSignatureState?.(ROLE)?.specimenSignature || '';
+
+    if (!signatureDataUrl) {
+      return;
+    }
+
     if (ownSubmitBtn) ownSubmitBtn.disabled = true;
 
     try {
@@ -1855,7 +1829,7 @@
           department,
           purpose,
           items,
-          signatureDataUrl: approverReqSigPad.toDataURL(),
+          signatureDataUrl,
         });
         if (!updated || !updated.rf_control_no) {
           showBanner(approverReqBanner, 'Unable to resubmit this requisition. Please verify ownership and try again.', true);
@@ -1865,9 +1839,12 @@
         renderTables();
         renderAllHistoryViews();
         openFmPreviewModal(updated);
+        const resubNextStage = updated.current_stage === 'Warehouse Section Head' ? 'Warehouse Head' : (updated.current_stage || 'Department Head');
         showBanner(
           approverReqBanner,
-          `${updated.rf_control_no} revised, re-signed, and resubmitted to Department Head!`
+          updated.status === 'Approved'
+            ? `${updated.rf_control_no} revised, re-signed, auto-approved, and sent to BAC Canvassing!`
+            : `${updated.rf_control_no} revised, re-signed, and forwarded to ${resubNextStage}!`
         );
         return;
       }
@@ -1879,7 +1856,7 @@
         department,
         purpose,
         items,
-        signatureDataUrl: approverReqSigPad.toDataURL(),
+        signatureDataUrl,
         submittedByRole: ROLE,
       });
       if (!created || !created.rf_control_no) {
@@ -1892,9 +1869,18 @@
       renderTables();
       renderAllHistoryViews();
       openFmPreviewModal(created);
+      const nextStageLabel = created.current_stage === 'Warehouse Section Head' ? 'Warehouse Head' : (created.current_stage || 'Department Head');
+      const ownAutoLabels = (created.approval_history || [])
+        .filter((h) => h && h.action === 'Auto-Approved (Own Role)')
+        .map((h) => (h.role === 'Warehouse Section Head' ? 'Warehouse Head' : h.role));
+      const autoNote = ownAutoLabels.length
+        ? ` Auto-approved under your role (${Array.from(new Set(ownAutoLabels)).join(', ')}).`
+        : '';
       showBanner(
         approverReqBanner,
-        `${created.rf_control_no} submitted! Your signature is placed under Requested By and recorded in your Requisition History.`
+        created.status === 'Approved'
+          ? `${created.rf_control_no} submitted!${autoNote} Ready for BAC Canvassing.`
+          : `${created.rf_control_no} submitted!${autoNote} Forwarded to ${nextStageLabel}.`
       );
     } catch (err) {
       showBanner(approverReqBanner, err?.message || 'Could not save to Cloud Firestore. Your form was preserved — please try again.', true);
@@ -2428,16 +2414,8 @@
     });
   }
 
-  function openBatchApproveSignModal(reqIds, { returnToQueue = false } = {}) {
+  async function openBatchApproveSignModal(reqIds, { returnToQueue = false } = {}) {
     if (isSubmittingDecision) return;
-    if (openFirstLoginModalIfNeeded()) {
-      showBanner(
-        approverBanner,
-        'Please register your official signature before using Approve & Sign.',
-        true
-      );
-      return;
-    }
 
     const idList = Array.isArray(reqIds) ? reqIds : [reqIds];
     const actionable = [];
@@ -2479,62 +2457,23 @@
       return;
     }
 
-    bulkApproveReqIds = actionable.map((r) => Number(r.id));
+    const targetIds = actionable.map((r) => Number(r.id));
+    bulkApproveReqIds = targetIds;
     bulkApproveReturnToQueue = Boolean(returnToQueue);
-    selectedReqId = bulkApproveReqIds[0];
+    selectedReqId = targetIds[0];
 
-    const nextStageIdx = Store.STAGE_FLOW.indexOf(normalizeRoleAlias(ROLE)) + 1;
-    const nextStage = Store.STAGE_FLOW[nextStageIdx] || 'BAC Canvassing';
+    const sigDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'approve & sign FM-PUR-05',
+          roleKey: ROLE,
+        })
+      : Store.getCurrentUserSignatureState?.(ROLE)?.specimenSignature || '';
 
-    if (liveSignInfo) {
-      if (actionable.length === 1) {
-        const req = actionable[0];
-        const useDraft =
-          !bulkApproveReturnToQueue &&
-          IS_WAREHOUSE_CHECK &&
-          Array.isArray(draftWarehouseItems) &&
-          draftWarehouseItems.length === (req.items || []).length;
-        const previewReq = useDraft
-          ? Object.assign({}, req, {
-              items: (req.items || []).map((it, i) => Object.assign({}, it, draftWarehouseItems[i])),
-            })
-          : req;
-        liveSignInfo.innerHTML = `
-          <strong>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose)}</strong>
-          <small>Requestor: ${escapeHtml(req.requestor)} (${escapeHtml(formatDisplayDept(req.department))}) &bull; Est. Purchase Total: ${formatPeso(Store.computeRequisitionTotal(previewReq))}</small>
-          <small>Action: ${IS_FINAL_STAGE ? 'Final Internal Approval → Forward to BAC Canvassing' : `Sign FM-PUR-05 & Forward to ${escapeHtml(formatDisplayRole(nextStage))}`}</small>
-        `;
-      } else {
-        const combinedTotal = actionable.reduce(
-          (sum, r) => sum + Number(Store.computeRequisitionTotal(r) || 0),
-          0
-        );
-        const rfList = actionable.slice(0, 4).map((r) => escapeHtml(r.rf_control_no)).join(', ');
-        const moreText = actionable.length > 4 ? ` (+${actionable.length - 4} more)` : '';
-        const skippedNote =
-          skippedSelf || skippedStage
-            ? ` &bull; Skipped ${skippedSelf + skippedStage} ineligible`
-            : '';
-        liveSignInfo.innerHTML = `
-          <strong>Batch Approve &amp; Sign — ${actionable.length} Requisition(s)</strong>
-          <small>${rfList}${moreText} &bull; Combined Est. Total: ${formatPeso(combinedTotal)}${skippedNote}</small>
-          <small>Sign once below to affix your signature and forward all ${actionable.length} requests to ${IS_FINAL_STAGE ? 'BAC Canvassing' : escapeHtml(formatDisplayRole(nextStage))}.</small>
-        `;
-      }
+    if (!sigDataUrl) {
+      return;
     }
 
-    hideBanner(liveSignMessage);
-    liveSignModal?.classList.remove('hidden');
-    updateLiveSignModalPreview();
-    requestAnimationFrame(() => {
-      if (!liveSignPad) {
-        liveSignPad = Store.createSignaturePad(liveSignCanvas);
-      } else {
-        liveSignPad.clear();
-        liveSignPad.resize();
-      }
-      updateLiveSignModalPreview();
-    });
+    await executeApproveAndSign(targetIds, sigDataUrl, Boolean(returnToQueue));
   }
 
   function openBatchDisapproveModal(reqIds) {
@@ -3037,42 +2976,21 @@
 
   bindSafeBackdropClose(liveSignModal, closeLiveSignModal);
 
-  confirmLiveSigBtn?.addEventListener('click', async () => {
-    const targetIds = bulkApproveReqIds.length
-      ? bulkApproveReqIds.slice()
-      : selectedReqId
-        ? [selectedReqId]
-        : [];
-    if (!targetIds.length || isSubmittingDecision) return;
-    if (!liveSignPad || liveSignPad.isEmpty()) {
-      showBanner(liveSignMessage, 'Please sign on the pad before confirming the approval.', true);
-      return;
-    }
+  async function executeApproveAndSign(targetIds, sigDataUrl, returnToQueueFlag) {
+    if (!targetIds.length || !sigDataUrl || isSubmittingDecision) return;
 
     const isBatch = targetIds.length > 1;
-    const returnToQueue = bulkApproveReturnToQueue || isBatch;
+    const returnToQueue = Boolean(returnToQueueFlag) || isBatch;
 
     isSubmittingDecision = true;
-    confirmLiveSigBtn.disabled = true;
-    const prevBtnHtml = confirmLiveSigBtn.innerHTML;
-    if (isBatch) {
+    if (approveBtn) approveBtn.disabled = true;
+    if (confirmLiveSigBtn) confirmLiveSigBtn.disabled = true;
+    const prevBtnHtml = confirmLiveSigBtn ? confirmLiveSigBtn.innerHTML : '';
+    if (isBatch && confirmLiveSigBtn) {
       confirmLiveSigBtn.textContent = `Signing 0 / ${targetIds.length}...`;
     }
 
     try {
-      if (
-        Store.canRunSignatureMatchNow?.({ phase: 'action', roleKey: ROLE }) &&
-        !(await Store.verifyPadSignatureMatch(liveSignPad, {
-          lockKey: 'approver_stage_sign',
-          roleKey: ROLE,
-          buttonEl: confirmLiveSigBtn,
-          onMismatch: (msg) => showBanner(liveSignMessage, msg, true),
-        }))
-      ) {
-        return;
-      }
-
-      const sigDataUrl = liveSignPad.toDataURL();
       const approveFn = Store.approveAndSignRequisitionAsync || Store.approveAndSignRequisition;
 
       if (!isBatch) {
@@ -3103,7 +3021,6 @@
         renderTables();
         renderAllHistoryViews();
         if (!returnToQueue) {
-          // Immediately re-render FM-PUR-05 so the signature floats above the approver's printed name
           inspectRequisition(updated.id, false);
         }
 
@@ -3124,7 +3041,9 @@
       const failed = [];
       for (let i = 0; i < targetIds.length; i += 1) {
         const reqId = targetIds[i];
-        confirmLiveSigBtn.textContent = `Signing ${i + 1} / ${targetIds.length}...`;
+        if (confirmLiveSigBtn) {
+          confirmLiveSigBtn.textContent = `Signing ${i + 1} / ${targetIds.length}...`;
+        }
         try {
           const updated = await approveFn({
             reqId,
@@ -3173,13 +3092,30 @@
         if (!returnToQueue && selectedReqId) refreshActiveReviewInPlace(selectedReqId);
         showBanner(approverBanner, err.message, true);
       } else {
-        showBanner(liveSignMessage, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+        showBanner(approverBanner, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
       }
     } finally {
       isSubmittingDecision = false;
-      confirmLiveSigBtn.disabled = false;
-      confirmLiveSigBtn.innerHTML = prevBtnHtml;
+      if (approveBtn) approveBtn.disabled = false;
+      if (confirmLiveSigBtn) {
+        confirmLiveSigBtn.disabled = false;
+        confirmLiveSigBtn.innerHTML = prevBtnHtml;
+      }
     }
+  }
+
+  confirmLiveSigBtn?.addEventListener('click', async () => {
+    const targetIds = bulkApproveReqIds.length
+      ? bulkApproveReqIds.slice()
+      : selectedReqId
+        ? [selectedReqId]
+        : [];
+    if (!targetIds.length || isSubmittingDecision) return;
+    if (!liveSignPad || liveSignPad.isEmpty()) {
+      showBanner(liveSignMessage, 'Please sign on the pad before confirming the approval.', true);
+      return;
+    }
+    await executeApproveAndSign(targetIds, liveSignPad.toDataURL(), bulkApproveReturnToQueue);
   });
 
   /* --------------------------------------------------------------------------

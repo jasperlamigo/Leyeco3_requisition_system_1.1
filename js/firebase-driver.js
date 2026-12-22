@@ -386,6 +386,9 @@
         if (fresh.status !== 'active' || !String(fresh.role || '').trim()) {
           return null;
         }
+        const freshRoles = Array.isArray(fresh.roles) && fresh.roles.length
+          ? fresh.roles.slice()
+          : [fresh.role, fresh.secondary_role].filter((x) => x && String(x).trim());
         return {
           id: Number(fresh.id),
           uid: fresh.uid || sess.uid || null,
@@ -395,12 +398,16 @@
           gender: fresh.gender || 'male',
           role: fresh.role,
           secondary_role: fresh.secondary_role || '',
+          roles: freshRoles,
           status: fresh.status,
           avatarDataUrl: fresh.avatar_url || sess.avatarDataUrl || null,
           loginSessionId: sess.loginSessionId || undefined,
         };
       }
       if (sess.status === 'active' && String(sess.role || '').trim()) {
+        const sessRoles = Array.isArray(sess.roles) && sess.roles.length
+          ? sess.roles.slice()
+          : [sess.role, sess.secondary_role].filter((x) => x && String(x).trim());
         return {
           id: Number(sess.id) || Date.now(),
           uid: sess.uid || null,
@@ -410,6 +417,7 @@
           gender: sess.gender || 'male',
           role: sess.role,
           secondary_role: sess.secondary_role || '',
+          roles: sessRoles,
           status: sess.status,
           avatarDataUrl: sess.avatarDataUrl || null,
           loginSessionId: sess.loginSessionId || undefined,
@@ -659,6 +667,31 @@
             error: fbRes.error || 'Account status: Pending Approval.',
           });
         }
+        // Fallback to server DB login for accounts created via 6-digit email verification code + password
+        if (!fbRes?.pendingApproval) {
+          const srvLogin = await callServerDb('auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+            body: JSON.stringify({ email, password }),
+          });
+          if (srvLogin.ok && srvLogin.res.ok && srvLogin.data?.success && srvLogin.data?.user) {
+            const srvUser = Object.assign({}, srvLogin.data.user, {
+              authSource: 'server',
+              loginGreetingMode: srvLogin.data.loginGreetingMode || 'none',
+            });
+            setSessionUser(srvUser);
+            return jsonRes(200, {
+              success: true,
+              message: srvLogin.data.message || 'Login successful.',
+              loginGreetingMode: srvUser.loginGreetingMode,
+              user: srvUser,
+              redirect: srvLogin.data.redirect || global.LeyecoData.roleRedirect(srvUser.role),
+            });
+          }
+          if (srvLogin.ok && srvLogin.status === 403 && srvLogin.data?.error) {
+            return jsonRes(403, srvLogin.data);
+          }
+        }
         if (fbRes?.providerDisabled) {
           return jsonRes(403, {
             success: false,
@@ -676,6 +709,18 @@
           success: false,
           error: fbRes?.error || 'Invalid email or password.',
         });
+      }
+
+      const srvLoginDirect = await callServerDb('auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LeyecoApp' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (srvLoginDirect.ok) {
+        if (srvLoginDirect.res.ok && srvLoginDirect.data?.success && srvLoginDirect.data?.user) {
+          setSessionUser(srvLoginDirect.data.user);
+        }
+        return jsonRes(srvLoginDirect.status, srvLoginDirect.data);
       }
 
       return jsonRes(503, {
@@ -726,6 +771,9 @@
         body: JSON.stringify(body),
       });
       if (srvReg.ok) {
+        if (srvReg.res.ok && srvReg.data?.success && srvReg.data?.user && srvReg.data.user.status === 'active') {
+          setSessionUser(Object.assign({}, srvReg.data.user, { authSource: 'server' }));
+        }
         return jsonRes(srvReg.status, srvReg.data);
       }
       return jsonRes(503, {
@@ -1752,11 +1800,33 @@
           : String(resolvedTarget?.secondary_role || '').trim();
       const nextSecRole = rawSecRole === nextRole ? '' : rawSecRole;
 
+      const rawRolesList = Array.isArray(body.roles)
+        ? body.roles
+        : Array.isArray(resolvedTarget?.roles)
+          ? resolvedTarget.roles
+          : [];
+      const normFn = typeof sdk.normalizeUserRolesList === 'function' ? sdk.normalizeUserRolesList : null;
+      const mergedRoles = normFn
+        ? normFn({
+            roles: Array.isArray(body.roles)
+              ? [nextRole, nextSecRole, ...rawRolesList]
+              : [nextRole, nextSecRole, ...rawRolesList.slice(2)],
+            allowAdmin: true,
+          })
+        : [nextRole, nextSecRole, ...rawRolesList].filter((v, i, a) => {
+            const s = String(v || '').trim();
+            return s && a.findIndex((x) => String(x || '').trim().toLowerCase() === s.toLowerCase()) === i;
+          });
+      const finalRole = mergedRoles[0] || nextRole;
+      const finalSecRole = mergedRoles[1] || (nextSecRole && nextSecRole !== finalRole ? nextSecRole : '');
+      const roleSummaryLabel = mergedRoles.length ? mergedRoles.join(' + ') : `${finalRole}${finalSecRole ? ' + ' + finalSecRole : ''}`;
+
       try {
         await sdk.adminUpdateUser(targetUid, {
           status: nextStatus,
-          role: nextRole || undefined,
-          secondary_role: nextSecRole,
+          role: finalRole || undefined,
+          secondary_role: finalSecRole,
+          roles: mergedRoles.length ? mergedRoles : undefined,
           email: targetEmail,
         });
       } catch (err) {
@@ -1767,14 +1837,13 @@
         });
       }
 
-      if (nextStatus === 'active' && nextRole) {
-        const roleLabel = `${nextRole}${nextSecRole ? ' + ' + nextSecRole : ''}`;
+      if (nextStatus === 'active' && finalRole) {
         sdk.createNotification({
           targetRole: 'User',
           targetUid,
           targetEmail,
           title: 'Account Activated',
-          message: `Administrator activated your account and assigned role ${roleLabel}.`,
+          message: `Administrator activated your account and assigned role ${roleSummaryLabel}.`,
           type: 'info',
           ref: targetEmail,
         }).catch(() => {});
@@ -1802,8 +1871,9 @@
         email: targetEmail,
         full_name: targetName,
         status: nextStatus,
-        role: nextRole,
-        secondary_role: nextSecRole,
+        role: finalRole,
+        secondary_role: finalSecRole,
+        roles: mergedRoles,
       });
       const existingIdx = lastMergedAdminUsers.findIndex((x) => x.uid && String(x.uid) === targetUid);
       if (existingIdx >= 0) {
@@ -1823,8 +1893,9 @@
             department: resolvedTarget?.department || '',
             gender: resolvedTarget?.gender || 'male',
             status: nextStatus,
-            role: nextRole,
-            secondary_role: nextSecRole,
+            role: finalRole,
+            secondary_role: finalSecRole,
+            roles: mergedRoles,
           }),
         }).catch(() => {});
       }).catch(() => {});
@@ -1898,10 +1969,31 @@
           : String(resolvedTarget?.secondary_role || '').trim();
       const nextSecRole = rawSecRole === nextRole ? '' : rawSecRole;
 
+      const rawRolesList = Array.isArray(body.roles)
+        ? body.roles
+        : Array.isArray(resolvedTarget?.roles)
+          ? resolvedTarget.roles
+          : [];
+      const normFn = typeof sdk.normalizeUserRolesList === 'function' ? sdk.normalizeUserRolesList : null;
+      const mergedRoles = normFn
+        ? normFn({
+            roles: Array.isArray(body.roles)
+              ? [nextRole, nextSecRole, ...rawRolesList]
+              : [nextRole, nextSecRole, ...rawRolesList.slice(2)],
+            allowAdmin: true,
+          })
+        : [nextRole, nextSecRole, ...rawRolesList].filter((v, i, a) => {
+            const s = String(v || '').trim();
+            return s && a.findIndex((x) => String(x || '').trim().toLowerCase() === s.toLowerCase()) === i;
+          });
+      const finalRole = mergedRoles[0] || nextRole;
+      const finalSecRole = mergedRoles[1] || (nextSecRole && nextSecRole !== finalRole ? nextSecRole : '');
+
       try {
         await sdk.adminUpdateUser(targetUid, {
-          role: nextRole,
-          secondary_role: nextSecRole,
+          role: finalRole,
+          secondary_role: finalSecRole,
+          roles: mergedRoles,
           email: targetEmail,
         });
       } catch (err) {
@@ -1912,7 +2004,7 @@
         });
       }
 
-      const roleLabel = `${nextRole}${nextSecRole ? ' + ' + nextSecRole : ''}`;
+      const roleLabel = mergedRoles.length ? mergedRoles.join(' + ') : `${finalRole}${finalSecRole ? ' + ' + finalSecRole : ''}`;
       sdk.createNotification({
         targetRole: 'User',
         targetUid,
@@ -1926,8 +2018,9 @@
       const existingIdx = lastMergedAdminUsers.findIndex((x) => x.uid && String(x.uid) === targetUid);
       if (existingIdx >= 0) {
         lastMergedAdminUsers[existingIdx] = Object.assign({}, lastMergedAdminUsers[existingIdx], {
-          role: nextRole,
-          secondary_role: nextSecRole,
+          role: finalRole,
+          secondary_role: finalSecRole,
+          roles: mergedRoles,
         });
       }
 
@@ -1943,8 +2036,9 @@
             full_name: targetName,
             department: resolvedTarget?.department || '',
             status: resolvedTarget?.status || 'active',
-            role: nextRole,
-            secondary_role: nextSecRole,
+            role: finalRole,
+            secondary_role: finalSecRole,
+            roles: mergedRoles,
           }),
         }).catch(() => {});
       }).catch(() => {});

@@ -237,14 +237,13 @@
           <!-- Official White Purchase Order Sheet (Inline Editable & Live Synced) -->
           <div id="poFormPreviewContainer"></div>
 
-          <!-- Inline Signature Box (Same Flow as Approver, Hidden on Print) -->
+          <!-- Inline Signature Actions (First-time Draw+Confirm on submit; instant thereafter) -->
           <section id="poBottomSigSection" class="bac-inline-sig-panel no-print" aria-label="Prepared By Signature">
-            <div class="req-sig-block">
+            <div id="poInlineSigBanner" class="alert-banner hidden"></div>
+            <div class="req-sig-block hidden">
               <div class="req-sig-head bac-inline-sig-head">
                 <strong>Signature</strong>
               </div>
-
-              <div id="poInlineSigBanner" class="alert-banner hidden"></div>
 
               <div class="req-sig-split">
                 <div class="req-sig-pad-card">
@@ -268,7 +267,7 @@
               <button
                 type="button"
                 id="clearPoInlineSignBtn"
-                class="decision-icon-btn decision-icon-warn"
+                class="decision-icon-btn decision-icon-warn hidden"
                 aria-label="Clear Signature"
                 title="Clear Signature"
               >
@@ -435,7 +434,7 @@
             </div>
           </div>
 
-          <div class="req-sig-block">
+          <div class="req-sig-block hidden">
             <div class="req-sig-head">
               <div>
                 <strong>Signature</strong>
@@ -460,7 +459,7 @@
           </div>
 
           <div class="form-actions">
-            <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn" aria-label="Clear Signature" title="Clear Signature">
+            <button type="button" id="approverClearReqSigBtn" class="ghost-3d-btn hidden" aria-label="Clear Signature" title="Clear Signature">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path>
                 <path d="M6 11l7 7"></path>

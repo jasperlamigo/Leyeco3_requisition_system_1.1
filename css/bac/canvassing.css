@@ -37,9 +37,19 @@ a.bac-cross-nav-tab {
   margin: 0 auto;
 }
 
+#poFormPreviewContainer {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .canvass-sheet-wrap {
   padding: 0.7rem 0.85rem 0.85rem;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -53,11 +63,16 @@ a.bac-cross-nav-tab {
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .po-req-select-inline {
   flex: 1 1 280px;
-  min-width: 210px;
+  width: 100%;
+  min-width: 0;
   max-width: 520px;
   padding: 0.42rem 0.68rem;
   border-radius: 10px;
@@ -67,6 +82,7 @@ a.bac-cross-nav-tab {
   font-family: inherit;
   font-size: 0.81rem;
   font-weight: 600;
+  box-sizing: border-box;
 }
 
 .po-req-select-inline:focus {
@@ -80,6 +96,8 @@ a.bac-cross-nav-tab {
   gap: 0.45rem;
   flex-shrink: 0;
   margin-left: auto;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .po-save-pill {
@@ -179,13 +197,35 @@ a.bac-cross-nav-tab {
   color: #fbbf24;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 768px) {
   .canvass-sheet-wrap {
     padding: 0.55rem;
   }
 
+  .po-form-top-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
   .po-req-select-inline {
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
     max-width: 100%;
+    min-height: 42px;
+  }
+
+  .canvass-toolbar-actions {
+    width: 100%;
+    justify-content: flex-end;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  #canvassFormView > .panel-card.canvass-sheet-wrap:hover,
+  [data-theme="dark"] #canvassFormView > .panel-card.canvass-sheet-wrap:hover {
+    transform: none !important;
   }
 }
 

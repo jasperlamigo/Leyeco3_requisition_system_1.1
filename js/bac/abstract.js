@@ -634,7 +634,7 @@
   function formatAbstractRoleSummary(u) {
     const primary = String(u?.role || 'BAC Member').trim();
     const sec = String(u?.secondary_role || u?.secondaryRole || '').trim();
-    if (sec && sec.toLowerCase() !== primary.toLowerCase()) {
+    if (sec && sec.toLowerCase() !== primary.toLowerCase() && sec.toLowerCase() !== 'requestor') {
       return `${primary} / ${sec}`;
     }
     return primary;
@@ -1300,13 +1300,6 @@
     e.preventDefault();
     hideBanner(approverReqBanner);
 
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit this requisition' })
-    ) {
-      return;
-    }
-
     const u = resolveCurrentUserObj();
     const requestorName = (approverReqName?.value || u.full_name || '').trim();
     const requestorRole = (approverReqRole?.value || formatAbstractRoleSummary(u)).trim();
@@ -1334,23 +1327,20 @@
       return;
     }
 
-    if (!approverReqSigPad || approverReqSigPad.isEmpty()) {
-      showBanner(approverReqBanner, 'Please affix your live e-signature before submitting.', true);
-      return;
-    }
-
-    if (
-      Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-      !(await Store.verifyPadSignatureMatch(approverReqSigPad, {
-        lockKey: 'bac_own_req_submit',
-        buttonEl: approverReqForm?.querySelector?.('[type="submit"]') || null,
-        onMismatch: (msg) => showBanner(approverReqBanner, msg, true),
-      }))
-    ) {
-      return;
-    }
-
     const submitBtn = approverReqForm?.querySelector?.('[type="submit"]') || null;
+    if (submitBtn?.disabled) return;
+
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'submit FM-PUR-05',
+          roleKey: u.role || 'BAC Secretary',
+        })
+      : Store.getCurrentUserSignatureState?.(u.role || 'BAC Secretary')?.specimenSignature || '';
+
+    if (!signatureDataUrl) {
+      return;
+    }
+
     if (submitBtn) submitBtn.disabled = true;
     try {
       if (editingOwnReqId && (Store.resubmitRequisitionAsync || Store.resubmitRequisition)) {
@@ -1362,7 +1352,7 @@
               department,
               purpose,
               items,
-              signatureDataUrl: approverReqSigPad.toDataURL(),
+              signatureDataUrl,
             })
           : Store.resubmitRequisition({
               reqId: editingOwnReqId,
@@ -1371,7 +1361,7 @@
               department,
               purpose,
               items,
-              signatureDataUrl: approverReqSigPad.toDataURL(),
+              signatureDataUrl,
             }));
         if (!updated) {
           showBanner(approverReqBanner, 'Could not update requisition in Cloud Firestore. Please try again.', true);
@@ -1399,7 +1389,7 @@
             department,
             purpose,
             items,
-            signatureDataUrl: approverReqSigPad.toDataURL(),
+            signatureDataUrl,
             submittedByRole: u.role || 'BAC Secretary',
           })
         : Store.createRequisition({
@@ -1408,7 +1398,7 @@
             department,
             purpose,
             items,
-            signatureDataUrl: approverReqSigPad.toDataURL(),
+            signatureDataUrl,
             submittedByRole: u.role || 'BAC Secretary',
           }));
 
@@ -1731,47 +1721,15 @@
     updateBacInlineSigPreview();
   });
 
-  submitBacInlineSignBtn?.addEventListener('click', async () => {
-    if (isSigningAbstract) return;
-    hideBanner(bacInlineSigBanner);
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the BAC Abstract' })
-    ) {
-      return;
-    }
+  async function signBacAbstractWithSignature(slotKey, signatureDataUrl, feedbackBannerEl, triggerBtn) {
+    if (isSigningAbstract || !signatureDataUrl) return;
     const req = getSelectedRequisition();
     if (!req) return;
-    if (Store.isSelfApprovalBlocked?.(req)) {
-      showBanner(
-        bacInlineSigBanner,
-        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Abstract.',
-        true
-      );
-      return;
-    }
-    if (!bacInlineSignPad || bacInlineSignPad.isEmpty()) {
-      showBanner(bacInlineSigBanner, 'Please draw your signature first before submitting.', true);
-      return;
-    }
-
     isSigningAbstract = true;
-    submitBacInlineSignBtn.disabled = true;
+    if (triggerBtn) triggerBtn.disabled = true;
     try {
-      if (
-        Store.canRunSignatureMatchNow?.({ phase: 'action' }) &&
-        !(await Store.verifyPadSignatureMatch(bacInlineSignPad, {
-          lockKey: 'bac_inline_sign',
-          buttonEl: submitBacInlineSignBtn,
-          onMismatch: (msg) => showBanner(bacInlineSigBanner, msg, true),
-        }))
-      ) {
-        return;
-      }
-
       const patch = collectBacInlinePatch() || {};
-      const meta = resolveSignatoryMetaForKey(getDefaultSlotKeyForCurrentUser());
-      const signatureDataUrl = bacInlineSignPad.toDataURL();
+      const meta = resolveSignatoryMetaForKey(slotKey || getDefaultSlotKeyForCurrentUser());
       const nowLabel = Store.formatNow ? Store.formatNow() : new Date().toLocaleString();
 
       patch.abstractSignatories = {
@@ -1792,15 +1750,47 @@
         signerRole: meta.roleLabel,
         formLabel: 'Abstract of Bids',
       });
-      bacInlineSignPad.clear();
+      closeLiveSignModal();
+      bacInlineSignPad?.clear();
       renderWorkspace();
-      showBanner(bacInlineSigBanner, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
+      if (feedbackBannerEl) {
+        showBanner(feedbackBannerEl, `Signature submitted for ${meta.name} (${meta.roleLabel}).`);
+      }
     } catch (err) {
-      showBanner(bacInlineSigBanner, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+      if (feedbackBannerEl) {
+        showBanner(feedbackBannerEl, err?.message || 'Failed to save signature to Cloud Firestore. Please try again.', true);
+      }
     } finally {
       isSigningAbstract = false;
-      submitBacInlineSignBtn.disabled = false;
+      if (triggerBtn) triggerBtn.disabled = false;
     }
+  }
+
+  submitBacInlineSignBtn?.addEventListener('click', async () => {
+    if (isSigningAbstract) return;
+    hideBanner(bacInlineSigBanner);
+    const req = getSelectedRequisition();
+    if (!req) return;
+    if (Store.isSelfApprovalBlocked?.(req)) {
+      showBanner(
+        bacInlineSigBanner,
+        'Self-approval is disabled. Another authorized BAC signatory or Admin must sign this Abstract.',
+        true
+      );
+      return;
+    }
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'sign the BAC Abstract',
+        })
+      : Store.getCurrentUserSignatureState?.()?.specimenSignature || '';
+    if (!signatureDataUrl) return;
+    await signBacAbstractWithSignature(
+      getDefaultSlotKeyForCurrentUser(),
+      signatureDataUrl,
+      bacInlineSigBanner,
+      submitBacInlineSignBtn
+    );
   });
 
   function populateSignSlotOptions(preferredKey) {
@@ -1855,13 +1845,8 @@
     hideBanner(liveSignMessage);
   }
 
-  function openBacSignModal(preferredKey) {
-    if (
-      window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'sign the BAC Abstract' })
-    ) {
-      return;
-    }
+  async function openBacSignModal(preferredKey) {
+    if (isSigningAbstract) return;
     const req = getSelectedRequisition();
     if (!req) return;
     if (Store.isSelfApprovalBlocked?.(req)) {
@@ -1872,10 +1857,19 @@
       );
       return;
     }
-    hideBanner(liveSignMessage);
-    populateSignSlotOptions(preferredKey);
-    liveSignModal?.classList.remove('hidden');
-    requestAnimationFrame(() => ensureLiveSignPad());
+    const slots = getBacSignatorySlots();
+    const targetSlotKey =
+      preferredKey && slots.some((s) => s.key === preferredKey)
+        ? preferredKey
+        : getDefaultSlotKeyForCurrentUser();
+
+    const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
+      ? await window.LeyecoUserPopover.obtainActionSignature({
+          actionLabel: 'sign the BAC Abstract',
+        })
+      : Store.getCurrentUserSignatureState?.()?.specimenSignature || '';
+    if (!signatureDataUrl) return;
+    await signBacAbstractWithSignature(targetSlotKey, signatureDataUrl, bacMessage, openBacSignBtn);
   }
 
   openBacSignBtn?.addEventListener('click', () => openBacSignModal());

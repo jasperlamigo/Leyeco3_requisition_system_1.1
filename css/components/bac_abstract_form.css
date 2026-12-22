@@ -4,20 +4,41 @@
  * ========================================================================== */
 
 .bac-form-scroll {
+  display: block;
   width: 100%;
   max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
   overscroll-behavior-x: contain;
-  padding: 0.35rem 0;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(2, 132, 199, 0.55) rgba(148, 163, 184, 0.16);
+  padding: 0.35rem 0 0.65rem;
   margin: 0 auto;
   box-sizing: border-box;
 }
 
+.bac-form-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.bac-form-scroll::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+}
+
+.bac-form-scroll::-webkit-scrollbar-thumb {
+  background: rgba(2, 132, 199, 0.55);
+  border-radius: 999px;
+}
+
 .bac-form-sheet {
-  width: 100%;
-  min-width: 960px;
-  max-width: 1120px;
+  display: block;
+  width: calc(394px + var(--bac-sup-count, 3) * 238px);
+  min-width: max(100%, 960px);
+  max-width: none;
   margin: 0 auto;
   box-sizing: border-box;
   background: #ffffff;
@@ -27,6 +48,7 @@
   padding: 1rem 1.15rem;
   font-family: "Segoe UI", Arial, sans-serif;
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  touch-action: pan-x pan-y;
 }
 
 .bac-header {
@@ -162,7 +184,7 @@
 }
 
 .bac-items-table > thead > tr.bac-repeat-header-row > th.bac-repeat-header-cell {
-  background: transparent;
+  background: #ffffff;
   border: none;
   padding: 0 0 0.15rem;
   text-align: left;
@@ -178,6 +200,10 @@
   color: #0f172a;
   word-wrap: break-word;
   overflow-wrap: anywhere;
+}
+
+.bac-items-table > tbody > tr > td {
+  background: #ffffff;
 }
 
 .bac-print-field-wrap {
@@ -258,12 +284,13 @@
 }
 
 .bac-purpose-highlight {
-  background: #ff9900;
+  background: #ff9900 !important;
   font-weight: 700;
   text-align: left;
   font-size: 0.71rem;
 }
 
+.bac-items-table > tbody > tr.bac-grand-total-row > td,
 .bac-grand-total-row td {
   font-weight: 800;
   background: #f8fafc;

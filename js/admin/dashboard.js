@@ -15,7 +15,6 @@ const ROLES = [
 ];
 
 const SECONDARY_ROLES = [
-  'Requestor',
   'Department Head',
   'Warehouse Head',
   'Budget Officer',
@@ -28,6 +27,118 @@ const SECONDARY_ROLES = [
   'BAC Chairperson',
   'BAC Secretary'
 ];
+
+function sanitizeSecondaryRoleForPrimary(primaryRole, secondaryRole) {
+  const p = String(primaryRole || '').trim();
+  const s = String(secondaryRole || '').trim();
+  if (!s) return '';
+  if (p && s.toLowerCase() === p.toLowerCase()) return '';
+  if (s.toLowerCase() === 'requestor' && p && p.toLowerCase() !== 'requestor') return '';
+  return s;
+}
+
+function getUserAllRoles(u) {
+  if (!u) return [];
+  const raw = [];
+  if (Array.isArray(u.roles) && u.roles.length) {
+    raw.push(...u.roles);
+  }
+  if (u.role) raw.push(u.role);
+  if (u.secondary_role) raw.push(u.secondary_role);
+  if (u.secondaryRole) raw.push(u.secondaryRole);
+  const seen = new Set();
+  const deduped = [];
+  raw.forEach((r) => {
+    const clean = String(r || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    deduped.push(clean);
+  });
+  const hasNonReq = deduped.some((r) => r.toLowerCase() !== 'requestor');
+  return (hasNonReq ? deduped.filter((r) => r.toLowerCase() !== 'requestor') : deduped).slice(0, 12);
+}
+
+const adminExtraRolesDraft = new Map();
+const openAddRolePickerUserIds = new Set();
+
+function getUserExtraRolesDraft(u) {
+  if (!u) return [];
+  const key = String(u.id);
+  if (adminExtraRolesDraft.has(key)) {
+    return adminExtraRolesDraft.get(key).slice();
+  }
+  return getUserAllRoles(u).slice(2);
+}
+
+function collectUserRolesFromRow(userId, fallbackUser = null, overrides = null) {
+  const select = document.querySelector(`[data-role-select="${userId}"]`);
+  const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
+  const primary = String(overrides?.role ?? (select ? select.value : fallbackUser?.role ?? '')).trim();
+  const rawSec = String(overrides?.secondaryRole ?? (secSelect ? secSelect.value : fallbackUser?.secondary_role ?? '')).trim();
+  const secondary = sanitizeSecondaryRoleForPrimary(primary, rawSec);
+  const extras = Array.isArray(overrides?.extraRoles)
+    ? overrides.extraRoles
+    : getUserExtraRolesDraft(fallbackUser || { id: userId });
+
+  const combined = [];
+  const seen = new Set();
+  [primary, secondary, ...extras].forEach((r) => {
+    const clean = String(r || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    combined.push(clean);
+  });
+  const hasNonReq = combined.some((r) => r.toLowerCase() !== 'requestor');
+  const finalRoles = (hasNonReq ? combined.filter((r) => r.toLowerCase() !== 'requestor') : combined).slice(0, 12);
+  return {
+    role: finalRoles[0] || '',
+    secondaryRole: finalRoles[1] || '',
+    roles: finalRoles,
+  };
+}
+
+function buildAdminExtraRolesHtml(u) {
+  const userId = String(u.id);
+  const allRoles = getUserAllRoles(u);
+  const primaryVal = String(u.role || allRoles[0] || '').trim();
+  const secondaryVal = sanitizeSecondaryRoleForPrimary(primaryVal, u.secondary_role || allRoles[1] || '');
+  const extras = getUserExtraRolesDraft(u).filter(
+    (r) => r.toLowerCase() !== primaryVal.toLowerCase() && r.toLowerCase() !== secondaryVal.toLowerCase()
+  );
+  const usedLower = new Set([primaryVal, secondaryVal, ...extras].filter(Boolean).map((x) => x.toLowerCase()));
+  const availableOptions = SECONDARY_ROLES.filter((r) => !usedLower.has(r.toLowerCase()));
+  const isPickerOpen = openAddRolePickerUserIds.has(userId);
+
+  const chipsHtml = extras
+    .map(
+      (r) =>
+        `<span class="role-chip-mini">${escapeHtml(r)}<button type="button" class="role-chip-mini-remove" data-remove-extra-role="${escapeHtml(userId)}" data-role-name="${escapeHtml(r)}" title="Remove ${escapeHtml(r)}" aria-label="Remove ${escapeHtml(r)}">&times;</button></span>`
+    )
+    .join('');
+
+  const addBtnHtml =
+    !isPickerOpen && availableOptions.length
+      ? `<button type="button" class="btn-add-role-mini" data-open-extra-role-picker="${escapeHtml(userId)}" title="Add another role">+ Role</button>`
+      : '';
+
+  const pickerHtml =
+    isPickerOpen && availableOptions.length
+      ? `<div class="admin-add-role-inline" data-extra-role-picker-box="${escapeHtml(userId)}">
+          <select class="role-select" data-extra-role-select="${escapeHtml(userId)}" title="Select additional role">
+            <option value="">Select role...</option>
+            ${availableOptions.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('')}
+          </select>
+          <button type="button" class="admin-add-role-confirm" data-confirm-extra-role="${escapeHtml(userId)}" title="Add role" aria-label="Add role">✓</button>
+          <button type="button" class="admin-add-role-cancel" data-cancel-extra-role="${escapeHtml(userId)}" title="Cancel" aria-label="Cancel">&times;</button>
+        </div>`
+      : '';
+
+  return `<div class="admin-extra-roles-wrap">${chipsHtml}${addBtnHtml}</div>${pickerHtml}`;
+}
 
 const adminBurgerBtn = document.getElementById('adminBurgerBtn');
 const refreshAdminViewBtn = document.getElementById('refreshAdminViewBtn');
@@ -279,7 +390,8 @@ function roleOptionsHtml(selectedRole = '', allowNone = false) {
     ? `<option value="">None</option>`
     : `<option value="">Select Role</option>`;
   const list = allowNone ? [...SECONDARY_ROLES] : [...ROLES];
-  if (selectedRole && !list.includes(selectedRole)) {
+  const hideRedundantRequestor = allowNone && String(selectedRole || '').trim().toLowerCase() === 'requestor';
+  if (selectedRole && !hideRedundantRequestor && !list.includes(selectedRole)) {
     list.push(selectedRole);
   }
   const options = list.map((role) => {
@@ -291,18 +403,10 @@ function roleOptionsHtml(selectedRole = '', allowNone = false) {
 
 function isAdminUserEntry(u) {
   if (!u) return false;
-  const r = String(u.role || '').trim().toLowerCase();
-  const sr = String(u.secondary_role || '').trim().toLowerCase();
-  return (
-    r === 'admin' ||
-    r === 'administrator' ||
-    r === 'super admin' ||
-    r === 'super_admin' ||
-    sr === 'admin' ||
-    sr === 'administrator' ||
-    sr === 'super admin' ||
-    sr === 'super_admin'
-  );
+  return getUserAllRoles(u).some((roleVal) => {
+    const r = String(roleVal || '').trim().toLowerCase();
+    return r === 'admin' || r === 'administrator' || r === 'super admin' || r === 'super_admin';
+  });
 }
 
 function renderStats(users) {
@@ -321,14 +425,14 @@ function filterUsers(users, queryText, deptCode, roleKey) {
   const q = (queryText || '').trim().toLowerCase();
 
   return users.filter((u) => {
+    const rolesList = getUserAllRoles(u);
     const matchesDept = itemMatchesDept(u.department, deptCode);
-    const matchesRole = itemMatchesRole([u.role, u.secondary_role], roleKey);
+    const matchesRole = itemMatchesRole(rolesList, roleKey);
     const matchesText =
       !q ||
       (u.full_name || '').toLowerCase().includes(q) ||
       (u.email || '').toLowerCase().includes(q) ||
-      (u.role || '').toLowerCase().includes(q) ||
-      (u.secondary_role || '').toLowerCase().includes(q) ||
+      rolesList.some((r) => r.toLowerCase().includes(q)) ||
       (u.department || '').toLowerCase().includes(q);
     return matchesDept && matchesRole && matchesText;
   });
@@ -839,7 +943,10 @@ function openPendingUserInfoModal(u) {
   const roleSel = document.querySelector(`[data-role-select="${u.id}"]`);
   const secRoleSel = document.querySelector(`[data-secondary-role-select="${u.id}"]`);
   const currentRole = String(roleSel?.value ?? u.role ?? '').trim();
-  const currentSecRole = String(secRoleSel?.value ?? u.secondary_role ?? '').trim();
+  const currentSecRole = sanitizeSecondaryRoleForPrimary(
+    currentRole,
+    secRoleSel?.value ?? u.secondary_role ?? ''
+  );
   const statusLabel = u.status === 'deactivated' ? 'Deactivated' : 'Pending Approval';
 
   const backdrop = document.createElement('div');
@@ -882,6 +989,13 @@ function openPendingUserInfoModal(u) {
           ${roleOptionsHtml(currentSecRole, true)}
         </select>
       </div>
+      ${getUserExtraRolesDraft(u).length ? `
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Additional Requested Roles</span>
+        <div class="role-req-roles-cell">
+          ${getUserExtraRolesDraft(u).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
+        </div>
+      </div>` : ''}
     </div>
     <div class="admin-decision-actions lh-info-actions">
       <div style="display:flex;align-items:center;gap:12px;">
@@ -907,7 +1021,15 @@ function openPendingUserInfoModal(u) {
   const modalRoleEl = card.querySelector('#pendingModalPrimaryRole');
   const modalSecRoleEl = card.querySelector('#pendingModalSecondaryRole');
   modalRoleEl?.addEventListener('change', () => {
-    if (roleSel) roleSel.value = modalRoleEl.value;
+    const nextPrimary = String(modalRoleEl.value || '').trim();
+    if (roleSel) roleSel.value = nextPrimary;
+    if (modalSecRoleEl) {
+      const cleanedSec = sanitizeSecondaryRoleForPrimary(nextPrimary, modalSecRoleEl.value || '');
+      if (cleanedSec !== modalSecRoleEl.value) {
+        modalSecRoleEl.value = cleanedSec;
+        if (secRoleSel) secRoleSel.value = cleanedSec;
+      }
+    }
   });
   modalSecRoleEl?.addEventListener('change', () => {
     if (secRoleSel) secRoleSel.value = modalSecRoleEl.value;
@@ -920,7 +1042,7 @@ function openPendingUserInfoModal(u) {
   card.querySelector('#pendingInfoCloseBtn')?.addEventListener('click', closeModal);
   card.querySelector('#pendingInfoApproveBtn')?.addEventListener('click', () => {
     const chosenRole = String(modalRoleEl?.value || '').trim();
-    const chosenSec = String(modalSecRoleEl?.value || '').trim();
+    const chosenSec = sanitizeSecondaryRoleForPrimary(chosenRole, modalSecRoleEl?.value || '');
     if (roleSel) roleSel.value = chosenRole;
     if (secRoleSel) secRoleSel.value = chosenSec;
     if (!chosenRole) {
@@ -981,7 +1103,8 @@ function openManagedUserInfoModal(u) {
   const email = u.email || '-';
   const dept = formatAdminDisplayDepartment(u.department || '') || 'Not specified';
   const roleText = formatAdminDisplayRole(u.role || 'Staff') || 'Staff';
-  const secRoleText = u.secondary_role ? formatAdminDisplayRole(u.secondary_role) : 'None';
+  const cleanSecRole = sanitizeSecondaryRoleForPrimary(u.role, u.secondary_role);
+  const secRoleText = cleanSecRole ? formatAdminDisplayRole(cleanSecRole) : 'None';
   const isActive = String(u.status || '').toLowerCase() === 'active';
   const badgeCls = isActive ? 'status-active' : 'status-deactivated';
   const protectedAccount = isProtectedAdminAccount(u);
@@ -1027,6 +1150,13 @@ function openManagedUserInfoModal(u) {
         <span class="lh-detail-label">Secondary Role</span>
         <strong class="lh-detail-val">${escapeHtml(secRoleText)}</strong>
       </div>
+      ${getUserAllRoles(u).slice(2).length ? `
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Additional Assigned Roles</span>
+        <div class="role-req-roles-cell">
+          ${getUserAllRoles(u).slice(2).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
+        </div>
+      </div>` : ''}
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Department</span>
         <strong class="lh-detail-val">${escapeHtml(dept)}</strong>
@@ -1270,12 +1400,11 @@ async function approveSelectedPendingUsers(overrideTargets = null) {
   let succeeded = 0;
   let failed = 0;
   const approveOne = async (u) => {
-    const rowRoleSel = document.querySelector(`[data-role-select="${u.id}"]`);
-    const rowSecSel = document.querySelector(`[data-secondary-role-select="${u.id}"]`);
-    const existingRole = String(rowRoleSel?.value ?? u.role ?? '').trim();
-    const role = choice.applyToAll ? choice.defaultRole : (existingRole || choice.defaultRole);
-    const rawSec = String(rowSecSel?.value ?? u.secondary_role ?? '').trim();
-    const secondaryRole = rawSec && rawSec !== role ? rawSec : '';
+    const collected = collectUserRolesFromRow(u.id, u);
+    const role = choice.applyToAll ? choice.defaultRole : (collected.role || choice.defaultRole);
+    const secondaryRole = sanitizeSecondaryRoleForPrimary(role, collected.secondaryRole);
+    const extras = collected.roles.slice(2).filter((r) => r.toLowerCase() !== role.toLowerCase() && r.toLowerCase() !== secondaryRole.toLowerCase());
+    const finalRoles = [role, secondaryRole, ...extras].filter(Boolean);
     if (!role) return false;
 
     const res = await window.LeyecoData.fetch('admin/approve_user', {
@@ -1287,6 +1416,7 @@ async function approveSelectedPendingUsers(overrideTargets = null) {
         uid: u.uid || '',
         role,
         secondary_role: secondaryRole,
+        roles: finalRoles,
         status: 'active',
       }),
     });
@@ -1367,14 +1497,14 @@ function renderTables() {
     'pending',
     pendingBase,
     (u) => u.department,
-    (u) => [u.role, u.secondary_role],
+    (u) => getUserAllRoles(u),
     { includeUnassigned: true }
   );
   renderOrgFilterBar(
     'managed',
     managedBase,
     (u) => u.department,
-    (u) => [u.role, u.secondary_role]
+    (u) => getUserAllRoles(u)
   );
 
   const pending = filterUsers(
@@ -1421,13 +1551,14 @@ function renderTables() {
             <span class="status-badge status-deactivated">Pending Approval</span>
           </td>
           <td>
-            <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:165px;">
+            <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:175px;">
               <select class="role-select" data-role-select="${u.id}" title="Primary Role">
                 ${roleOptionsHtml(u.role)}
               </select>
               <select class="role-select" data-secondary-role-select="${u.id}" title="Secondary Role (Optional)">
-                ${roleOptionsHtml(u.secondary_role || '', true)}
+                ${roleOptionsHtml(sanitizeSecondaryRoleForPrimary(u.role, u.secondary_role || ''), true)}
               </select>
+              ${buildAdminExtraRolesHtml(u)}
             </div>
           </td>
             <td>
@@ -1475,13 +1606,14 @@ function renderTables() {
             <td class="user-meta">${firstCellHtml}</td>
             <td>${escapeHtml(u.department || 'N/A')}</td>
             <td>
-              <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:165px;">
+              <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:175px;">
                 <select class="role-select" data-role-select="${u.id}" title="Primary Role">
                   ${roleOptionsHtml(u.role)}
                 </select>
                 <select class="role-select" data-secondary-role-select="${u.id}" title="Secondary Role (Optional)">
-                  ${roleOptionsHtml(u.secondary_role || '', true)}
+                  ${roleOptionsHtml(sanitizeSecondaryRoleForPrimary(u.role, u.secondary_role || ''), true)}
                 </select>
+                ${buildAdminExtraRolesHtml(u)}
               </div>
             </td>
             <td>
@@ -1518,13 +1650,15 @@ function syncPendingCloudUsers(users) {
   if (!sdk || !sdk.isSignedIn?.() || typeof sdk.adminUpdateUser !== 'function') return;
   (Array.isArray(users) ? users : []).forEach((u) => {
     if (!u?.needsCloudSync || !u.uid) return;
-    const syncKey = `${u.uid}|${u.status}|${u.role}|${u.secondary_role || ''}`;
+    const uRoles = getUserAllRoles(u);
+    const syncKey = `${u.uid}|${u.status}|${uRoles.join(',')}`;
     if (syncedCloudUserKeys.has(syncKey)) return;
     syncedCloudUserKeys.add(syncKey);
     sdk.adminUpdateUser(u.uid, {
       status: u.status,
       role: u.role,
       secondary_role: u.secondary_role || '',
+      roles: uRoles.length ? uRoles : undefined,
       email: u.email || '',
     }).catch(() => {
       syncedCloudUserKeys.delete(syncKey);
@@ -1609,11 +1743,7 @@ function findManagedUserById(userId) {
 
 async function approveUser(userId, overrides = null) {
   const targetUser = findManagedUserById(userId);
-  const select = document.querySelector(`[data-role-select="${userId}"]`);
-  const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
-  const role = String(overrides?.role ?? (select ? select.value : '')).trim();
-  const rawSec = String(overrides?.secondaryRole ?? (secSelect ? secSelect.value : '')).trim();
-  const secondaryRole = rawSec && rawSec !== role ? rawSec : '';
+  const { role, secondaryRole, roles } = collectUserRolesFromRow(userId, targetUser, overrides);
   if (!role) {
     showBanner('Please select a system role before approving and activating this account.', true);
     return;
@@ -1626,12 +1756,15 @@ async function approveUser(userId, overrides = null) {
       uid: targetUser?.uid || '',
       role,
       secondary_role: secondaryRole,
+      roles,
       status: 'active',
     },
-    { role, secondary_role: secondaryRole, status: 'active' },
-    `Account activated and assigned role: ${role}${secondaryRole ? ' + ' + secondaryRole : ''}.`,
+    { role, secondary_role: secondaryRole, roles, status: 'active' },
+    `Account activated and assigned role: ${roles.join(' + ')}.`,
     'Unable to approve account.'
   );
+  adminExtraRolesDraft.delete(String(userId));
+  openAddRolePickerUserIds.delete(String(userId));
 }
 
 function openInPageActionModal({ title, subtitle, confirmLabel, confirmStyle = '', showReasonInput = false, defaultReason = '' }) {
@@ -1731,10 +1864,7 @@ async function rejectUser(userId) {
 
 async function updateUserRole(userId) {
   const targetUser = findManagedUserById(userId);
-  const select = document.querySelector(`[data-role-select="${userId}"]`);
-  const secSelect = document.querySelector(`[data-secondary-role-select="${userId}"]`);
-  const role = select ? select.value : '';
-  const secondaryRole = secSelect && secSelect.value !== role ? secSelect.value : '';
+  const { role, secondaryRole, roles } = collectUserRolesFromRow(userId, targetUser);
   if (!role) {
     showBanner('Please select a role before saving.', true);
     return;
@@ -1747,11 +1877,14 @@ async function updateUserRole(userId) {
       uid: targetUser?.uid || '',
       role,
       secondary_role: secondaryRole,
+      roles,
     },
-    { role, secondary_role: secondaryRole },
-    `Updated assigned role to ${role}${secondaryRole ? ' + ' + secondaryRole : ''}.`,
+    { role, secondary_role: secondaryRole, roles },
+    `Updated assigned role to ${roles.join(' + ')}.`,
     'Unable to save role update.'
   );
+  adminExtraRolesDraft.delete(String(userId));
+  openAddRolePickerUserIds.delete(String(userId));
 }
 
 async function toggleUserStatus(userId, nextStatus) {
@@ -1846,6 +1979,11 @@ const pendingUsersView = document.getElementById('pendingUsersView');
 const activeUsersView = document.getElementById('activeUsersView');
 const requisitionPipelineSection = document.getElementById('requisitionPipelineSection');
 const sigRequestsView = document.getElementById('sigRequestsView');
+const roleRequestsView = document.getElementById('roleRequestsView');
+const roleRequestsBody = document.getElementById('roleRequestsBody');
+const roleReqSearch = document.getElementById('roleReqSearch');
+const refreshRoleRequestsBtn = document.getElementById('refreshRoleRequestsBtn');
+const menuRoleReqPendingCount = document.getElementById('menuRoleReqPendingCount');
 const historyView = document.getElementById('historyView');
 const historyLoginPane = document.getElementById('historyLoginPane');
 const historySignaturePane = document.getElementById('historySignaturePane');
@@ -3063,6 +3201,11 @@ const ADMIN_VIEW_META = {
     title: 'Signatures Request',
     sub: 'Review pending signature change requests side-by-side.',
   },
+  'role-requests': {
+    eyebrow: 'Administrator Access • Multi-Role Requests',
+    title: 'Role Requests',
+    sub: 'Approve or disapprove requests from active staff to add extra roles.',
+  },
   history: {
     eyebrow: 'Administrator Access • History',
     title: 'History',
@@ -3075,6 +3218,7 @@ const ADMIN_VIEWS = {
   'active-users': activeUsersView,
   requisitions: requisitionPipelineSection,
   'sig-requests': sigRequestsView,
+  'role-requests': roleRequestsView,
   history: historyView,
 };
 
@@ -4391,6 +4535,8 @@ function switchAdminView(viewKey) {
     loadLoginHistory();
   } else if (resolvedView === 'sig-requests') {
     renderSignatureRegistry();
+  } else if (resolvedView === 'role-requests') {
+    loadRoleRequests();
   } else {
     renderTables();
   }
@@ -4399,15 +4545,268 @@ function switchAdminView(viewKey) {
 refreshAdminViewBtn?.addEventListener('click', async () => {
   await loadUsers();
   await loadLoginHistory();
+  await loadRoleRequests();
   renderSignatureRegistry();
   renderAdminPipeline();
   showBanner('Admin workspace data refreshed.');
+});
+
+let allRoleRequests = [];
+
+function renderRoleRequests() {
+  if (!roleRequestsBody) return;
+  const pendingCount = allRoleRequests.filter((r) => String(r.status || '').toLowerCase() === 'pending').length;
+  if (menuRoleReqPendingCount) {
+    menuRoleReqPendingCount.textContent = String(pendingCount);
+  }
+  const q = String(roleReqSearch?.value || '').trim().toLowerCase();
+  const filtered = allRoleRequests.filter((r) => {
+    if (!q) return true;
+    const rolesJoined = (Array.isArray(r.currentRoles) ? r.currentRoles : []).join(' ').toLowerCase();
+    return (
+      String(r.userName || '').toLowerCase().includes(q) ||
+      String(r.userEmail || '').toLowerCase().includes(q) ||
+      String(r.department || '').toLowerCase().includes(q) ||
+      String(r.requestedRole || '').toLowerCase().includes(q) ||
+      String(r.status || '').toLowerCase().includes(q) ||
+      rolesJoined.includes(q)
+    );
+  });
+
+  const StoreHelper = window.LeyecoRequisitionStore;
+  if (!filtered.length) {
+    roleRequestsBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
+      ? StoreHelper.buildFriendlyEmptyRowHtml({
+          colSpan: 8,
+          title: q ? 'No matching role requests' : 'No role requests yet',
+          subtitle: q
+            ? 'Try clearing your search query.'
+            : 'When active staff request an additional role from their profile (+ button), it will appear here for review.',
+          icon: q ? 'search' : 'check',
+        })
+      : '<tr><td colspan="8" class="empty-cell">No role requests found.</td></tr>';
+    return;
+  }
+
+  roleRequestsBody.innerHTML = filtered
+    .map((req) => {
+      const st = String(req.status || 'pending').toLowerCase();
+      const isPending = st === 'pending';
+      const statusBadgeCls =
+        st === 'approved' ? 'status-active' : st === 'rejected' ? 'status-rejected' : 'status-pending-warn';
+      const statusLabel = st === 'approved' ? 'Approved' : st === 'rejected' ? 'Disapproved' : 'Pending';
+      const currentRolesHtml = (Array.isArray(req.currentRoles) && req.currentRoles.length ? req.currentRoles : ['—'])
+        .map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`)
+        .join('');
+      const reasonHtml = req.reason
+        ? escapeHtml(req.reason)
+        : '<span style="opacity:0.6;">No reason provided</span>';
+      const noteHtml = req.adminNote
+        ? `<span class="role-req-note-sub">Admin note: ${escapeHtml(req.adminNote)}</span>`
+        : '';
+      const actionsHtml = isPending
+        ? `<div class="action-group">
+            <button type="button" class="btn-approve" data-approve-role-req="${escapeHtml(req.requestId)}" aria-label="Approve Role Request" title="Approve Role Request"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg></button>
+            <button type="button" class="btn-reject" data-reject-role-req="${escapeHtml(req.requestId)}" aria-label="Disapprove Role Request" title="Disapprove Role Request"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
+          </div>`
+        : `<small style="opacity:0.7;">${escapeHtml(req.reviewedAt || 'Reviewed')}</small>`;
+
+      return `
+        <tr>
+          <td class="user-meta"><strong>${escapeHtml(req.userName || req.userEmail || 'Staff User')}</strong><small>${escapeHtml(req.userEmail || '')}</small></td>
+          <td>${escapeHtml(formatAdminDisplayDepartment(req.department || 'N/A'))}</td>
+          <td><div class="role-req-roles-cell">${currentRolesHtml}</div></td>
+          <td><span class="role-req-badge-target">+ ${escapeHtml(formatAdminDisplayRole(req.requestedRole || ''))}</span></td>
+          <td class="role-req-reason-cell">${reasonHtml}${noteHtml}</td>
+          <td>${escapeHtml(req.submittedAt || '-')}</td>
+          <td><span class="status-badge ${statusBadgeCls}">${escapeHtml(statusLabel)}</span></td>
+          <td>${actionsHtml}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+let hasLoadedRoleRequestsOnce = false;
+let knownPendingRoleRequestIds = new Set();
+
+function applyRoleRequestsList(list, { announceNew = false } = {}) {
+  const normalized = (Array.isArray(list) ? list : [])
+    .slice()
+    .sort((a, b) => Number(b?.id || 0) - Number(a?.id || 0));
+  const nextPendingIds = new Set(
+    normalized
+      .filter((r) => String(r?.status || '').toLowerCase() === 'pending')
+      .map((r) => String(r?.requestId || r?.id || ''))
+      .filter(Boolean)
+  );
+  if (announceNew && hasLoadedRoleRequestsOnce) {
+    const newlyArrived = normalized.filter((r) => {
+      const key = String(r?.requestId || r?.id || '');
+      return key && String(r?.status || '').toLowerCase() === 'pending' && !knownPendingRoleRequestIds.has(key);
+    });
+    if (newlyArrived.length) {
+      const first = newlyArrived[0];
+      const who = first.userName || first.userEmail || 'A staff member';
+      showBanner(`New role request from ${who} (+ ${formatAdminDisplayRole(first.requestedRole || '')}) — ready for review.`);
+    }
+  }
+  knownPendingRoleRequestIds = nextPendingIds;
+  hasLoadedRoleRequestsOnce = true;
+  allRoleRequests = normalized;
+  renderRoleRequests();
+}
+
+async function loadRoleRequests() {
+  const sdk = window.LeyecoFirebaseSDK;
+  if (!sdk || typeof sdk.fetchRoleRequests !== 'function') {
+    if (roleRequestsBody && !allRoleRequests.length) {
+      roleRequestsBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Connecting to Firebase...</td></tr>';
+    }
+    return;
+  }
+  const cachedLive = typeof sdk.getLatestLiveRoleRequests === 'function' ? sdk.getLatestLiveRoleRequests() : null;
+  if (Array.isArray(cachedLive)) {
+    applyRoleRequestsList(cachedLive, { announceNew: false });
+  }
+  try {
+    if (typeof sdk.waitForReady === 'function') {
+      await sdk.waitForReady();
+    }
+    const list = await sdk.fetchRoleRequests({ isAdminView: true });
+    applyRoleRequestsList(list, { announceNew: false });
+  } catch (_err) {
+    renderRoleRequests();
+  }
+}
+
+async function handleReviewRoleRequest(requestId, nextStatus) {
+  const req = allRoleRequests.find((r) => String(r.requestId) === String(requestId));
+  if (!req) return;
+  const sdk = window.LeyecoFirebaseSDK;
+  if (!sdk || typeof sdk.reviewRoleRequest !== 'function') {
+    showBanner('Firebase connection is required to review role requests.', true);
+    return;
+  }
+
+  let adminNote = '';
+  if (nextStatus === 'rejected') {
+    const entered = await openInPageActionModal({
+      title: 'Disapprove Role Request?',
+      subtitle: `Disapprove "${req.requestedRole}" request from ${req.userName || req.userEmail}?`,
+      confirmLabel: 'Confirm Disapprove',
+      confirmStyle: 'padding:0.52rem 1rem;border:none;border-radius:999px;background:#dc2626;color:#fff;font-weight:700;font-size:0.82rem;cursor:pointer;',
+      showReasonInput: true,
+    });
+    if (entered === null) return;
+    adminNote = String(entered || '').trim();
+  }
+
+  const res = await sdk.reviewRoleRequest(requestId, nextStatus, adminNote);
+  if (!res || !res.ok) {
+    showBanner(res?.error || 'Unable to update role request.', true);
+    return;
+  }
+
+  if (typeof sdk.createNotification === 'function') {
+    const isApproved = nextStatus === 'approved';
+    sdk.createNotification({
+      targetRole: 'User',
+      targetUid: req.ownerUid || '',
+      targetEmail: req.userEmail || '',
+      title: isApproved ? 'Additional Role Approved' : 'Additional Role Disapproved',
+      message: isApproved
+        ? `Administrator approved your request to add the role "${req.requestedRole}". Refresh or reopen your profile to switch into it.`
+        : `Administrator disapproved your request to add the role "${req.requestedRole}".${adminNote ? ` Reason: ${adminNote}` : ''}`,
+      type: isApproved ? 'info' : 'warning',
+      ref: req.userEmail || req.requestId,
+    }).catch(() => {});
+  }
+
+  showBanner(
+    nextStatus === 'approved'
+      ? `Approved "${req.requestedRole}" for ${req.userName || req.userEmail}.`
+      : `Disapproved "${req.requestedRole}" request from ${req.userName || req.userEmail}.`
+  );
+  await Promise.all([loadRoleRequests(), loadUsers()]);
+  window.LeyecoRequisitionStore?.syncFromServer?.();
+}
+
+roleReqSearch?.addEventListener('input', renderRoleRequests);
+refreshRoleRequestsBtn?.addEventListener('click', () => {
+  loadRoleRequests();
+  showBanner('Role requests refreshed.');
 });
 
 document.addEventListener('click', (e) => {
   const viewCard = e.target.closest('.menu-option-card[data-view]');
   if (viewCard) {
     switchAdminView(viewCard.dataset.view);
+    return;
+  }
+  const openExtraBtn = e.target.closest('[data-open-extra-role-picker]');
+  if (openExtraBtn) {
+    e.stopPropagation();
+    const uidKey = String(openExtraBtn.dataset.openExtraRolePicker || '');
+    if (uidKey) {
+      openAddRolePickerUserIds.add(uidKey);
+      renderTables();
+    }
+    return;
+  }
+  const cancelExtraBtn = e.target.closest('[data-cancel-extra-role]');
+  if (cancelExtraBtn) {
+    e.stopPropagation();
+    const uidKey = String(cancelExtraBtn.dataset.cancelExtraRole || '');
+    if (uidKey) {
+      openAddRolePickerUserIds.delete(uidKey);
+      renderTables();
+    }
+    return;
+  }
+  const confirmExtraBtn = e.target.closest('[data-confirm-extra-role]');
+  if (confirmExtraBtn) {
+    e.stopPropagation();
+    const uidKey = String(confirmExtraBtn.dataset.confirmExtraRole || '');
+    const sel = document.querySelector(`[data-extra-role-select="${uidKey}"]`);
+    const pickedRole = String(sel?.value || '').trim();
+    const userObj = findManagedUserById(uidKey);
+    if (!pickedRole || !userObj) {
+      showBanner('Please pick a role to add.', true);
+      return;
+    }
+    const existingExtras = getUserExtraRolesDraft(userObj);
+    if (!existingExtras.some((r) => r.toLowerCase() === pickedRole.toLowerCase())) {
+      existingExtras.push(pickedRole);
+      adminExtraRolesDraft.set(uidKey, existingExtras);
+    }
+    openAddRolePickerUserIds.delete(uidKey);
+    renderTables();
+    showBanner(`Added "${pickedRole}" — click ${userObj.status === 'pending' || userObj.status === 'deactivated' ? 'Approve' : 'Save'} to apply.`);
+    return;
+  }
+  const removeExtraBtn = e.target.closest('[data-remove-extra-role]');
+  if (removeExtraBtn) {
+    e.stopPropagation();
+    const uidKey = String(removeExtraBtn.dataset.removeExtraRole || '');
+    const roleName = String(removeExtraBtn.dataset.roleName || '').trim();
+    const userObj = findManagedUserById(uidKey);
+    if (!uidKey || !roleName || !userObj) return;
+    const nextExtras = getUserExtraRolesDraft(userObj).filter((r) => r.toLowerCase() !== roleName.toLowerCase());
+    adminExtraRolesDraft.set(uidKey, nextExtras);
+    renderTables();
+    showBanner(`Removed "${roleName}" — click ${userObj.status === 'pending' || userObj.status === 'deactivated' ? 'Approve' : 'Save'} to apply.`);
+    return;
+  }
+  const approveReqBtn = e.target.closest('[data-approve-role-req]');
+  if (approveReqBtn) {
+    e.stopPropagation();
+    handleReviewRoleRequest(approveReqBtn.dataset.approveRoleReq, 'approved');
+    return;
+  }
+  const rejectReqBtn = e.target.closest('[data-reject-role-req]');
+  if (rejectReqBtn) {
+    e.stopPropagation();
+    handleReviewRoleRequest(rejectReqBtn.dataset.rejectRoleReq, 'rejected');
   }
 });
 
@@ -4423,6 +4822,7 @@ window.addEventListener('leyeco:navigate', (e) => applyAdminNotificationRoute(e.
 loadUsers().then(() => {
   connectAdminLiveEvents();
   handleAdminEmailActionDeepLink();
+  loadRoleRequests();
 });
 loadLoginHistory();
 
@@ -4817,6 +5217,16 @@ window.addEventListener('leyeco:users-live-changed', () => {
   scheduleLiveUsersReload('');
 });
 
+window.addEventListener('leyeco:role-requests-live-changed', (ev) => {
+  const incomingList = Array.isArray(ev?.detail?.requests) ? ev.detail.requests : null;
+  if (!incomingList) return;
+  applyRoleRequestsList(incomingList, { announceNew: true });
+});
+
+window.addEventListener('leyeco:firebase-sdk-ready', () => {
+  loadRoleRequests();
+});
+
 window.addEventListener('leyeco:login-history-live-changed', (ev) => {
   const incomingList = Array.isArray(ev?.detail?.history) ? ev.detail.history : [];
   const isAuthoritativeFirestore = ev?.detail?.source === 'firestore';
@@ -4882,6 +5292,7 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     silentRefreshUsers();
+    loadRoleRequests();
     connectAdminLiveEvents();
   }
 });

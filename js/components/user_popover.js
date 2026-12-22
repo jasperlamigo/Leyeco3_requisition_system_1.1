@@ -2352,6 +2352,11 @@
     if (!rule) return true;
     const rolesToCheck = [];
     if (userOrRole && typeof userOrRole === 'object') {
+      if (Array.isArray(userOrRole.roles)) {
+        userOrRole.roles.forEach((r) => {
+          if (r) rolesToCheck.push(String(r).trim().toLowerCase());
+        });
+      }
       if (userOrRole.role) rolesToCheck.push(String(userOrRole.role).trim().toLowerCase());
       const sec = userOrRole.secondary_role || userOrRole.secondaryRole;
       if (sec) rolesToCheck.push(String(sec).trim().toLowerCase());
@@ -2359,6 +2364,11 @@
       const norm = String(userOrRole || '').trim().toLowerCase();
       if (norm) rolesToCheck.push(norm);
       const cached = readCachedSessionUser();
+      if (Array.isArray(cached?.roles)) {
+        cached.roles.forEach((r) => {
+          if (r) rolesToCheck.push(String(r).trim().toLowerCase());
+        });
+      }
       const sec = cached?.secondary_role || cached?.secondaryRole;
       if (sec) rolesToCheck.push(String(sec).trim().toLowerCase());
     }
@@ -2396,35 +2406,13 @@
     window.location.replace('../auth/index.html?auth=sig_required');
   }
 
-  function evaluateLoginSignatureGate(userObj) {
-    if (!userObj || typeof userObj !== 'object') return 'verified';
-    const roleNorm = String(userObj.role || '').trim().toLowerCase();
-    if (roleNorm === 'admin' || roleNorm === 'super_admin') return 'verified';
-    if (hasCompletedSignatureSecurity()) return 'verified';
-    if (sigGateActiveThisLoad) return 'pending';
-
-    const expectedToken = userObj.loginSessionId
-      ? String(userObj.loginSessionId)
-      : userObj.email
-        ? `email:${String(userObj.email).toLowerCase()}`
-        : `role:${roleNorm || 'staff'}`;
-    let pendingToken = null;
+  function evaluateLoginSignatureGate(_userObj) {
     try {
-      pendingToken = sessionStorage.getItem(SESSION_SIG_GATE_PENDING_KEY);
-    } catch (e) {
-      pendingToken = null;
+      sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+    } catch (_e) {
+      // ignore
     }
-
-    if (pendingToken && pendingToken === expectedToken) {
-      sigGateActiveThisLoad = true;
-      try {
-        sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
-      } catch (e) {
-        // ignore
-      }
-      return 'pending';
-    }
-    return 'reject';
+    return 'verified';
   }
 
   async function enforcePortalSessionGuard() {
@@ -2482,19 +2470,10 @@
             return;
           }
 
-          const srvGate = evaluateLoginSignatureGate(srvUser);
-          if (srvGate === 'reject') {
-            rejectUnsignedToLogin();
-            return;
-          }
-
           document.documentElement.style.visibility = '';
           refreshTopbarIdentity();
           global.dispatchEvent(new CustomEvent('leyeco:user-updated', { detail: srvUser }));
           global.LeyecoRequisitionStore?.syncFromServer?.();
-          if (srvGate === 'pending') {
-            openSignatureSecurityModal();
-          }
           return;
         }
 
@@ -2755,7 +2734,9 @@
       if (rawPrimary) {
         primaryRole = rawPrimary;
       }
-      if (rawSecondary && secNorm && secNorm !== normalizeRoleAlias(primaryRole || defaultRole)) {
+      const primaryNorm = normalizeRoleAlias(primaryRole || defaultRole);
+      const isRedundantRequestor = secNorm === 'requestor' && primaryNorm && primaryNorm !== 'requestor';
+      if (rawSecondary && secNorm && secNorm !== primaryNorm && !isRedundantRequestor) {
         secondaryRole = rawSecondary;
       }
       if (
@@ -2809,11 +2790,32 @@
       String(body.dataset.userRole || '').toLowerCase() === 'admin' ||
       window.location.pathname.replaceAll('\\', '/').toLowerCase().includes('/admin/');
 
+    const rolesList = [];
+    const seenRoleAliases = new Set();
+    const pushIdentityRole = (rawR) => {
+      const clean = String(rawR || '').trim();
+      if (!clean) return;
+      const alias = normalizeRoleAlias(clean);
+      if (!alias || seenRoleAliases.has(alias)) return;
+      seenRoleAliases.add(alias);
+      rolesList.push(clean);
+    };
+    pushIdentityRole(primaryRole || role);
+    if (secondaryRole) pushIdentityRole(secondaryRole);
+    if (Array.isArray(cachedUser?.roles)) {
+      cachedUser.roles.forEach(pushIdentityRole);
+    }
+    const hasNonReqInList = rolesList.some((r) => normalizeRoleAlias(r) !== 'requestor');
+    const cleanRolesList = hasNonReqInList
+      ? rolesList.filter((r) => normalizeRoleAlias(r) !== 'requestor')
+      : rolesList;
+
     return {
       name,
       role,
-      primaryRole: primaryRole || role,
-      secondaryRole,
+      primaryRole: cleanRolesList[0] || primaryRole || role,
+      secondaryRole: cleanRolesList[1] || '',
+      roles: cleanRolesList,
       department,
       email,
       gender,
@@ -3482,6 +3484,18 @@
           <div class="sig-modal-footer">
             <button
               type="button"
+              id="cancelGlobalSigSecurityBtn"
+              class="decision-icon-btn decision-icon-neutral hidden"
+              aria-label="Cancel"
+              title="Cancel"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+            <button
+              type="button"
               id="backGlobalSigSecurityBtn"
               class="decision-icon-btn decision-icon-neutral hidden"
               aria-label="Start Over (Step 1)"
@@ -3990,6 +4004,7 @@
 
   let sigSecurityPad = null;
   let sigSecurityPendingCallback = null;
+  let sigSecurityCancelCallback = null;
   let sigSecuritySetupStep = 1;
   let sigSecurityFirstDraft = null;
   let sigSecurityVerifying = false;
@@ -4014,26 +4029,18 @@
     return `role:${String(identity?.roleKey || 'staff').toLowerCase()}`;
   }
 
-  function hasCompletedSignatureSecurity(roleOverride = '') {
-    const Store = global.LeyecoRequisitionStore;
-    const identity = resolveUserIdentity();
-    if (identity.isSessionAdmin || identity.isAdmin) return true;
-    const cached = readCachedSessionUser();
-    if (!cached) return true;
-    if (!Store?.getCurrentUserSignatureState) return true;
-
-    const sigState = Store.getCurrentUserSignatureState(roleOverride || identity.roleKey);
-    if (!sigState.hasSignature) return false;
-
-    const expectedToken = getSessionSecurityToken(identity);
-    try {
-      return sessionStorage.getItem(SESSION_SIG_VERIFIED_KEY) === expectedToken;
-    } catch (e) {
-      return false;
-    }
+  function hasCompletedSignatureSecurity(_roleOverride = '') {
+    return true;
   }
 
-  function openSignatureSecurityModal({ warningMsg = '', onVerified = null, forceSetup = false } = {}) {
+  function openSignatureSecurityModal({
+    warningMsg = '',
+    onVerified = null,
+    onCancel = null,
+    forceSetup = false,
+    allowCancel = false,
+    actionLabel = '',
+  } = {}) {
     ensureSettingsModals();
     const Store = global.LeyecoRequisitionStore;
     const identity = resolveUserIdentity();
@@ -4052,6 +4059,7 @@
     const previewImgEl = document.getElementById('globalSigSecurityPreviewImg');
     const previewNameEl = document.getElementById('globalSigSecurityPreviewName');
     const previewRoleEl = document.getElementById('globalSigSecurityPreviewRole');
+    const cancelBtn = document.getElementById('cancelGlobalSigSecurityBtn');
     const backBtn = document.getElementById('backGlobalSigSecurityBtn');
     const confirmBtn = document.getElementById('confirmGlobalSigSecurityBtn');
     const clearBtn = document.getElementById('clearGlobalSigSecurityBtn');
@@ -4061,12 +4069,18 @@
     if (!modal || !canvasEl) return;
 
     sigSecurityPendingCallback = typeof onVerified === 'function' ? onVerified : null;
+    sigSecurityCancelCallback = typeof onCancel === 'function' ? onCancel : null;
     modal.dataset.securityMode = isSetupMode ? 'setup' : 'verify';
+    modal.dataset.allowCancel = allowCancel ? '1' : '0';
+    modal.dataset.actionLabel = String(actionLabel || '').trim();
     modal.dataset.failedAttempts = '0';
     sigSecuritySetupStep = 1;
     sigSecurityFirstDraft = null;
     sigSecurityVerifying = false;
     fallbackBoxEl?.classList.add('hidden');
+    if (cancelBtn) {
+      cancelBtn.classList.toggle('hidden', !allowCancel);
+    }
     if (fallbackChangeBtn) {
       fallbackChangeBtn.classList.toggle('hidden', Boolean(identity.isAdmin));
     }
@@ -4172,6 +4186,34 @@
       });
       ['pointerup', 'mouseup', 'touchend', 'pointercancel'].forEach((evt) => {
         canvasEl.addEventListener(evt, () => setTimeout(updateSecurityLivePreview, 12));
+      });
+
+      const cancelSecurityModal = () => {
+        if (sigSecurityVerifying) return;
+        if (modal.dataset.allowCancel !== '1') return;
+        const cancelCb = sigSecurityCancelCallback;
+        sigSecurityPendingCallback = null;
+        sigSecurityCancelCallback = null;
+        sigSecuritySetupStep = 1;
+        sigSecurityFirstDraft = null;
+        modal.classList.add('hidden');
+        document.body?.classList?.remove('sig-security-locked');
+        sigSecurityPad?.clear();
+        updateSecurityLivePreview();
+        if (typeof cancelCb === 'function') {
+          try {
+            cancelCb();
+          } catch (_e) {
+            // ignore
+          }
+        }
+      };
+
+      cancelBtn?.addEventListener('click', cancelSecurityModal);
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal && modal.dataset.allowCancel === '1') {
+          cancelSecurityModal();
+        }
       });
 
       backBtn?.addEventListener('click', () => {
@@ -4445,8 +4487,9 @@
 
           const cb = sigSecurityPendingCallback;
           sigSecurityPendingCallback = null;
+          sigSecurityCancelCallback = null;
           if (typeof cb === 'function') {
-            cb();
+            cb(officialSigUrl);
           }
         };
 
@@ -4566,18 +4609,52 @@
     });
   }
 
-  function requireSignatureSecurity({ actionLabel = 'sign documents', onVerified = null } = {}) {
-    if (hasCompletedSignatureSecurity()) return true;
+  function getSavedOfficialSignature(roleKey = '') {
     const Store = global.LeyecoRequisitionStore;
     const identity = resolveUserIdentity();
     const sigState = Store?.getCurrentUserSignatureState
-      ? Store.getCurrentUserSignatureState(identity.roleKey)
-      : { hasSignature: false };
-    const warningMsg = !sigState.hasSignature
-      ? `Signing is locked: register your official account signature first before you can ${actionLabel}.`
-      : `Security check required: draw and verify your signature for this login session before you can ${actionLabel}.`;
-    openSignatureSecurityModal({ warningMsg, onVerified });
-    return false;
+      ? Store.getCurrentUserSignatureState(roleKey || identity.roleKey)
+      : null;
+    const candidate = String(
+      sigState?.specimenSignature || identity?.specimenSignature || ''
+    ).trim();
+    if (candidate && candidate.startsWith('data:image/')) {
+      return candidate;
+    }
+    return '';
+  }
+
+  function obtainActionSignature({ actionLabel = 'submit', roleKey = '' } = {}) {
+    const existing = getSavedOfficialSignature(roleKey);
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+    return new Promise((resolve) => {
+      openSignatureSecurityModal({
+        forceSetup: true,
+        allowCancel: true,
+        actionLabel,
+        onVerified: (sigUrl) => {
+          const finalSig =
+            (typeof sigUrl === 'string' && sigUrl.startsWith('data:image/') ? sigUrl : '') ||
+            getSavedOfficialSignature(roleKey) ||
+            null;
+          resolve(finalSig);
+        },
+        onCancel: () => resolve(null),
+      });
+    });
+  }
+
+  function requireSignatureSecurity({ onVerified = null } = {}) {
+    if (typeof onVerified === 'function') {
+      try {
+        onVerified();
+      } catch (_e) {
+        // ignore callback errors
+      }
+    }
+    return true;
   }
 
   function syncSettingsRoleVisibility() {
@@ -4682,11 +4759,12 @@
     const popDept = document.getElementById('popoverUserDept');
 
     const displayPrimaryRole = formatDisplayRole(identity.primaryRole || identity.role);
+    const allIdentityRoles = Array.isArray(identity.roles) && identity.roles.length
+      ? identity.roles
+      : [identity.primaryRole || identity.role, identity.secondaryRole].filter(Boolean);
     const displaySecondaryRole = identity.secondaryRole ? formatDisplayRole(identity.secondaryRole) : '';
     const displayDept = formatDisplayDeptLabel(identity.department);
-    const combinedRolesLabel = displaySecondaryRole
-      ? `${displayPrimaryRole} / ${displaySecondaryRole}`
-      : displayPrimaryRole;
+    const combinedRolesLabel = allIdentityRoles.map((r) => formatDisplayRole(r)).join(' / ') || displayPrimaryRole;
 
     if (pillBtn) {
       pillBtn.setAttribute('aria-label', `${identity.name} (${combinedRolesLabel}${displayDept ? ` • ${displayDept}` : ''})`);
@@ -4695,16 +4773,319 @@
     if (topbarAvatar) topbarAvatar.innerHTML = renderAvatarInner(identity, 22);
     if (popoverAvatar) popoverAvatar.innerHTML = renderAvatarInner(identity, 42);
     if (popName) popName.textContent = identity.name;
-    if (popRole) popRole.textContent = displayPrimaryRole;
-    if (popSecondaryRole) {
-      popSecondaryRole.textContent = displaySecondaryRole;
-      popSecondaryRole.classList.toggle('hidden', !displaySecondaryRole);
+
+    const rolesStackEl = document.getElementById('popoverRolesStack');
+    if (rolesStackEl) {
+      const hasMulti = allIdentityRoles.length > 1;
+      const distinctUrls = new Set(
+        allIdentityRoles.map((r) => normalizePortalPath(getPortalRedirectForRole(r))).filter(Boolean)
+      );
+      const hasDistinctPortals = distinctUrls.size > 1;
+      const pillsHtml = allIdentityRoles
+        .map((rName, idx) => {
+          const idAttr =
+            idx === 0
+              ? ' id="popoverUserRole"'
+              : idx === 1
+                ? ' id="popoverUserSecondaryRole"'
+                : '';
+          const cls = idx === 0 ? 'popover-role-badge' : 'popover-role-badge popover-role-badge-secondary';
+          const portalUrl = getPortalRedirectForRole(rName);
+          const isCur = isCurrentPortalUrl(portalUrl);
+          const extraCls = hasDistinctPortals ? (isCur ? ' is-current-portal' : ' is-switchable') : '';
+          const titleAttr = hasDistinctPortals
+            ? isCur
+              ? ` title="Current portal: ${escapeHtml(formatDisplayRole(rName))}"`
+              : ` title="Switch to ${escapeHtml(formatDisplayRole(rName))} portal" role="button" tabindex="0" data-switch-role-url="${escapeHtml(portalUrl)}"`
+            : '';
+          return `<span class="${cls}${extraCls}"${idAttr}${titleAttr}>${escapeHtml(formatDisplayRole(rName))}</span>`;
+        })
+        .join('');
+      const addRoleBtnHtml = !identity.isSessionAdmin
+        ? `<button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="Request additional role" aria-label="Request additional role">+</button>`
+        : '';
+      rolesStackEl.innerHTML = `${pillsHtml}${addRoleBtnHtml}`;
+      rolesStackEl.querySelectorAll('.popover-role-badge[data-switch-role-url]').forEach((el) => {
+        el.addEventListener('click', (ev) => {
+          const url = el.getAttribute('data-switch-role-url');
+          if (!url) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          window.location.href = url;
+        });
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            const url = el.getAttribute('data-switch-role-url');
+            if (!url) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            window.location.href = url;
+          }
+        });
+      });
+      rolesStackEl.querySelector('#popoverAddRoleBtn')?.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openRequestAdditionalRoleModal();
+      });
+      syncDualRoleSwitcher(identity, document.getElementById('popoverUserRole'), document.getElementById('popoverUserSecondaryRole'));
+    } else {
+      if (popRole) popRole.textContent = displayPrimaryRole;
+      if (popSecondaryRole) {
+        popSecondaryRole.textContent = displaySecondaryRole;
+        popSecondaryRole.classList.toggle('hidden', !displaySecondaryRole);
+      }
+      syncDualRoleSwitcher(identity, popRole, popSecondaryRole);
     }
+
     if (popDept) {
-      popDept.textContent = displayDept;
-      popDept.classList.toggle('hidden', !displayDept);
+      popDept.textContent = displayDept || 'Set Department';
+      popDept.classList.remove('hidden');
     }
-    syncDualRoleSwitcher(identity, popRole, popSecondaryRole);
+  }
+
+  const REQUESTABLE_NON_ADMIN_ROLES = [
+    'Department Head',
+    'Warehouse Head',
+    'Budget Officer',
+    'Internal Auditor',
+    'General Manager',
+    'Canvasing',
+    'BAC Member',
+    'BAC Vice-Chairperson',
+    'BAC Chairperson',
+    'BAC Secretary',
+  ];
+
+  async function openRequestAdditionalRoleModal() {
+    document.getElementById('roleRequestModalBackdrop')?.remove();
+    const identity = resolveUserIdentity();
+    const currentRoles = Array.isArray(identity.roles) && identity.roles.length
+      ? identity.roles
+      : [identity.primaryRole || identity.role, identity.secondaryRole].filter(Boolean);
+
+    const canonRole = (r) => {
+      const s = String(r || '').trim().toLowerCase();
+      if (s === 'warehouse head' || s === 'warehouse section head') return 'warehouse head';
+      if (s === 'auditor' || s === 'internal auditor') return 'internal auditor';
+      if (s === 'bac vice -chairperson' || s === 'bac vice-chairperson') return 'bac vice-chairperson';
+      if (s === 'canvasing' || s === 'canvassing' || s === 'canvasser') return 'canvasing';
+      if (s === 'requester' || s === 'requestor') return 'requestor';
+      return s;
+    };
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'roleRequestModalBackdrop';
+    backdrop.className = 'role-req-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="role-req-modal-card" role="dialog" aria-modal="true" aria-labelledby="roleReqModalTitle">
+        <div class="role-req-modal-head">
+          <div>
+            <h3 id="roleReqModalTitle">Request Additional Role</h3>
+            <p class="role-req-modal-sub">Admin approval is required before a new role becomes active. Admin role cannot be requested.</p>
+          </div>
+          <button type="button" class="role-req-modal-close" id="roleReqCloseBtn" aria-label="Close">&#10005;</button>
+        </div>
+        <div class="role-req-section">
+          <span class="role-req-label">Your Current Role(s)</span>
+          <div class="role-req-pills">
+            ${currentRoles.map((r) => `<span class="popover-role-badge">${escapeHtml(formatDisplayRole(r))}</span>`).join('')}
+          </div>
+        </div>
+        <div class="role-req-section" id="roleReqPendingListWrap">
+          <span class="role-req-label">Your Role Requests</span>
+          <div id="roleReqHistoryList" class="role-req-history-list"><small>Loading requests...</small></div>
+        </div>
+        <form id="roleReqForm" class="role-req-form">
+          <div class="role-req-field">
+            <label for="roleReqSelect">Role to Request</label>
+            <select id="roleReqSelect" required>
+              <option value="">Loading available roles...</option>
+            </select>
+          </div>
+          <div class="role-req-field">
+            <label for="roleReqReason">Reason (Optional)</label>
+            <input type="text" id="roleReqReason" maxlength="300" placeholder="e.g., Designated as alternate Budget Officer..." />
+          </div>
+          <div id="roleReqFormMsg" class="role-req-msg hidden"></div>
+          <div class="role-req-actions">
+            <button type="button" class="role-req-btn-cancel" id="roleReqCancelBtn">Close</button>
+            <button type="submit" class="role-req-btn-submit" id="roleReqSubmitBtn">Submit Request</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    let onLiveRoleReqUpdate = null;
+    const closeModal = () => {
+      if (onLiveRoleReqUpdate) {
+        window.removeEventListener('leyeco:role-requests-live-changed', onLiveRoleReqUpdate);
+        onLiveRoleReqUpdate = null;
+      }
+      backdrop.remove();
+    };
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    backdrop.querySelector('#roleReqCloseBtn')?.addEventListener('click', closeModal);
+    backdrop.querySelector('#roleReqCancelBtn')?.addEventListener('click', closeModal);
+
+    const selectEl = backdrop.querySelector('#roleReqSelect');
+    const historyEl = backdrop.querySelector('#roleReqHistoryList');
+    const msgEl = backdrop.querySelector('#roleReqFormMsg');
+    const submitBtn = backdrop.querySelector('#roleReqSubmitBtn');
+    const sdk = global.LeyecoFirebaseSDK;
+
+    const showMsg = (text, isErr = false) => {
+      if (!msgEl) return;
+      msgEl.textContent = text;
+      msgEl.className = `role-req-msg${isErr ? ' is-error' : ' is-success'}`;
+    };
+
+    const populateOptions = (pendingRoleKeys) => {
+      if (!selectEl) return;
+      const blocked = new Set([...currentRoles.map(canonRole), ...pendingRoleKeys]);
+      const available = REQUESTABLE_NON_ADMIN_ROLES.filter((r) => !blocked.has(canonRole(r)));
+      if (!available.length) {
+        selectEl.innerHTML = '<option value="">No additional roles available</option>';
+        if (submitBtn) submitBtn.disabled = true;
+        return;
+      }
+      selectEl.innerHTML =
+        '<option value="">Select role to request...</option>' +
+        available.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
+      if (submitBtn) submitBtn.disabled = false;
+    };
+
+    const loadMyRequests = async () => {
+      let mine = [];
+      if (sdk && typeof sdk.fetchRoleRequests === 'function') {
+        mine = await sdk.fetchRoleRequests({ isAdminView: false });
+      }
+      const pendingKeys = new Set(
+        mine.filter((r) => r.status === 'pending').map((r) => canonRole(r.requestedRole))
+      );
+      populateOptions(pendingKeys);
+      if (!historyEl) return;
+      if (!mine.length) {
+        historyEl.innerHTML = '<small class="role-req-empty">No submitted role requests yet.</small>';
+        return;
+      }
+      historyEl.innerHTML = mine
+        .slice(0, 6)
+        .map((r) => {
+          const stLabel = r.status === 'approved' ? 'Approved' : r.status === 'rejected' ? 'Disapproved' : 'Pending';
+          const stCls = r.status === 'approved' ? 'is-approved' : r.status === 'rejected' ? 'is-rejected' : 'is-pending';
+          const cancelBtn = r.status === 'pending'
+            ? `<button type="button" class="role-req-mini-cancel" data-cancel-rolereq="${escapeHtml(r.requestId)}">Cancel</button>`
+            : '';
+          const noteHtml = r.adminNote ? `<div class="role-req-note">Admin: ${escapeHtml(r.adminNote)}</div>` : '';
+          return `<div class="role-req-item">
+            <div class="role-req-item-main">
+              <strong>${escapeHtml(formatDisplayRole(r.requestedRole))}</strong>
+              <span class="role-req-status ${stCls}">${stLabel}</span>
+            </div>
+            ${noteHtml}
+            ${cancelBtn}
+          </div>`;
+        })
+        .join('');
+      historyEl.querySelectorAll('[data-cancel-rolereq]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const reqId = btn.getAttribute('data-cancel-rolereq');
+          if (!reqId || !sdk?.deleteRoleRequest) return;
+          btn.disabled = true;
+          const ok = await sdk.deleteRoleRequest(reqId);
+          if (ok) {
+            showMsg('Pending role request cancelled.', false);
+            await loadMyRequests();
+          } else {
+            btn.disabled = false;
+            showMsg('Unable to cancel request.', true);
+          }
+        });
+      });
+    };
+
+    populateOptions(new Set());
+    loadMyRequests();
+    onLiveRoleReqUpdate = () => {
+      if (!document.body.contains(backdrop)) {
+        closeModal();
+        return;
+      }
+      loadMyRequests();
+    };
+    window.addEventListener('leyeco:role-requests-live-changed', onLiveRoleReqUpdate);
+
+    backdrop.querySelector('#roleReqForm')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const requestedRole = String(selectEl?.value || '').trim();
+      const reason = String(backdrop.querySelector('#roleReqReason')?.value || '').trim();
+      if (!requestedRole) {
+        showMsg('Please select a role to request.', true);
+        return;
+      }
+      if (!sdk || typeof sdk.createRoleRequest !== 'function') {
+        showMsg('Cloud service is unavailable right now. Please refresh.', true);
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Submitting...';
+      }
+      try {
+        const res = await sdk.createRoleRequest({
+          requestedRole,
+          reason: reason || `Requesting additional role: ${requestedRole}.`,
+          userName: identity.name,
+          userEmail: identity.email,
+          department: identity.department,
+          currentRoles,
+          currentRole: identity.primaryRole || identity.role,
+          currentSecondaryRole: identity.secondaryRole || '',
+        });
+        if (!res?.ok) {
+          showMsg(res?.error || 'Could not submit role request.', true);
+          return;
+        }
+        try {
+          if (global.LeyecoRequisitionStore?.addNotification) {
+            global.LeyecoRequisitionStore.addNotification(
+              {
+                targetRole: 'Admin',
+                title: `Role Request: ${requestedRole}`,
+                message: `${identity.name} (${identity.department || 'Staff'}) requested additional role: ${requestedRole}.`,
+                type: 'role_request',
+                ref: res.requestId,
+              },
+              { skipRemote: false }
+            );
+          } else if (sdk.createNotification) {
+            sdk.createNotification({
+              targetRole: 'Admin',
+              title: `Role Request: ${requestedRole}`,
+              message: `${identity.name} (${identity.department || 'Staff'}) requested additional role: ${requestedRole}.`,
+              type: 'role_request',
+              ref: res.requestId,
+            }).catch(() => {});
+          }
+        } catch (_e) {
+          // non-fatal
+        }
+        const reasonInput = backdrop.querySelector('#roleReqReason');
+        if (reasonInput) reasonInput.value = '';
+        showMsg(`Request for "${requestedRole}" submitted! Waiting for Admin approval.`, false);
+        await loadMyRequests();
+      } catch (_err) {
+        showMsg('Failed to submit request. Please try again.', true);
+      } finally {
+        if (submitBtn) {
+          submitBtn.textContent = 'Submit Request';
+        }
+      }
+    });
   }
 
   function normalizePortalPath(urlStr) {
@@ -4899,7 +5280,14 @@
       return { modal: 'sig-change', ref };
     }
 
-    if (target === 'admin' || title.includes('signature change') || title.includes('registration')) {
+    if (target === 'admin' || title.includes('signature change') || title.includes('registration') || title.includes('role request') || type === 'role_request') {
+      if (
+        type === 'role_request' ||
+        title.includes('role request') ||
+        ref.toLowerCase().startsWith('rolereq_')
+      ) {
+        return { pagePath: 'admin/dashboard.html', view: 'role-requests', ref };
+      }
       if (title.includes('registration') || title.includes('account')) {
         return { pagePath: 'admin/dashboard.html', view: 'approvals', ref };
       }
@@ -6072,11 +6460,32 @@
             </div>
 
             <strong id="popoverUserName">${escapeHtml(identity.name)}</strong>
-            <div class="popover-roles-stack">
+            <div class="popover-roles-stack" id="popoverRolesStack">
               <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.primaryRole || identity.role))}</span>
               <span class="popover-role-badge popover-role-badge-secondary${identity.secondaryRole ? '' : ' hidden'}" id="popoverUserSecondaryRole">${escapeHtml(identity.secondaryRole ? formatDisplayRole(identity.secondaryRole) : '')}</span>
+              ${identity.isSessionAdmin ? '' : '<button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="Request additional role" aria-label="Request additional role">+</button>'}
             </div>
-            <span class="popover-dept-text${formatDisplayDeptLabel(identity.department) ? '' : ' hidden'}" id="popoverUserDept">${escapeHtml(formatDisplayDeptLabel(identity.department))}</span>
+            <div class="popover-dept-row" id="popoverDeptRow">
+              <span class="popover-dept-text" id="popoverUserDept">${escapeHtml(formatDisplayDeptLabel(identity.department) || 'Set Department')}</span>
+              <button type="button" class="popover-edit-dept-btn" id="popoverEditDeptBtn" title="Change Department" aria-label="Change Department">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9"></path>
+                  <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                </svg>
+              </button>
+            </div>
+            <div class="popover-dept-editor hidden" id="popoverDeptEditor">
+              <select id="popoverDeptSelect" class="popover-dept-select" aria-label="Select Department">
+                <option value="FSD (FINANCE SERVICES DEPARTMENT)">FSD (FINANCE SERVICES DEPARTMENT)</option>
+                <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
+                <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
+                <option value="OGM (OFFICE OF THE GENERAL MANAGER)">OGM (OFFICE OF THE GENERAL MANAGER)</option>
+              </select>
+              <div class="popover-dept-editor-actions">
+                <button type="button" id="popoverSaveDeptBtn" class="popover-dept-save-btn" title="Save Department">Save</button>
+                <button type="button" id="popoverCancelDeptBtn" class="popover-dept-cancel-btn" title="Cancel">Cancel</button>
+              </div>
+            </div>
           </div>
 
           <div class="popover-actions">
@@ -6625,6 +7034,87 @@
     document.getElementById('popoverThemeToggle')?.addEventListener('click', toggleTheme);
     document.getElementById('popoverLogoutBtn')?.addEventListener('click', logoutUser);
 
+    // Inline Department Editor (User transferred department)
+    const deptRowEl = document.getElementById('popoverDeptRow');
+    const deptEditorEl = document.getElementById('popoverDeptEditor');
+    const deptSelectEl = document.getElementById('popoverDeptSelect');
+    const editDeptBtn = document.getElementById('popoverEditDeptBtn');
+    const saveDeptBtn = document.getElementById('popoverSaveDeptBtn');
+    const cancelDeptBtn = document.getElementById('popoverCancelDeptBtn');
+
+    editDeptBtn?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const curDept = String(resolveUserIdentity().department || '').trim();
+      if (deptSelectEl && curDept) {
+        const hasMatch = Array.from(deptSelectEl.options).some((o) => o.value === curDept);
+        if (!hasMatch) {
+          const opt = document.createElement('option');
+          opt.value = curDept;
+          opt.textContent = curDept;
+          deptSelectEl.appendChild(opt);
+        }
+        deptSelectEl.value = curDept;
+      }
+      deptRowEl?.classList.add('hidden');
+      deptEditorEl?.classList.remove('hidden');
+      deptSelectEl?.focus?.();
+    });
+
+    cancelDeptBtn?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      deptEditorEl?.classList.add('hidden');
+      deptRowEl?.classList.remove('hidden');
+    });
+
+    saveDeptBtn?.addEventListener('click', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const nextDept = String(deptSelectEl?.value || '').trim();
+      if (!nextDept) return;
+      const sdk = global.LeyecoFirebaseSDK;
+      if (!sdk || typeof sdk.updateOwnProfile !== 'function') {
+        showNotifToast('Profile update is unavailable right now. Please refresh.');
+        return;
+      }
+      saveDeptBtn.disabled = true;
+      saveDeptBtn.textContent = 'Saving...';
+      try {
+        const ok = await sdk.updateOwnProfile({ department: nextDept });
+        if (!ok) {
+          showNotifToast('Could not update department. Please try again.');
+          return;
+        }
+        if (sessionUserCache && typeof sessionUserCache === 'object') {
+          sessionUserCache.department = nextDept;
+        }
+        if (document.body?.dataset) {
+          document.body.dataset.userDept = nextDept;
+        }
+        deptEditorEl?.classList.add('hidden');
+        deptRowEl?.classList.remove('hidden');
+        refreshTopbarIdentity();
+        try {
+          window.dispatchEvent(new CustomEvent('leyeco:user-profile-updated', { detail: { department: nextDept } }));
+        } catch (_e) {
+          // ignore
+        }
+        showNotifToast(`Department updated to ${nextDept}.`);
+      } catch (_err) {
+        showNotifToast('Unable to save department change right now.');
+      } finally {
+        saveDeptBtn.disabled = false;
+        saveDeptBtn.textContent = 'Save';
+      }
+    });
+
+    document.getElementById('popoverAddRoleBtn')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openRequestAdditionalRoleModal();
+    });
+
     const avatarCircleBtn = document.getElementById('popoverAvatarCircle');
     const avatarUploadBtn = document.getElementById('avatarUploadBtn');
     const avatarFileInput = document.getElementById('avatarFileInput');
@@ -6719,17 +7209,11 @@
       }
     });
 
-    // Enforce mandatory signature gate immediately; unsigned bypasses return to Login page
-    const activeCachedUser = readCachedSessionUser();
-    if (activeCachedUser && isRoleAllowedOnCurrentPortal(activeCachedUser)) {
-      const gateState = evaluateLoginSignatureGate(activeCachedUser);
-      if (gateState === 'reject') {
-        rejectUnsignedToLogin();
-        return;
-      }
-      if (gateState === 'pending') {
-        openSignatureSecurityModal();
-      }
+    // Entry signature modal disabled — allow immediate access to portal
+    try {
+      sessionStorage.removeItem(SESSION_SIG_GATE_PENDING_KEY);
+    } catch (_e) {
+      // ignore
     }
   }
 
@@ -6830,6 +7314,8 @@
     hasCompletedSignatureSecurity,
     openSignatureSecurityModal,
     requireSignatureSecurity,
+    getSavedOfficialSignature,
+    obtainActionSignature,
     toggleBackgroundMusic: toggleBgmEnabled,
     setBackgroundMusicMode: setBgmMode,
     setBackgroundMusicVolume: setBgmVolume,

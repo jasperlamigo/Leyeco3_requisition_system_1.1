@@ -600,11 +600,172 @@ body {
   color: #4ade80;
 }
 
+.auth-form-area {
+  --reg-action-w: 112px;
+  --reg-row-gap: 0.45rem;
+}
+
+.reg-multi-role-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--reg-row-gap);
+}
+
+.reg-multi-role-bar select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.auth-form-area button.reg-role-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  padding: 0;
+  border-radius: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--primary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+}
+
+.auth-form-area button.reg-role-add-btn:hover {
+  background: transparent !important;
+  border: none !important;
+  color: var(--primary-2, #1e40af);
+  transform: scale(1.14);
+}
+
+[data-theme="dark"] .auth-form-area button.reg-role-add-btn {
+  background: transparent !important;
+  border: none !important;
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .auth-form-area button.reg-role-add-btn:hover {
+  background: transparent !important;
+  color: #bfdbfe;
+}
+
+.reg-extra-role-picker {
+  display: flex;
+  align-items: stretch;
+  gap: var(--reg-row-gap);
+  margin-top: 0.45rem;
+}
+
+.reg-extra-role-picker select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.reg-role-picker-actions {
+  flex: 0 0 var(--reg-action-w);
+  width: var(--reg-action-w);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.35rem;
+  box-sizing: border-box;
+}
+
+.auth-form-area button.reg-role-confirm-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: none;
+  background: #16a34a;
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth-form-area button.reg-role-cancel-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.reg-role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.reg-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+.reg-role-chip.is-primary {
+  background: rgba(29, 78, 216, 0.14);
+  color: var(--primary);
+  border-color: rgba(29, 78, 216, 0.28);
+}
+
+[data-theme="dark"] .reg-role-chip {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+[data-theme="dark"] .reg-role-chip.is-primary {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.42);
+}
+
+.auth-form-area button.reg-role-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.12);
+  color: inherit;
+  font-size: 0.66rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
 .reg-email-row,
 .reg-code-row {
   display: flex;
   align-items: stretch;
-  gap: 0.45rem;
+  gap: var(--reg-row-gap);
 }
 
 .reg-email-row input,
@@ -626,9 +787,14 @@ body {
 .auth-form-area button.reg-verify-btn {
   position: relative;
   overflow: hidden;
-  flex: 0 0 auto;
+  flex: 0 0 var(--reg-action-w);
+  width: var(--reg-action-w);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   white-space: nowrap;
-  padding: 0 0.95rem;
+  padding: 0 0.45rem;
   border-radius: 12px;
   border: 1px solid var(--border);
   border-top: 1px solid rgba(255, 255, 255, 0.7);
@@ -636,7 +802,7 @@ body {
   background: var(--surface-solid);
   color: var(--text);
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: normal;
@@ -1046,10 +1212,21 @@ body {
 }
 
 #createAccForm .reg-email-row button.reg-verify-btn,
-#createAccForm .reg-code-row button.reg-verify-btn {
+#createAccForm .reg-code-row button.reg-verify-btn,
+#createAccForm button.reg-role-confirm-btn,
+#createAccForm button.reg-role-cancel-btn {
   height: 38px !important;
   min-height: 38px !important;
   border-radius: 10px;
+}
+
+#createAccForm button.reg-role-add-btn {
+  height: 38px !important;
+  min-height: 38px !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
 }
 
 #createAccForm button.primary-btn.auth-lightning-btn {
@@ -1204,15 +1381,24 @@ body {
     font-size: 0.78rem;
   }
 
-  .reg-email-row,
-  .reg-code-row {
-    gap: 0.35rem;
+  .auth-form-area {
+    --reg-action-w: 98px;
+    --reg-row-gap: 0.35rem;
+  }
+
+  .reg-role-picker-actions {
+    gap: 0.28rem;
   }
 
   .auth-form-area button.reg-verify-btn {
-    padding: 0 0.72rem;
-    font-size: 0.76rem;
-    border-radius: 10px;
+    padding: 0 0.35rem;
+    font-size: 0.73rem;
+    border-radius: 9px;
+  }
+
+  .auth-form-area button.reg-role-confirm-btn,
+  .auth-form-area button.reg-role-cancel-btn {
+    font-size: 0.73rem;
   }
 
   #createAccForm {
@@ -1253,10 +1439,17 @@ body {
   }
 
   #createAccForm .reg-email-row button.reg-verify-btn,
-  #createAccForm .reg-code-row button.reg-verify-btn {
+  #createAccForm .reg-code-row button.reg-verify-btn,
+  #createAccForm button.reg-role-confirm-btn,
+  #createAccForm button.reg-role-cancel-btn {
     height: 32px !important;
     min-height: 32px !important;
     border-radius: 9px;
+  }
+
+  #createAccForm button.reg-role-add-btn {
+    height: 32px !important;
+    min-height: 32px !important;
   }
 
   #createAccForm button.primary-btn.auth-lightning-btn {

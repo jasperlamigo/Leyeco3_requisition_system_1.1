@@ -1519,10 +1519,47 @@ textarea:focus:not(:disabled),
 
 .popover-roles-stack {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 0.28rem;
-  margin-top: 0.25rem;
+  gap: 0.3rem;
+  margin-top: 0.28rem;
+}
+
+.popover-add-role-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--primary);
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.14s ease, color 0.14s ease;
+}
+
+.popover-add-role-btn:hover {
+  transform: scale(1.16);
+  background: transparent;
+  color: var(--primary-2, #1e40af);
+}
+
+[data-theme="dark"] .popover-add-role-btn {
+  background: transparent;
+  border: none;
+  color: #93c5fd;
+}
+
+[data-theme="dark"] .popover-add-role-btn:hover {
+  background: transparent;
+  color: #bfdbfe;
 }
 
 .popover-role-badge {
@@ -1589,9 +1626,17 @@ textarea:focus:not(:disabled),
   background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(180, 83, 9, 0.2)) !important;
 }
 
+.popover-dept-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.32rem;
+  margin-top: 0.26rem;
+  max-width: 100%;
+}
+
 .popover-dept-text {
-  display: block;
-  margin-top: 0.22rem;
+  display: inline-block;
   max-width: 100%;
   font-size: 0.7rem;
   font-weight: 700;
@@ -1603,6 +1648,276 @@ textarea:focus:not(:disabled),
 
 [data-theme="dark"] .popover-dept-text {
   color: rgba(203, 213, 225, 0.85);
+}
+
+.popover-edit-dept-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.popover-edit-dept-btn:hover {
+  background: rgba(29, 78, 216, 0.1);
+  border-color: rgba(29, 78, 216, 0.35);
+  color: var(--primary);
+}
+
+.popover-dept-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+  margin-top: 0.35rem;
+}
+
+.popover-dept-select {
+  width: 100%;
+  padding: 0.38rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid, #fff);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.popover-dept-editor-actions {
+  display: flex;
+  gap: 0.35rem;
+  justify-content: center;
+}
+
+.popover-dept-save-btn,
+.popover-dept-cancel-btn {
+  padding: 0.28rem 0.72rem;
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.popover-dept-save-btn {
+  border: none;
+  background: #16a34a;
+  color: #fff;
+}
+
+.popover-dept-cancel-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-solid, #fff);
+  color: var(--text-muted);
+}
+
+/* Request Additional Role Modal */
+.role-req-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99990;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+.role-req-modal-card {
+  width: 100%;
+  max-width: 440px;
+  max-height: 90vh;
+  overflow-y: auto;
+  padding: 1.25rem;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid, #fff);
+  color: var(--text);
+  box-shadow: 0 22px 50px rgba(15, 23, 42, 0.3);
+}
+
+.role-req-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.role-req-modal-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.role-req-modal-sub {
+  margin: 0.22rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.38;
+}
+
+.role-req-modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.role-req-section {
+  margin-bottom: 0.9rem;
+}
+
+.role-req-label {
+  display: block;
+  margin-bottom: 0.38rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.role-req-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.role-req-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.role-req-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.5rem 0.68rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 0.8rem;
+}
+
+.role-req-item-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.role-req-status {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+}
+
+.role-req-status.is-pending { background: rgba(245, 158, 11, 0.18); color: #b45309; }
+.role-req-status.is-approved { background: rgba(22, 163, 74, 0.16); color: #15803d; }
+.role-req-status.is-rejected { background: rgba(220, 38, 38, 0.15); color: #b91c1c; }
+
+.role-req-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.role-req-mini-cancel {
+  align-self: flex-end;
+  padding: 0.18rem 0.55rem;
+  border-radius: 7px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: transparent;
+  color: #dc2626;
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.role-req-empty {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.role-req-field {
+  margin-bottom: 0.75rem;
+}
+
+.role-req-field label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.role-req-field select,
+.role-req-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.58rem 0.72rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid, #fff);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.role-req-msg {
+  padding: 0.48rem 0.72rem;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 0.75rem;
+}
+
+.role-req-msg.is-error { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+.role-req-msg.is-success { background: rgba(22, 163, 74, 0.14); color: #15803d; }
+
+.role-req-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.role-req-btn-cancel {
+  padding: 0.52rem 0.95rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.role-req-btn-submit {
+  padding: 0.52rem 1.05rem;
+  border-radius: 10px;
+  border: none;
+  background: var(--primary, #1d4ed8);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.role-req-btn-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .popover-actions {
@@ -7349,15 +7664,18 @@ button.print-guard-export-xlsx:hover {
 }
 
 [data-paper-size="letter"] .bac-form-sheet {
-  max-width: 1056px;
+  min-width: max(100%, 1056px);
+  max-width: none;
 }
 
 [data-paper-size="a4"] .bac-form-sheet {
-  max-width: 1122px;
+  min-width: max(100%, 1122px);
+  max-width: none;
 }
 
 [data-paper-size="legal"] .bac-form-sheet {
-  max-width: 1344px;
+  min-width: max(100%, 1344px);
+  max-width: none;
 }
 
 @media print {

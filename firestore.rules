@@ -81,11 +81,37 @@ service cloud.firestore {
       ];
     }
 
+    function getStaffRolesList() {
+      return getStaffProfile().get('roles', []);
+    }
+
     function isApproverStaff() {
       return isAdmin() || (
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
-        (isApproverRole(getStaffProfile().role) || isApproverRole(getStaffProfile().secondaryRole))
+        (
+          isApproverRole(getStaffProfile().role) ||
+          isApproverRole(getStaffProfile().secondaryRole) ||
+          getStaffRolesList().hasAny([
+            'Department Head',
+            'Warehouse Head',
+            'Warehouse Section Head',
+            'Budget Officer',
+            'Auditor',
+            'Internal Auditor',
+            'General Manager',
+            'Canvasing',
+            'Canvassing',
+            'Canvasser',
+            'BAC Member',
+            'BAC Member 2',
+            'BAC Vice-Chairperson',
+            'BAC Vice -Chairperson',
+            'BAC Chairperson',
+            'BAC Secretary',
+            'Admin'
+          ])
+        )
       );
     }
 
@@ -107,7 +133,21 @@ service cloud.firestore {
       return isAdmin() || (
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
-        (isBacCommitteeRole(getStaffProfile().role) || isBacCommitteeRole(getStaffProfile().secondaryRole))
+        (
+          isBacCommitteeRole(getStaffProfile().role) ||
+          isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+          getStaffRolesList().hasAny([
+            'Canvasing',
+            'Canvassing',
+            'Canvasser',
+            'BAC Member',
+            'BAC Member 2',
+            'BAC Vice-Chairperson',
+            'BAC Vice -Chairperson',
+            'BAC Chairperson',
+            'BAC Secretary'
+          ])
+        )
       );
     }
 
@@ -118,39 +158,89 @@ service cloud.firestore {
         (
           getStaffProfile().role == roleKey ||
           getStaffProfile().secondaryRole == roleKey ||
-          (roleKey == 'Warehouse Section Head' && (getStaffProfile().role == 'Warehouse Head' || getStaffProfile().secondaryRole == 'Warehouse Head')) ||
-          (roleKey == 'Warehouse Head' && (getStaffProfile().role == 'Warehouse Section Head' || getStaffProfile().secondaryRole == 'Warehouse Section Head')) ||
-          (roleKey == 'Auditor' && (getStaffProfile().role == 'Internal Auditor' || getStaffProfile().secondaryRole == 'Internal Auditor')) ||
-          (roleKey == 'Internal Auditor' && (getStaffProfile().role == 'Auditor' || getStaffProfile().secondaryRole == 'Auditor')) ||
+          roleKey in getStaffRolesList() ||
+          (roleKey == 'Warehouse Section Head' && (
+            getStaffProfile().role == 'Warehouse Head' ||
+            getStaffProfile().secondaryRole == 'Warehouse Head' ||
+            'Warehouse Head' in getStaffRolesList()
+          )) ||
+          (roleKey == 'Warehouse Head' && (
+            getStaffProfile().role == 'Warehouse Section Head' ||
+            getStaffProfile().secondaryRole == 'Warehouse Section Head' ||
+            'Warehouse Section Head' in getStaffRolesList()
+          )) ||
+          (roleKey == 'Auditor' && (
+            getStaffProfile().role == 'Internal Auditor' ||
+            getStaffProfile().secondaryRole == 'Internal Auditor' ||
+            'Internal Auditor' in getStaffRolesList()
+          )) ||
+          (roleKey == 'Internal Auditor' && (
+            getStaffProfile().role == 'Auditor' ||
+            getStaffProfile().secondaryRole == 'Auditor' ||
+            'Auditor' in getStaffRolesList()
+          )) ||
           (roleKey == 'BAC Secretary' && (
             isBacCommitteeRole(getStaffProfile().role) ||
-            isBacCommitteeRole(getStaffProfile().secondaryRole)
+            isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+            getStaffRolesList().hasAny([
+              'Canvasing', 'Canvassing', 'Canvasser',
+              'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
+            ])
           )) ||
           (roleKey == 'BAC Member' && (
             getStaffProfile().role in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson']
+            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffRolesList().hasAny(['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'])
           )) ||
           (roleKey == 'BAC Member 2' && (
             getStaffProfile().role in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson']
+            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffRolesList().hasAny(['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'])
           )) ||
           (roleKey == 'BAC Vice-Chairperson' && (
             getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson']
+            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffRolesList().hasAny(['BAC Vice-Chairperson', 'BAC Vice -Chairperson'])
           )) ||
           (roleKey == 'BAC Vice -Chairperson' && (
             getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson']
+            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffRolesList().hasAny(['BAC Vice-Chairperson', 'BAC Vice -Chairperson'])
           )) ||
           (roleKey == 'BAC Chairperson' && (
             getStaffProfile().role == 'BAC Chairperson' ||
-            getStaffProfile().secondaryRole == 'BAC Chairperson'
+            getStaffProfile().secondaryRole == 'BAC Chairperson' ||
+            'BAC Chairperson' in getStaffRolesList()
           )) ||
           (roleKey in ['BAC Canvassing', 'BAC Abstract', 'Canvasing', 'Canvassing', 'Canvasser'] && (
             isBacCommitteeRole(getStaffProfile().role) ||
-            isBacCommitteeRole(getStaffProfile().secondaryRole)
+            isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+            getStaffRolesList().hasAny([
+              'Canvasing', 'Canvassing', 'Canvasser',
+              'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
+            ])
           ))
         )
+      );
+    }
+
+    function isAllowedInitialStageForCreator(stage, status) {
+      return (
+        status == 'Pending Approval' && (
+          stage == 'Department Head' ||
+          (stage == 'Warehouse Section Head' && matchesApproverRoleKey('Department Head')) ||
+          (stage == 'Budget Officer' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head')) ||
+          (stage == 'Auditor' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer')) ||
+          (stage == 'General Manager' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer') && matchesApproverRoleKey('Auditor'))
+        )
+      ) || (
+        status == 'Approved' &&
+        stage == 'BAC Canvassing' &&
+        matchesApproverRoleKey('Department Head') &&
+        matchesApproverRoleKey('Warehouse Section Head') &&
+        matchesApproverRoleKey('Budget Officer') &&
+        matchesApproverRoleKey('Auditor') &&
+        matchesApproverRoleKey('General Manager')
       );
     }
 
@@ -258,7 +348,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'numericId', 'fullName', 'email', 'department', 'gender',
-          'role', 'secondaryRole', 'status', 'avatarUrl', 'createdAt', 'updatedAt'
+          'role', 'secondaryRole', 'roles', 'status', 'avatarUrl', 'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == uid && isValidId(data.uid) &&
         data.numericId is number && data.numericId >= 1 &&
@@ -307,8 +397,62 @@ service cloud.firestore {
           'BAC Chairperson',
           'BAC Secretary'
         ] &&
+        (!('roles' in data) || (
+          data.roles is list &&
+          data.roles.size() <= 12
+        )) &&
         data.status is string && data.status.size() <= 24 && data.status in ['pending', 'active', 'inactive', 'deactivated', 'rejected'] &&
         data.avatarUrl is string && data.avatarUrl.size() <= 150000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNonAdminRoleName(roleVal) {
+      return roleVal is string && roleVal.size() >= 1 && roleVal.size() <= 60 && roleVal in [
+        'Requestor',
+        'Department Head',
+        'Warehouse Head',
+        'Warehouse Section Head',
+        'Budget Officer',
+        'Auditor',
+        'Internal Auditor',
+        'General Manager',
+        'Canvasing',
+        'Canvassing',
+        'Canvasser',
+        'BAC Member',
+        'BAC Member 2',
+        'BAC Vice-Chairperson',
+        'BAC Vice -Chairperson',
+        'BAC Chairperson',
+        'BAC Secretary'
+      ];
+    }
+
+    function isValidRoleRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'numericId', 'ownerUid', 'userName', 'userEmail',
+          'department', 'currentRoles', 'requestedRole', 'reason',
+          'status', 'adminNote', 'submittedAt', 'reviewedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'numericId', 'ownerUid', 'userName', 'userEmail',
+          'department', 'currentRoles', 'requestedRole', 'reason',
+          'status', 'adminNote', 'submittedAt', 'reviewedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.requestId is string && data.requestId == requestId && isValidId(data.requestId) &&
+        data.numericId is number && data.numericId >= 1 &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        data.department is string && data.department.size() <= 120 &&
+        data.currentRoles is list && data.currentRoles.size() <= 12 &&
+        isValidNonAdminRoleName(data.requestedRole) &&
+        data.reason is string && data.reason.size() <= 500 &&
+        data.status is string && data.status in ['pending', 'approved', 'rejected'] &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.submittedAt is string && data.submittedAt.size() <= 64 &&
+        data.reviewedAt is string && data.reviewedAt.size() <= 64 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -893,10 +1037,11 @@ service cloud.firestore {
             isOwner(uid) &&
             request.auth.token.email is string &&
             incoming().email.lower() == request.auth.token.email.lower() &&
-            incoming().status == 'pending' &&
+            incoming().status in ['active', 'pending'] &&
             incoming().role != '' &&
             incoming().role != 'Admin' &&
-            incoming().secondaryRole != 'Admin'
+            incoming().secondaryRole != 'Admin' &&
+            (!('roles' in incoming()) || !('Admin' in incoming().roles))
           ) ||
           (
             isOwner(uid) &&
@@ -918,15 +1063,16 @@ service cloud.firestore {
           (
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'status', 'avatarUrl', 'updatedAt'
+              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'roles', 'status', 'avatarUrl', 'updatedAt'
             ])
           ) ||
-          // Action: Owner profile/avatar update (cannot escalate role or status)
+          // Action: Owner profile/department/avatar update (cannot escalate role or status)
           (
             isOwner(uid) &&
             incoming().email == existing().email &&
             incoming().role == existing().role &&
             incoming().secondaryRole == existing().secondaryRole &&
+            incoming().get('roles', []) == existing().get('roles', []) &&
             incoming().status == existing().status &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'department', 'gender', 'avatarUrl', 'updatedAt'
@@ -939,12 +1085,13 @@ service cloud.firestore {
             request.auth.token.email is string &&
             incoming().email.lower() == request.auth.token.email.lower() &&
             incoming().email.lower() == existing().email.lower() &&
-            incoming().status == 'pending' &&
+            incoming().status in ['active', 'pending'] &&
             incoming().role != '' &&
             incoming().role != 'Admin' &&
             incoming().secondaryRole != 'Admin' &&
+            (!('roles' in incoming()) || !('Admin' in incoming().roles)) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'status', 'avatarUrl', 'updatedAt'
+              'fullName', 'department', 'gender', 'role', 'secondaryRole', 'roles', 'status', 'avatarUrl', 'updatedAt'
             ])
           )
         );
@@ -1005,8 +1152,7 @@ service cloud.firestore {
           (
             isActiveStaff() &&
             incoming().ownerUid == request.auth.uid &&
-            incoming().status == 'Pending Approval' &&
-            incoming().currentStage == 'Department Head' &&
+            isAllowedInitialStageForCreator(incoming().currentStage, incoming().status) &&
             incoming().rfControlNo.matches('^RF-[0-9]{4}-[0-9]{3,}$') &&
             existsAfter(/databases/$(database)/documents/system_counters/$('rf_' + incoming().rfControlNo.split('-')[1])) &&
             getAfter(/databases/$(database)/documents/system_counters/$('rf_' + incoming().rfControlNo.split('-')[1])).data.lastReqId == reqId &&
@@ -1036,8 +1182,7 @@ service cloud.firestore {
               (
                 existing().ownerUid == request.auth.uid &&
                 existing().status in ['Returned', 'Disapproved'] &&
-                incoming().status == 'Pending Approval' &&
-                incoming().currentStage == 'Department Head' &&
+                isAllowedInitialStageForCreator(incoming().currentStage, incoming().status) &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'requestor', 'department', 'purpose', 'items', 'signatories',
                   'approvalHistory', 'currentStage', 'status', 'updatedAt'
@@ -1111,6 +1256,39 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidId(requestId) && (
         isAdmin() ||
         (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+    }
+
+    // 5B. Additional Role Requests (Multi-Role Approval Queue)
+    match /role_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() || (isActiveStaff() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(requestId) &&
+        isValidRoleRequest(incoming(), requestId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().requestedRole != 'Admin' &&
+        incoming().adminNote == '' &&
+        incoming().reviewedAt == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isActiveStaff();
+      allow update: if isVerifiedUser() && isValidId(requestId) &&
+        isValidRoleRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().requestedRole == existing().requestedRole &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedAt', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(requestId) && (
+        isAdmin() ||
+        (isActiveStaff() && existing().ownerUid == request.auth.uid && existing().status == 'pending')
       );
     }
 

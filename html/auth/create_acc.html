@@ -71,11 +71,11 @@
             </div>
           </div>
 
-          <div class="input-row">
-            <div class="input-group">
-              <label for="regRole">Primary Role</label>
+          <div class="input-group reg-multi-role-group">
+            <label for="regRole">Role(s) <small style="font-weight:500;color:var(--text-muted);">(Select 1 or more)</small></label>
+            <div class="reg-multi-role-bar">
               <select id="regRole" name="role" required>
-                <option value="">Select Role</option>
+                <option value="">Select Primary Role</option>
                 <option value="Requestor">Requestor</option>
                 <option value="Department Head">Department Head</option>
                 <option value="Warehouse Head">Warehouse Head</option>
@@ -89,13 +89,13 @@
                 <option value="BAC Secretary">BAC Secretary</option>
                 <option value="Admin" data-admin-role-option="true">Admin</option>
               </select>
+              <button type="button" id="regAddRoleBtn" class="reg-role-add-btn" title="Add another role" aria-label="Add another role">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              </button>
             </div>
-
-            <div class="input-group">
-              <label for="regSecondaryRole">Secondary Role <small style="font-weight:500;color:var(--text-muted);">(Optional)</small></label>
-              <select id="regSecondaryRole">
-                <option value="">None (Single Role)</option>
-                <option value="Requestor">Requestor</option>
+            <div id="regExtraRolePicker" class="reg-extra-role-picker hidden">
+              <select id="regSecondaryRole" aria-label="Choose additional role">
+                <option value="">Select additional role...</option>
                 <option value="Department Head">Department Head</option>
                 <option value="Warehouse Head">Warehouse Head</option>
                 <option value="Budget Officer">Budget Officer</option>
@@ -106,9 +106,13 @@
                 <option value="BAC Vice-Chairperson">BAC Vice-Chairperson</option>
                 <option value="BAC Chairperson">BAC Chairperson</option>
                 <option value="BAC Secretary">BAC Secretary</option>
-                <option value="Admin" data-admin-role-option="true">Admin</option>
               </select>
+              <div class="reg-role-picker-actions">
+                <button type="button" id="regConfirmAddRoleBtn" class="reg-role-confirm-btn" title="Confirm adding role" aria-label="Confirm adding role">Add</button>
+                <button type="button" id="regCancelAddRoleBtn" class="reg-role-cancel-btn" title="Cancel" aria-label="Cancel">&#10005;</button>
+              </div>
             </div>
+            <div id="regSelectedRolesChips" class="reg-role-chips hidden" aria-live="polite"></div>
           </div>
 
           <div class="input-group reg-email-group">
