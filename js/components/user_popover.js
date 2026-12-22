@@ -6425,6 +6425,12 @@
         </div>
       </div>
 
+      <span
+        id="topbarSigStatusBadge"
+        title="Digital Signature Status"
+        style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.72rem;font-weight:700;border:1px solid ${identity.specimenSignature ? 'rgba(5,150,105,0.45)' : 'rgba(217,119,6,0.45)'};background:${identity.specimenSignature ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)'};color:${identity.specimenSignature ? '#047857' : '#b45309'};white-space:nowrap;"
+      >${identity.specimenSignature ? '&#10003; Signed' : '&#9888; No Signature'}</span>
+
       <div class="user-menu-wrap" id="userMenuWrap">
         <button
           type="button"

@@ -14,6 +14,7 @@ import {
   getDoc,
   getDocs,
   updateDoc,
+  arrayUnion,
   query,
   where,
   onSnapshot,
@@ -588,6 +589,13 @@ if (rootSection) {
         justificationNote: note || aoc.justificationNote || '',
         signatories: nextSigs,
         status: nextStatus,
+        approvalHistory: arrayUnion({
+          actorUid: currentUser.uid,
+          role: defaultRoleLabel,
+          action: `AOC Signed (${slotKey}) -> ${nextStatus}`,
+          signatureRef: sigObj.signatureDataUrl || '',
+          timestamp: new Date().toISOString(),
+        }),
         updatedAt: serverTimestamp(),
       });
 
@@ -679,12 +687,20 @@ if (rootSection) {
           amount: Number(it.total || 0),
         })),
         grandTotal,
-        status: 'Pending Supplier Conforme',
+        status: 'Pending Funds Availability',
         conforme: false,
         signatories: {
           prepared_by: aoc.signatories?.preparedBy || null,
-          approved_by: aoc.signatories?.approvedBy || null,
         },
+        approvalHistory: [
+          {
+            actorUid: currentUser.uid,
+            role: 'bac_secretary',
+            action: `PO Generated (${poNo}) -> Pending Funds Availability`,
+            signatureRef: aoc.signatories?.preparedBy?.signatureDataUrl || '',
+            timestamp: new Date().toISOString(),
+          },
+        ],
         createdByUid: currentUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -692,11 +708,10 @@ if (rootSection) {
 
       await addDoc(collection(db, 'notifications'), {
         numericId: Date.now() + offset,
-        targetUid: winnerUid,
-        targetRole: 'Supplier',
-        title: `Purchase Order Issued: ${poNo}`,
-        message: `You were awarded PO ${poNo} (RF: ${aoc.rfNo}) amounting to ${formatPeso(grandTotal)}. Please sign Supplier Conforme.`,
-        type: 'delivery',
+        targetRole: 'Budget Officer',
+        title: `PO Funds Availability Required: ${poNo}`,
+        message: `New PO ${poNo} (RF: ${aoc.rfNo}) amounting to ${formatPeso(grandTotal)} is awaiting Budget Officer signature.`,
+        type: 'approval',
         ref: poNo,
         read: false,
         createdAt: serverTimestamp(),
@@ -708,6 +723,13 @@ if (rootSection) {
     await updateDoc(doc(db, 'aocs', aoc.id), {
       poGenerated: true,
       generatedPoNos: createdPoNos,
+      approvalHistory: arrayUnion({
+        actorUid: currentUser.uid,
+        role: 'bac_secretary',
+        action: `PO Generated (${createdPoNos.join(', ')})`,
+        signatureRef: aoc.signatories?.preparedBy?.signatureDataUrl || '',
+        timestamp: new Date().toISOString(),
+      }),
       updatedAt: serverTimestamp(),
     });
 
@@ -734,6 +756,14 @@ if (rootSection) {
       document.getElementById('canvassListView')?.classList.add('hidden');
       document.getElementById('canvassHistoryView')?.classList.add('hidden');
       document.getElementById('bacRfqCanvassView')?.classList.add('hidden');
+      document.getElementById('bacFormView')?.classList.add('hidden');
+      document.getElementById('bacListView')?.classList.add('hidden');
+      document.getElementById('viewApprover')?.classList.add('hidden');
+      document.getElementById('viewApproverHistory')?.classList.add('hidden');
+      document.getElementById('viewCreateRequisition')?.classList.add('hidden');
+      document.getElementById('viewMyTracker')?.classList.add('hidden');
+      document.getElementById('viewLiveTracker')?.classList.add('hidden');
+      document.getElementById('poSigningQueueSection')?.classList.add('hidden');
       document.querySelectorAll('.req-top-tab[data-view]').forEach((b) => b.classList.toggle('active', b === tab));
     }
   });

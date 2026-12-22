@@ -552,7 +552,7 @@
       <td><input type="number" class="item-cost" min="0" step="0.01" value="${cost}" required /></td>
       <td><textarea class="item-remarks" rows="1" placeholder="Optional note">${rem}</textarea></td>
       <td class="item-subtotal">₱0.00</td>
-      <td><button type="button" class="btn-remove-row" title="Remove row">&times;</button></td>
+      <td><button type="button" class="btn-remove-row" title="Remove row" aria-label="Remove row"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg></button></td>
     `;
     return tr;
   }
@@ -576,10 +576,11 @@
   });
 
   itemsTableBody?.addEventListener('click', (e) => {
-    if (e.target.classList.contains('btn-remove-row')) {
+    const removeBtn = e.target.closest('.btn-remove-row');
+    if (removeBtn) {
       const rows = itemsTableBody.querySelectorAll('.item-row');
       if (rows.length > 1) {
-        e.target.closest('tr').remove();
+        removeBtn.closest('tr').remove();
         autoItemRowsHelper?.syncRowRequiredAttrs();
         recalculateTotals();
       }
@@ -1262,10 +1263,55 @@
     openFmModal(Number(row.dataset.openFmRowId));
   });
 
-  closeFmModalBtn?.addEventListener('click', () => {
+  const closeFmModalAction = () => {
     document.body.classList.remove('printing-fm-modal');
     fmFormModal?.classList.add('hidden');
     activeModalReqId = null;
+  };
+  closeFmModalBtn?.addEventListener('click', closeFmModalAction);
+  document.getElementById('backToMyReqsModalBtn')?.addEventListener('click', closeFmModalAction);
+
+  // Explicit "← Back" button in PR form footer -> switches to My Requests without resetting inputs
+  document.getElementById('reqFormBackBtn')?.addEventListener('click', () => {
+    document.querySelector('.req-top-tab[data-view="pending"]')?.click();
+    document.getElementById('menuHubSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  // Compact header "☰ Menu" dropdown (hover/click) keeping existing horizontal tab pills intact
+  const qMenuBtn = document.getElementById('reqQuickMenuBtn');
+  const qMenuDrop = document.getElementById('reqQuickMenuDropdown');
+  const syncQuickMenuActive = () => {
+    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'create';
+    qMenuDrop?.querySelectorAll('[data-qmenu-view]').forEach((item) => {
+      const match = item.dataset.qmenuView === activeTab;
+      item.style.fontWeight = match ? '800' : '600';
+      item.style.color = match ? 'var(--primary)' : 'var(--text)';
+    });
+  };
+  qMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    qMenuDrop?.classList.toggle('hidden');
+    syncQuickMenuActive();
+  });
+  qMenuDrop?.parentElement?.addEventListener('mouseenter', () => {
+    qMenuDrop?.classList.remove('hidden');
+    syncQuickMenuActive();
+  });
+  qMenuDrop?.parentElement?.addEventListener('mouseleave', () => {
+    qMenuDrop?.classList.add('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#reqQuickMenuWrap')) qMenuDrop?.classList.add('hidden');
+  });
+  qMenuDrop?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-qmenu-action]');
+    if (!btn) return;
+    const act = btn.dataset.qmenuAction;
+    if (act === 'dashboard') document.querySelector('.req-top-tab[data-view="create"]')?.click();
+    else if (act === 'requests') document.querySelector('.req-top-tab[data-view="pending"]')?.click();
+    else if (act === 'profile' || act === 'settings') document.getElementById('userPillBtn')?.click();
+    qMenuDrop?.classList.add('hidden');
+    syncQuickMenuActive();
   });
 
   let fmModalDownOnBackdrop = false;

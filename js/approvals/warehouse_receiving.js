@@ -5,7 +5,9 @@ import {
   collection,
   doc,
   addDoc,
+  getDoc,
   updateDoc,
+  arrayUnion,
   query,
   where,
   onSnapshot,
@@ -89,10 +91,14 @@ if (hostSection) {
           </div>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:0.6rem;margin-top:0.85rem;">
-          <button type="button" id="whRrCancelBtn" class="ghost-3d-btn">Cancel</button>
+          <button type="button" id="whRrCancelBtn" class="ghost-3d-btn">&larr; Back to Queue</button>
           <button type="submit" class="primary-3d-btn">Generate Digital RR &amp; Update Status</button>
         </div>
       </form>
+      <div id="whLastRrPrintBar" class="alert-banner success hidden no-print" style="margin-top:0.75rem;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+        <span id="whLastRrPrintLabel">Receiving Report generated.</span>
+        <button type="button" id="whPrintLastRrBtn" class="ghost-3d-btn" style="padding:0.3rem 0.7rem;font-size:0.8rem;font-weight:700;">Print RR</button>
+      </div>
     `;
     hostSection.appendChild(card);
 
@@ -106,6 +112,16 @@ if (hostSection) {
       if (!btn) return;
       const hit = receivingPos.find((p) => p.id === btn.dataset.whRrPo);
       if (hit) openRrForm(hit);
+    });
+
+    let lastRrRecord = null;
+    card.querySelector('#whPrintLastRrBtn')?.addEventListener('click', () => {
+      if (!lastRrRecord) return;
+      const w = window.open('', '_blank', 'width=820,height=680');
+      if (!w) return;
+      const rows = (lastRrRecord.items || []).map((i) => `<tr><td>${escapeHtml(i.description || '')}</td><td>${escapeHtml(i.orderedQty ?? '')}</td><td>${escapeHtml(i.receivedQty ?? '')}</td><td>${escapeHtml(i.condition || 'Good')}</td></tr>`).join('');
+      w.document.write(`<!doctype html><html><head><title>${escapeHtml(lastRrRecord.rrNo)}</title><style>body{font-family:sans-serif;max-width:740px;margin:24px auto;padding:16px;color:#0f172a}h2{text-align:center;margin:0 0 4px}p.meta{text-align:center;font-size:12px;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #334155;padding:6px 8px;text-align:left}.sig{margin-top:34px;text-align:center}@media print{@page{margin:12mm}}</style></head><body><h2>LEYTE III ELECTRIC COOPERATIVE, INC.</h2><p class="meta"><strong>RECEIVING &amp; INSPECTION REPORT (${escapeHtml(lastRrRecord.rrNo)})</strong></p><p class="meta">PO No.: ${escapeHtml(lastRrRecord.poNo)} | Supplier: ${escapeHtml(lastRrRecord.supplier || '—')}</p><p class="meta">Status: ${escapeHtml(lastRrRecord.status)} | Remarks: ${escapeHtml(lastRrRecord.remarks || '—')}</p><table><thead><tr><th>Description</th><th>Ordered</th><th>Received</th><th>Condition</th></tr></thead><tbody>${rows}</tbody></table><div class="sig"><strong>Warehouse Section Head</strong><br><small>Received By: ${escapeHtml(lastRrRecord.receivedByEmail || '')}</small></div><script>window.onload=()=>window.print();<\/script></body></html>`);
+      w.document.close();
     });
 
     card.querySelector('#whRrForm')?.addEventListener('submit', async (e) => {
@@ -144,6 +160,17 @@ if (hostSection) {
         const nextStatus = card.querySelector('#whRrDeliveryType')?.value || 'Completed / Ready for Payment';
         const remarks = card.querySelector('#whRrRemarks')?.value.trim() || '';
         const rrNo = `RR-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const uSnap = await getDoc(doc(db, 'users', currentUser.uid)).catch(() => null);
+        const u = uSnap?.exists() ? uSnap.data() : {};
+        const sigRef = u.signatureUrl || u.signature_data_url || u.specimenSignature || '';
+        const auditEntry = {
+          actorUid: currentUser.uid,
+          role: 'warehouse_head',
+          action: `${rrNo} — ${nextStatus}`,
+          signatureRef: sigRef,
+          remarks,
+          timestamp: new Date().toISOString(),
+        };
 
         await addDoc(collection(db, 'receiving_reports'), {
           rrNo,
@@ -153,12 +180,13 @@ if (hostSection) {
           ownerUid: activePo.reqOwnerUid || activePo.ownerUid || '',
           receivedByUid: currentUser.uid,
           receivedByEmail: currentUser.email || '',
-          supplier: activePo.supplier || '',
+          supplier: activePo.supplier || activePo.supplierName || '',
           items,
           drUrl,
           attachments: photoUrl ? [photoUrl] : [],
           remarks,
           status: nextStatus,
+          approvalHistory: [auditEntry],
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -169,6 +197,27 @@ if (hostSection) {
           receivedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+
+        if (activePo.prId) {
+          await updateDoc(doc(db, 'requisitions', activePo.prId), {
+            approvalHistory: arrayUnion(auditEntry),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+
+        lastRrRecord = {
+          rrNo,
+          poNo: activePo.poNo || activePo.id,
+          supplier: activePo.supplier || activePo.supplierName || '',
+          status: nextStatus,
+          remarks,
+          items,
+          receivedByEmail: currentUser.email || '',
+        };
+        const rrBar = card.querySelector('#whLastRrPrintBar');
+        const rrLbl = card.querySelector('#whLastRrPrintLabel');
+        if (rrLbl) rrLbl.textContent = `Generated ${rrNo} for ${activePo.poNo || activePo.id} (${nextStatus}).`;
+        rrBar?.classList.remove('hidden');
 
         // Notify Requestor + FSD / Budget Officer
         const notifs = [

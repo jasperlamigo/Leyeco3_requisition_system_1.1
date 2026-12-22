@@ -24,6 +24,14 @@
         </div>
         <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
       </div>
+      <div id="supQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
+        <button type="button" id="supQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
+        <div id="supQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:195px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
+          <button type="button" role="menuitem" data-sup-qmenu="rfqs" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Invited RFQs</button>
+          <button type="button" role="menuitem" data-sup-qmenu="pos" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">PO Conforme</button>
+          <button type="button" role="menuitem" data-sup-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Profile &amp; Signature</button>
+        </div>
+      </div>
     </div>
     <div class="topbar-actions"></div>
   </header>
@@ -158,7 +166,14 @@
             <label for="supplierExpectedDelivery">Expected Delivery Date</label>
             <input type="date" id="supplierExpectedDelivery" required />
           </div>
-          <button type="submit" class="primary-3d-btn">Confirm Conforme (Mark For Delivery)</button>
+        </div>
+        <div class="field-group" style="margin-top:0.65rem;">
+          <label for="supplierConformeCanvas">Digital Signature (Required for Conforme)</label>
+          <canvas id="supplierConformeCanvas" width="460" height="120" style="width:100%;max-width:460px;height:120px;background:#fff;border:1.5px dashed var(--border);border-radius:10px;touch-action:none;cursor:crosshair;display:block;"></canvas>
+          <div style="display:flex;gap:0.5rem;margin-top:0.45rem;flex-wrap:wrap;align-items:center;">
+            <button type="button" id="supplierClearConformeSigBtn" class="ghost-3d-btn">Clear Signature</button>
+            <button type="submit" class="primary-3d-btn">Confirm Conforme (Mark For Delivery)</button>
+          </div>
         </div>
       </form>
     </section>

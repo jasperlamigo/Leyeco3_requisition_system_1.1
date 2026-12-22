@@ -3533,4 +3533,55 @@
   }
 
   // Startup signature security prompt is handled uniformly by user_popover.js (#globalSigSecurityModal)
+
+  // Compact header "☰ Menu" dropdown + explicit "← Back to Queue" modal buttons
+  const apprMenuBtn = document.getElementById('apprQuickMenuBtn');
+  const apprMenuDrop = document.getElementById('apprQuickMenuDropdown');
+  const syncApprMenuActive = () => {
+    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'approver';
+    apprMenuDrop?.querySelectorAll('[data-appr-qmenu]').forEach((item) => {
+      const k = item.dataset.apprQmenu;
+      const isMatch = (k === 'history' && activeTab === 'approver-history') || k === activeTab;
+      item.style.fontWeight = isMatch ? '800' : '600';
+      item.style.color = isMatch ? 'var(--primary)' : 'var(--text)';
+    });
+  };
+  apprMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    apprMenuDrop?.classList.toggle('hidden');
+    syncApprMenuActive();
+  });
+  apprMenuDrop?.parentElement?.addEventListener('mouseenter', () => {
+    apprMenuDrop?.classList.remove('hidden');
+    syncApprMenuActive();
+  });
+  apprMenuDrop?.parentElement?.addEventListener('mouseleave', () => {
+    apprMenuDrop?.classList.add('hidden');
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#apprQuickMenuWrap')) apprMenuDrop?.classList.add('hidden');
+    const backBtn = e.target.closest('.appr-back-to-queue-btn[data-close-modal]');
+    if (backBtn) {
+      const mid = backBtn.dataset.closeModal;
+      if (mid === 'liveSignModal') {
+        document.getElementById('cancelLiveSigBtn')?.click();
+      } else {
+        document.getElementById(mid)?.classList.add('hidden');
+      }
+    }
+  });
+  apprMenuDrop?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-appr-qmenu]');
+    if (!btn) return;
+    const act = btn.dataset.apprQmenu;
+    if (act === 'profile') {
+      document.getElementById('userPillBtn')?.click();
+    } else if (act === 'history') {
+      document.querySelector('.req-top-tab[data-view="approver-history"]')?.click();
+    } else {
+      document.querySelector(`.req-top-tab[data-view="${act}"]`)?.click();
+    }
+    apprMenuDrop?.classList.add('hidden');
+    syncApprMenuActive();
+  });
 })();

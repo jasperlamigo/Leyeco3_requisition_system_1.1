@@ -37,6 +37,16 @@
         </div>
         <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
       </div>
+      <div id="bacQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
+        <button type="button" id="bacQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
+        <div id="bacQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:205px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
+          <button type="button" role="menuitem" data-bac-qmenu="form" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Canvasing / PO</button>
+          <button type="button" role="menuitem" data-bac-qmenu="rfq-canvass" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">RFQ &amp; Chat</button>
+          <button type="button" role="menuitem" data-bac-qmenu="aoc-matrix" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">AOC Matrix</button>
+          <button type="button" role="menuitem" data-bac-qmenu="canvass-history" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Canvassing History</button>
+          <button type="button" role="menuitem" data-bac-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Profile &amp; Signature</button>
+        </div>
+      </div>
     </div>
 
     <div class="topbar-actions"></div>
@@ -369,7 +379,10 @@
               <h3 id="bacRfqWorkspaceTitle" style="margin:0;">RFQ Workspace</h3>
               <span id="bacRfqWorkspaceStatus" class="status-pill">Open</span>
             </div>
-            <button type="button" id="bacCloseCanvassBtn" class="danger-3d-btn">Close Canvass &amp; Generate AOC</button>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="button" id="bacPrintRfqBtn" class="ghost-3d-btn">Print RFQ</button>
+              <button type="button" id="bacCloseCanvassBtn" class="danger-3d-btn">Close Canvass &amp; Generate AOC</button>
+            </div>
           </div>
           <div class="rfq-grid-2">
             <div>
@@ -686,18 +699,21 @@
         <div>
           <h3>Prepared By</h3>
         </div>
-        <button
-          type="button"
-          id="cancelLiveSigBtn"
-          class="decision-icon-btn decision-icon-muted"
-          aria-label="Close"
-          title="Close"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
+        <div style="display:flex;align-items:center;gap:0.45rem;">
+          <button type="button" class="ghost-3d-btn bac-back-btn" data-close-modal="liveSignModal" style="padding:0.25rem 0.6rem;font-size:0.78rem;font-weight:700;">&larr; Back</button>
+          <button
+            type="button"
+            id="cancelLiveSigBtn"
+            class="decision-icon-btn decision-icon-muted"
+            aria-label="Close"
+            title="Close"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div id="liveSignMessage" class="alert-banner hidden"></div>
@@ -756,7 +772,8 @@
   <!-- MODAL 2: LIVE FM-PUR-05 PREVIEW MODAL -->
   <div id="fmPreviewModal" class="fm-modal-backdrop hidden">
     <div class="fm-modal-dialog">
-      <div class="fm-modal-toolbar" style="justify-content: flex-end;">
+      <div class="fm-modal-toolbar" style="justify-content: space-between; align-items: center;">
+        <button type="button" class="ghost-3d-btn bac-back-btn" data-close-modal="fmPreviewModal" style="padding:0.25rem 0.65rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
         <div class="fm-modal-actions">
           <button type="button" id="printFmPreviewBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
         </div>
@@ -771,7 +788,10 @@
     <div class="fm-modal-dialog" style="max-width: 460px;">
       <div class="fm-modal-toolbar">
         <strong>Email Purchase Order to Supplier</strong>
-        <button type="button" id="closeDispatchPoEmailModalBtn" class="ghost-btn" aria-label="Close">Close</button>
+        <div style="display:flex;gap:0.4rem;align-items:center;">
+          <button type="button" class="ghost-btn bac-back-btn" data-close-modal="dispatchPoEmailModal">&larr; Back</button>
+          <button type="button" id="closeDispatchPoEmailModalBtn" class="ghost-btn" aria-label="Close">Close</button>
+        </div>
       </div>
       <div style="padding: 16px;">
         <div id="dispatchPoEmailBanner" class="alert-banner hidden"></div>
@@ -805,6 +825,7 @@
   <script src="../../js/bac/canvassing.js"></script>
   <script type="module" src="../../js/bac/rfq_canvassing.js"></script>
   <script type="module" src="../../js/bac/aoc_module.js"></script>
+  <script type="module" src="../../js/shared/sla_monitor.js"></script>
   <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

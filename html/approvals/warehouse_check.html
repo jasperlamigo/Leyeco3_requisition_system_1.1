@@ -33,6 +33,16 @@
         </div>
         <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
       </div>
+      <div id="apprQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
+        <button type="button" id="apprQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
+        <div id="apprQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:210px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
+          <button type="button" role="menuitem" data-appr-qmenu="awaiting" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Stock Check Queue</button>
+          <button type="button" role="menuitem" data-appr-qmenu="po-receiving" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Receiving Queue</button>
+          <button type="button" role="menuitem" data-appr-qmenu="history" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">RIS / RR History</button>
+          <button type="button" role="menuitem" data-appr-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Profile &amp; Signature</button>
+          <button type="button" role="menuitem" data-appr-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Settings</button>
+        </div>
+      </div>
     </div>
 
     <div class="topbar-actions"></div>
@@ -533,18 +543,21 @@
         <div>
           <h3>Sign &amp; Approve</h3>
         </div>
-        <button
-          type="button"
-          id="cancelLiveSigBtn"
-          class="decision-icon-btn decision-icon-muted"
-          aria-label="Close"
-          title="Close"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
+        <div style="display:flex;align-items:center;gap:0.45rem;">
+          <button type="button" class="ghost-3d-btn appr-back-to-queue-btn" data-close-modal="liveSignModal" style="padding:0.25rem 0.6rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
+          <button
+            type="button"
+            id="cancelLiveSigBtn"
+            class="decision-icon-btn decision-icon-muted"
+            aria-label="Close"
+            title="Close"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div id="liveSignInfo" class="live-sign-info"></div>
@@ -605,7 +618,8 @@
 <!-- MODAL 4: LIVE FM-PUR-05 PREVIEW MODAL -->
   <div id="fmPreviewModal" class="fm-modal-backdrop hidden">
     <div class="fm-modal-dialog">
-      <div class="fm-modal-toolbar" style="justify-content: flex-end;">
+      <div class="fm-modal-toolbar" style="justify-content: space-between; align-items: center;">
+        <button type="button" class="ghost-3d-btn appr-back-to-queue-btn" data-close-modal="fmPreviewModal" style="padding:0.25rem 0.65rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
         <div class="fm-modal-actions">
           <button type="button" id="printFmPreviewBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
         </div>
@@ -651,6 +665,8 @@
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/approvals/role_approver.js"></script>
   <script type="module" src="../../js/approvals/warehouse_receiving.js"></script>
+  <script type="module" src="../../js/approvals/smart_inventory.js"></script>
+  <script type="module" src="../../js/shared/sla_monitor.js"></script>
   <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

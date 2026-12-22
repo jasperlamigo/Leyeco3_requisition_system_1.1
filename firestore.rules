@@ -547,7 +547,7 @@ service cloud.firestore {
     }
 
     // Assumed Data Model — Document: config/signatories
-    // Default Budget Officer, Internal Auditor, and General Manager signatory configuration.
+    // Default Budget Officer, Internal Auditor, General Manager, and BAC Secretary signatory configuration.
     function isValidSignatoryEntry(entry) {
       return (entry is string && entry.size() <= 200) || (
         entry is map &&
@@ -566,18 +566,20 @@ service cloud.firestore {
     function isValidSignatoriesConfig(data) {
       return data.size() <= 12 &&
         data.keys().hasOnly([
-          'Budget Officer', 'Auditor', 'Internal Auditor', 'General Manager',
-          'budgetOfficer', 'internalAuditor', 'auditor', 'generalManager',
+          'Budget Officer', 'Auditor', 'Internal Auditor', 'General Manager', 'BAC Secretary',
+          'budgetOfficer', 'internalAuditor', 'auditor', 'generalManager', 'bacSecretary',
           'updatedAt', 'updatedByUid'
         ]) &&
         (!('Budget Officer' in data) || isValidSignatoryEntry(data['Budget Officer'])) &&
         (!('Auditor' in data) || isValidSignatoryEntry(data['Auditor'])) &&
         (!('Internal Auditor' in data) || isValidSignatoryEntry(data['Internal Auditor'])) &&
         (!('General Manager' in data) || isValidSignatoryEntry(data['General Manager'])) &&
+        (!('BAC Secretary' in data) || isValidSignatoryEntry(data['BAC Secretary'])) &&
         (!('budgetOfficer' in data) || isValidSignatoryEntry(data.budgetOfficer)) &&
         (!('internalAuditor' in data) || isValidSignatoryEntry(data.internalAuditor)) &&
         (!('auditor' in data) || isValidSignatoryEntry(data.auditor)) &&
         (!('generalManager' in data) || isValidSignatoryEntry(data.generalManager)) &&
+        (!('bacSecretary' in data) || isValidSignatoryEntry(data.bacSecretary)) &&
         (!('updatedByUid' in data) || isValidId(data.updatedByUid)) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -730,7 +732,7 @@ service cloud.firestore {
     //   - deliveryPlace: string (<= 240)
     //   - department: string (<= 120)
     //   - purpose: string (<= 1000)
-    //   - status: string (<= 40, enum of 9 PO/canvassing/delivery states)
+    //   - status: string (<= 40, enum of PO/canvassing/delivery states)
     //   - itemOverrides: map (size <= 50)
     //   - extraItems: list (size <= 50, map entries)
     //   - preparedByName: string (<= 120)
@@ -751,6 +753,8 @@ service cloud.firestore {
     //   - supplierAddress: string (optional, <= 400)
     //   - items: list (optional, size <= 100, map entries)
     //   - signatories: map (optional, size <= 10)
+    //   - approvalHistory: list (optional, size <= 50, map entries)
+    //   - remarks: string (optional, <= 1000)
     //   - createdByUid: string (optional, isValidId)
     //   - createdAt: timestamp (immutable, == request.time on create)
     //   - updatedAt: timestamp (== request.time on create & update)
@@ -771,8 +775,8 @@ service cloud.firestore {
           'receivingRemarks', 'winnerUid', 'conformeName', 'conformeSignature',
           'conformeDate', 'expectedDeliveryDate', 'rrNo', 'receivedAt',
           'aocId', 'abstractNo', 'grandTotal', 'deliveryAddress', 'fundSource',
-          'supplierAddress', 'items', 'signatories', 'createdByUid',
-          'createdAt', 'updatedAt'
+          'supplierAddress', 'items', 'signatories', 'approvalHistory', 'remarks',
+          'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.poId is string && data.poId == poId && isValidId(data.poId) &&
         data.numericId is number && data.numericId >= 1 &&
@@ -795,13 +799,17 @@ service cloud.firestore {
           'Canvassing Draft',
           'Canvassing Ready',
           'Ready for PO',
+          'Pending Funds Availability',
+          'Pending PO Pre-Audit',
+          'Pending PO GM Approval',
           'PO Issued',
           'Pending Supplier Conforme',
           'For Delivery',
           'Partially Delivered',
           'Delivered',
           'Completed / Ready for Payment',
-          'Completed'
+          'Completed',
+          'Returned / Rejected'
         ] &&
         data.itemOverrides is map && data.itemOverrides.size() <= 50 &&
         data.extraItems is list && data.extraItems.size() <= 50 &&
@@ -826,6 +834,8 @@ service cloud.firestore {
         (!('supplierAddress' in data) || (data.supplierAddress is string && data.supplierAddress.size() <= 400)) &&
         (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
         (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 10)) &&
+        (!('approvalHistory' in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 50 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map))) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
         (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1059,9 +1069,10 @@ service cloud.firestore {
           'department', 'purpose', 'description', 'items',
           'invitedSupplierIds', 'invitedSuppliers', 'supplierStatuses',
           'status', 'deadline', 'closingDate', 'openingDate',
-          'publishedAt', 'closedAt', 'awardedAt',
+          'publishedAt', 'closedAt', 'closedByUid', 'awardedAt',
+          'reminder24hSent', 'autoClosed',
           'awardedSupplierId', 'awardedSupplierName', 'awardedQuoteId',
-          'remarks', 'terms', 'deliveryPlace', 'fundSource',
+          'remarks', 'terms', 'deliveryPlace', 'fundSource', 'approvalHistory',
           'createdByUid', 'createdByName', 'updatedByUid', 'createdAt', 'updatedAt'
         ]) &&
         (!('rfqId' in data) || (data.rfqId is string && data.rfqId == rfqId && isValidId(data.rfqId))) &&
@@ -1083,6 +1094,9 @@ service cloud.firestore {
         (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 64) || data.openingDate is timestamp) &&
         (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64) || data.publishedAt is timestamp) &&
         (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 64) || data.closedAt is timestamp) &&
+        (!('closedByUid' in data) || (data.closedByUid is string && isValidId(data.closedByUid))) &&
+        (!('reminder24hSent' in data) || data.reminder24hSent is bool) &&
+        (!('autoClosed' in data) || data.autoClosed is bool) &&
         (!('awardedAt' in data) || (data.awardedAt is string && data.awardedAt.size() <= 64) || data.awardedAt is timestamp) &&
         (!('awardedSupplierId' in data) || (data.awardedSupplierId is string && data.awardedSupplierId.size() <= 128)) &&
         (!('awardedSupplierName' in data) || (data.awardedSupplierName is string && data.awardedSupplierName.size() <= 200)) &&
@@ -1091,6 +1105,8 @@ service cloud.firestore {
         (!('terms' in data) || (data.terms is string && data.terms.size() <= 2000)) &&
         (!('deliveryPlace' in data) || (data.deliveryPlace is string && data.deliveryPlace.size() <= 240)) &&
         (!('fundSource' in data) || (data.fundSource is string && data.fundSource.size() <= 120)) &&
+        (!('approvalHistory' in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 50 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map))) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
         (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
         (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
         (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
@@ -1177,7 +1193,7 @@ service cloud.firestore {
           'abstractNo', 'rfqId', 'prId', 'rfNo', 'canvassProposalNo',
           'date', 'fundSource', 'venue', 'openingDate', 'status',
           'suppliers', 'matrixItems', 'itemAwards', 'justificationNote',
-          'signatories', 'poGenerated', 'generatedPoNos',
+          'signatories', 'approvalHistory', 'poGenerated', 'generatedPoNos',
           'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.abstractNo is string && data.abstractNo.size() >= 1 && data.abstractNo.size() <= 60 &&
@@ -1203,6 +1219,7 @@ service cloud.firestore {
         )) &&
         (!('justificationNote' in data) || (data.justificationNote is string && data.justificationNote.size() <= 2000)) &&
         (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 5)) &&
+        (!('approvalHistory' in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 50 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map))) &&
         (!('poGenerated' in data) || data.poGenerated is bool) &&
         (!('generatedPoNos' in data) || (data.generatedPoNos is list && data.generatedPoNos.size() <= 30 && (data.generatedPoNos.size() == 0 || data.generatedPoNos[0] is string))) &&
         data.createdByUid is string && isValidId(data.createdByUid) &&
@@ -1220,12 +1237,12 @@ service cloud.firestore {
     function isValidReceivingReport(data, rrId) {
       return data.keys().hasAll(['poNo', 'receivedByUid', 'status']) &&
         data.keys().hasOnly([
-          'rrId', 'rrNo', 'poId', 'poNo', 'reqId', 'reqNo', 'rfControlNo',
-          'ownerUid', 'receivedByUid', 'receivedByName', 'receivedByRole',
+          'rrId', 'rrNo', 'poId', 'poNo', 'reqId', 'reqNo', 'rfControlNo', 'rfNo',
+          'ownerUid', 'receivedByUid', 'receivedByName', 'receivedByEmail', 'receivedByRole',
           'receivedBySignature', 'supplier', 'supplierName', 'supplierId',
           'supplierEmail', 'department', 'deliveryPlace', 'drNo', 'drDate',
           'drUrl', 'invoiceNo', 'date', 'items', 'attachments', 'signatories',
-          'remarks', 'inspectionNotes', 'status', 'receivedAt',
+          'approvalHistory', 'remarks', 'inspectionNotes', 'status', 'receivedAt',
           'createdAt', 'updatedAt'
         ]) &&
         (!('rrId' in data) || (data.rrId is string && data.rrId == rrId && isValidId(data.rrId))) &&
@@ -1235,9 +1252,11 @@ service cloud.firestore {
         (!('reqId' in data) || (data.reqId is string && data.reqId.size() <= 128) || (data.reqId is number && data.reqId >= 0)) &&
         (!('reqNo' in data) || (data.reqNo is string && data.reqNo.size() <= 40)) &&
         (!('rfControlNo' in data) || (data.rfControlNo is string && data.rfControlNo.size() <= 40)) &&
+        (!('rfNo' in data) || (data.rfNo is string && data.rfNo.size() <= 60)) &&
         (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid))) &&
         data.receivedByUid is string && isValidId(data.receivedByUid) &&
         (!('receivedByName' in data) || (data.receivedByName is string && data.receivedByName.size() <= 120)) &&
+        (!('receivedByEmail' in data) || (data.receivedByEmail is string && data.receivedByEmail.size() <= 160)) &&
         (!('receivedByRole' in data) || (data.receivedByRole is string && data.receivedByRole.size() <= 60)) &&
         (!('receivedBySignature' in data) || (data.receivedBySignature is string && data.receivedBySignature.size() <= 250000)) &&
         (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 200)) &&
@@ -1254,6 +1273,7 @@ service cloud.firestore {
         (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
         (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20)) &&
         (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 10)) &&
+        (!('approvalHistory' in data) || (data.approvalHistory is list && data.approvalHistory.size() <= 50 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map))) &&
         (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
         (!('inspectionNotes' in data) || (data.inspectionNotes is string && data.inspectionNotes.size() <= 1000)) &&
         data.status is string && data.status in [
@@ -1262,6 +1282,34 @@ service cloud.firestore {
           'Completed'
         ] &&
         (!('receivedAt' in data) || (data.receivedAt is string && data.receivedAt.size() <= 64) || data.receivedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // -------------------------------------------------------------------------
+    // Smart Automation — Warehouse Inventory Validation Blueprint
+    // -------------------------------------------------------------------------
+
+    // Assumed Data Model — Collection: inventory/{itemId}
+    // Live warehouse inventory ledger for automated stock checking & reorder alerts.
+    // Required fields: description (string 1..240), unit (string <= 40), qtyOnHand (number >= 0).
+    // Optional fields: reorderPoint (number >= 0), sku (string <= 64),
+    //   createdByUid (isValidId, immutable), updatedByUid (isValidId),
+    //   createdAt (timestamp, immutable), updatedAt (timestamp).
+    function isValidInventoryItem(data, itemId) {
+      return isValidId(itemId) &&
+        data.keys().hasAll(['description', 'unit', 'qtyOnHand']) &&
+        data.keys().hasOnly([
+          'description', 'unit', 'qtyOnHand', 'reorderPoint', 'sku',
+          'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+        data.unit is string && data.unit.size() <= 40 &&
+        data.qtyOnHand is number && data.qtyOnHand >= 0 &&
+        (!('reorderPoint' in data) || (data.reorderPoint is number && data.reorderPoint >= 0)) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 64)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
         (!('createdAt' in data) || data.createdAt is timestamp) &&
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -1838,6 +1886,9 @@ service cloud.firestore {
           'Canvassing Draft',
           'Canvassing Ready',
           'Ready for PO',
+          'Pending Funds Availability',
+          'Pending PO Pre-Audit',
+          'Pending PO GM Approval',
           'PO Issued',
           'Pending Supplier Conforme',
           'For Delivery',
@@ -1900,7 +1951,34 @@ service cloud.firestore {
               'conformeSignature', 'conformeDate', 'expectedDeliveryDate',
               'rrNo', 'receivedAt', 'aocId', 'abstractNo', 'grandTotal',
               'deliveryAddress', 'fundSource', 'supplierAddress', 'items',
-              'signatories', 'updatedAt'
+              'signatories', 'approvalHistory', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Budget Officer PO Signing Queue (Pending Funds Availability -> Pending PO Pre-Audit / Returned / Rejected)
+            matchesApproverRoleKey('Budget Officer') &&
+            existing().status == 'Pending Funds Availability' &&
+            incoming().status in ['Pending PO Pre-Audit', 'Returned / Rejected'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'signatories', 'status', 'approvalHistory', 'remarks', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Internal Auditor / Auditor PO Signing Queue (Pending PO Pre-Audit -> Pending PO GM Approval / Returned / Rejected)
+            (matchesApproverRoleKey('Internal Auditor') || matchesApproverRoleKey('Auditor')) &&
+            existing().status == 'Pending PO Pre-Audit' &&
+            incoming().status in ['Pending PO GM Approval', 'Returned / Rejected'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'signatories', 'status', 'approvalHistory', 'remarks', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: General Manager PO Signing Queue (Pending PO GM Approval -> Pending Supplier Conforme / Returned / Rejected)
+            matchesApproverRoleKey('General Manager') &&
+            existing().status == 'Pending PO GM Approval' &&
+            incoming().status in ['Pending Supplier Conforme', 'Returned / Rejected'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'signatories', 'status', 'approvalHistory', 'remarks', 'updatedAt'
             ])
           ) ||
           (
@@ -1916,7 +1994,7 @@ service cloud.firestore {
             incoming().status == 'For Delivery' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'conforme', 'conformeName', 'conformeSignature', 'conformeDate',
-              'expectedDeliveryDate', 'status', 'updatedAt'
+              'expectedDeliveryDate', 'approvalHistory', 'status', 'updatedAt'
             ])
           ) ||
           (
@@ -2323,6 +2401,33 @@ service cloud.firestore {
         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
       allow delete: if isVerifiedUser() && isValidId(rrId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Smart Automation — Warehouse Inventory Collection
+    // -------------------------------------------------------------------------
+
+    // 21. Warehouse Inventory Items (Readable by Active Staff; Writable by Warehouse Section Head / Admin)
+    match /inventory/{itemId} {
+      allow get: if isVerifiedUser() && isValidId(itemId) && isActiveStaff();
+      allow list: if isVerifiedUser() && isActiveStaff();
+      allow create: if isVerifiedUser() && isValidId(itemId) &&
+        isActiveStaff() &&
+        (isAdmin() || matchesApproverRoleKey('Warehouse Section Head')) &&
+        isValidInventoryItem(incoming(), itemId) &&
+        (!('createdByUid' in incoming()) || incoming().createdByUid == request.auth.uid) &&
+        (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(itemId) &&
+        isActiveStaff() &&
+        (isAdmin() || matchesApproverRoleKey('Warehouse Section Head')) &&
+        isValidInventoryItem(incoming(), itemId) &&
+        (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(itemId) && isAdmin();
     }
   }
 }

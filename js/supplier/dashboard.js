@@ -9,6 +9,7 @@ import {
   setDoc,
   addDoc,
   updateDoc,
+  arrayUnion,
   query,
   where,
   orderBy,
@@ -142,18 +143,82 @@ poConformeBody?.addEventListener('click', (e) => {
   conformeForm?.classList.remove('hidden');
 });
 
+const conformeCanvas = document.getElementById('supplierConformeCanvas');
+const clearConformeSigBtn = document.getElementById('supplierClearConformeSigBtn');
+let conformeSigDrawn = false;
+if (conformeCanvas) {
+  const cCtx = conformeCanvas.getContext('2d');
+  cCtx.strokeStyle = '#0f172a';
+  cCtx.lineWidth = 2.2;
+  cCtx.lineCap = 'round';
+  let cDraw = false;
+  const cPos = (ev) => {
+    const r = conformeCanvas.getBoundingClientRect();
+    const p = ev.touches ? ev.touches[0] : ev;
+    return { x: ((p.clientX - r.left) / r.width) * conformeCanvas.width, y: ((p.clientY - r.top) / r.height) * conformeCanvas.height };
+  };
+  conformeCanvas.addEventListener('pointerdown', (ev) => { cDraw = true; conformeSigDrawn = true; const p = cPos(ev); cCtx.beginPath(); cCtx.moveTo(p.x, p.y); });
+  conformeCanvas.addEventListener('pointermove', (ev) => { if (!cDraw) return; const p = cPos(ev); cCtx.lineTo(p.x, p.y); cCtx.stroke(); });
+  window.addEventListener('pointerup', () => { cDraw = false; });
+  clearConformeSigBtn?.addEventListener('click', () => { cCtx.clearRect(0, 0, conformeCanvas.width, conformeCanvas.height); conformeSigDrawn = false; });
+}
+
+// Compact Supplier "☰ Menu" dropdown
+const supMenuBtn = document.getElementById('supQuickMenuBtn');
+const supMenuDrop = document.getElementById('supQuickMenuDropdown');
+supMenuBtn?.addEventListener('click', (e) => { e.stopPropagation(); supMenuDrop?.classList.toggle('hidden'); });
+supMenuDrop?.parentElement?.addEventListener('mouseenter', () => supMenuDrop?.classList.remove('hidden'));
+supMenuDrop?.parentElement?.addEventListener('mouseleave', () => supMenuDrop?.classList.add('hidden'));
+document.addEventListener('click', (e) => { if (!e.target.closest('#supQuickMenuWrap')) supMenuDrop?.classList.add('hidden'); });
+supMenuDrop?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-sup-qmenu]');
+  if (!b) return;
+  const act = b.dataset.supQmenu;
+  if (act === 'rfqs') document.getElementById('supplierRfqListSection')?.scrollIntoView({ behavior: 'smooth' });
+  else if (act === 'pos') document.getElementById('supplierPoConformeSection')?.scrollIntoView({ behavior: 'smooth' });
+  else if (act === 'profile') document.getElementById('userPillBtn')?.click();
+  supMenuDrop?.classList.add('hidden');
+});
+
 conformeForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!activeConformePo || !db || !currentUser) return;
   const conformeName = document.getElementById('supplierConformeName')?.value.trim() || '';
   const expectedDeliveryDate = document.getElementById('supplierExpectedDelivery')?.value || '';
   if (!conformeName || !expectedDeliveryDate) return;
+
+  // Mandatory Conforme digital signature gate
+  let conformeSignature = '';
+  if (conformeSigDrawn && conformeCanvas) {
+    conformeSignature = conformeCanvas.toDataURL('image/png');
+  } else {
+    const uSnap = await getDoc(doc(db, 'users', currentUser.uid)).catch(() => null);
+    const u = uSnap?.exists() ? uSnap.data() : {};
+    conformeSignature = u.signatureUrl || u.signature_data_url || u.specimenSignature || '';
+  }
+  if (!conformeSignature && typeof window.LeyecoUserPopover?.obtainActionSignature === 'function') {
+    const sigRes = await window.LeyecoUserPopover.obtainActionSignature({ title: 'Supplier Conforme Signature' }).catch(() => null);
+    conformeSignature = sigRes?.dataUrl || sigRes?.url || '';
+  }
+  if (!conformeSignature) {
+    notify('Mandatory Signature Gate: Please draw your digital signature above before confirming PO Conforme.', true);
+    return;
+  }
+
   await updateDoc(doc(db, 'purchase_orders', activeConformePo.id), {
     conforme: true,
     conformeName,
+    conformeSignature,
     conformeDate: new Date().toISOString().slice(0, 10),
     expectedDeliveryDate,
     status: 'For Delivery',
+    approvalHistory: arrayUnion({
+      actorUid: currentUser.uid,
+      role: 'supplier',
+      action: 'Supplier Conforme Signed -> For Delivery',
+      signatureRef: conformeSignature,
+      timestamp: new Date().toISOString(),
+    }),
     updatedAt: serverTimestamp(),
   });
   await Promise.all([

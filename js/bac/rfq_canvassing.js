@@ -7,6 +7,7 @@ import {
   addDoc,
   setDoc,
   updateDoc,
+  arrayUnion,
   query,
   where,
   orderBy,
@@ -75,8 +76,84 @@ if (rootSection) {
       onSnapshot(collection(db, 'rfqs'), (snap) => {
         rfqs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         renderRfqQueue();
+        runAutoRfqLifecycleChecks();
       });
+      setInterval(() => runAutoRfqLifecycleChecks(), 60 * 1000);
     });
+  }
+
+  let autoCheckRunning = false;
+  async function runAutoRfqLifecycleChecks() {
+    if (!db || !currentUser || autoCheckRunning) return;
+    autoCheckRunning = true;
+    try {
+      const nowMs = Date.now();
+      for (const r of rfqs) {
+        const st = String(r.status || '').toLowerCase();
+        if (st !== 'open for canvassing' && st !== 'open') continue;
+        if (!r.deadline) continue;
+        // End of deadline day in local time
+        const dueMs = new Date(`${r.deadline}T23:59:59`).getTime();
+        if (Number.isNaN(dueMs)) continue;
+        const hoursLeft = (dueMs - nowMs) / (1000 * 60 * 60);
+
+        // 24h Reminder before deadline
+        if (hoursLeft > 0 && hoursLeft <= 24 && !r.reminder24hSent) {
+          await updateDoc(doc(db, 'rfqs', r.id), {
+            reminder24hSent: true,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          const invited = Array.isArray(r.invitedSupplierIds) ? r.invitedSupplierIds : [];
+          await Promise.all(
+            invited.map((uid) =>
+              addDoc(collection(db, 'notifications'), {
+                numericId: Date.now() + Math.floor(Math.random() * 1000),
+                targetUid: uid,
+                targetRole: 'Supplier',
+                title: `24h Reminder: RFQ ${r.canvassProposalNo || r.rfNo || r.id}`,
+                message: `Quotation deadline is within 24 hours (${r.deadline}). Submit or finalize your sealed quote now.`,
+                type: 'aoc',
+                ref: r.rfNo || r.id,
+                read: false,
+                createdAt: serverTimestamp(),
+              }).catch(() => {})
+            )
+          );
+          notify(`Sent 24h deadline reminder for RFQ ${r.canvassProposalNo || r.rfNo}.`);
+        }
+
+        // Auto-close past deadline
+        if (hoursLeft <= 0 && !r.autoClosed) {
+          await updateDoc(doc(db, 'rfqs', r.id), {
+            status: 'Closed',
+            autoClosed: true,
+            closedAt: serverTimestamp(),
+            closedByUid: currentUser.uid,
+            approvalHistory: arrayUnion({
+              actorUid: currentUser.uid,
+              role: 'bac_secretary',
+              action: 'RFQ Auto-Closed (Deadline Reached)',
+              signatureRef: '',
+              timestamp: new Date().toISOString(),
+            }),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+          await addDoc(collection(db, 'notifications'), {
+            numericId: Date.now() + Math.floor(Math.random() * 1000),
+            targetRole: 'BAC Secretary',
+            title: `RFQ Auto-Closed: ${r.canvassProposalNo || r.rfNo || r.id}`,
+            message: `Deadline (${r.deadline}) reached. Quotes are now locked and ready for Stage 4 AOC.`,
+            type: 'aoc',
+            ref: r.rfNo || r.id,
+            read: false,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+          notify(`RFQ ${r.canvassProposalNo || r.rfNo} auto-closed (deadline reached). Ready for Stage 4 AOC.`);
+        }
+      }
+    } finally {
+      autoCheckRunning = false;
+    }
   }
 
   function renderSupplierChecklist() {
@@ -324,6 +401,13 @@ if (rootSection) {
       status: 'Closed',
       closedAt: serverTimestamp(),
       closedByUid: currentUser?.uid || '',
+      approvalHistory: arrayUnion({
+        actorUid: currentUser?.uid || '',
+        role: 'bac_secretary',
+        action: 'Close Canvass & Generate AOC',
+        signatureRef: '',
+        timestamp: new Date().toISOString(),
+      }),
     });
     if (window.LeyecoAocModule?.generateAocFromRfq && rfq) {
       const closedRfq = { ...rfq, status: 'Closed' };
@@ -349,6 +433,45 @@ if (rootSection) {
       document.getElementById('bacAocModuleView')?.classList.add('hidden');
       document.querySelectorAll('.req-top-tab[data-view]').forEach((b) => b.classList.toggle('active', b === tab));
     }
+  });
+
+  document.getElementById('bacPrintRfqBtn')?.addEventListener('click', () => {
+    const rfq = rfqs.find((r) => r.id === activeRfqId);
+    if (!rfq) { notify('Select an RFQ first to print.', true); return; }
+    const w = window.open('', '_blank', 'width=820,height=680');
+    if (!w) return;
+    const rows = (rfq.itemSnapshot || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.qty)}</td><td>${escapeHtml(it.unit)}</td><td>${escapeHtml(it.description)}</td></tr>`).join('');
+    w.document.write(`<!doctype html><html><head><title>RFQ ${escapeHtml(rfq.canvassProposalNo || rfq.rfNo)}</title><style>body{font-family:sans-serif;max-width:740px;margin:24px auto;padding:16px;color:#0f172a}h2,p.meta{text-align:center;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #334155;padding:6px 8px;text-align:left}@media print{@page{margin:12mm}}</style></head><body><h2>LEYTE III ELECTRIC COOPERATIVE, INC.</h2><p class="meta"><strong>REQUEST FOR QUOTATION (RFQ)</strong></p><p class="meta">CP #: ${escapeHtml(rfq.canvassProposalNo || '—')} | RF No.: ${escapeHtml(rfq.rfNo || '—')} | Fund: ${escapeHtml(rfq.fundSource || 'General Fund')}</p><p class="meta">Venue: ${escapeHtml(rfq.venue || 'LEYECO III Main Office')} | Opening: ${escapeHtml(rfq.openingDate || '—')} | Deadline: ${escapeHtml(rfq.deadline || '—')}</p><table><thead><tr><th>#</th><th>Qty</th><th>Unit</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>window.print();<\/script></body></html>`);
+    w.document.close();
+  });
+
+  // Compact header "☰ Menu" dropdown + explicit Back modal buttons
+  const bmBtn = document.getElementById('bacQuickMenuBtn');
+  const bmDrop = document.getElementById('bacQuickMenuDropdown');
+  const syncBmActive = () => {
+    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'form';
+    bmDrop?.querySelectorAll('[data-bac-qmenu]').forEach((item) => {
+      const match = item.dataset.bacQmenu === activeTab;
+      item.style.fontWeight = match ? '800' : '600';
+      item.style.color = match ? 'var(--primary)' : 'var(--text)';
+    });
+  };
+  bmBtn?.addEventListener('click', (e) => { e.stopPropagation(); bmDrop?.classList.toggle('hidden'); syncBmActive(); });
+  bmDrop?.parentElement?.addEventListener('mouseenter', () => { bmDrop?.classList.remove('hidden'); syncBmActive(); });
+  bmDrop?.parentElement?.addEventListener('mouseleave', () => { bmDrop?.classList.add('hidden'); });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#bacQuickMenuWrap')) bmDrop?.classList.add('hidden');
+    const back = e.target.closest('.bac-back-btn[data-close-modal]');
+    if (back) document.getElementById(back.dataset.closeModal)?.classList.add('hidden');
+  });
+  bmDrop?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-bac-qmenu]');
+    if (!btn) return;
+    const act = btn.dataset.bacQmenu;
+    if (act === 'profile') document.getElementById('userPillBtn')?.click();
+    else document.querySelector(`.req-top-tab[data-view="${act}"]`)?.click();
+    bmDrop?.classList.add('hidden');
+    syncBmActive();
   });
 
   init().catch((err) => console.error('BAC RFQ init error:', err));

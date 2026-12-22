@@ -33,6 +33,15 @@
         </div>
         <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
       </div>
+      <div id="apprQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
+        <button type="button" id="apprQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
+        <div id="apprQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:205px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
+          <button type="button" role="menuitem" data-appr-qmenu="approver" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Needs Your Signature</button>
+          <button type="button" role="menuitem" data-appr-qmenu="approver-returned" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Returned to You</button>
+          <button type="button" role="menuitem" data-appr-qmenu="history" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Approver History</button>
+          <button type="button" role="menuitem" data-appr-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Profile &amp; Signature</button>
+        </div>
+      </div>
     </div>
 
     <div class="topbar-actions"></div>
@@ -63,6 +72,14 @@
             <strong>Approver History</strong>
           </span>
           <span class="pill-count" id="menuApproverHistoryCount">0</span>
+        </button>
+
+        <button type="button" class="menu-option-card req-top-tab" data-view="po-signing-queue">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><polyline points="9 15 11 17 15 13"></polyline></svg>
+            <strong>PO Pre-Audit</strong>
+          </span>
+          <span class="pill-count warn" id="poSignQueueBadge">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="create">
@@ -194,6 +211,40 @@
           </div>
         </div>
       </section>
+
+      <!-- DEDICATED PO PRE-AUDIT SIGNING QUEUE -->
+      <section id="poSigningQueueSection" data-po-sign-stage="audit" class="panel-card view-section hidden">
+        <div class="panel-head">
+          <div>
+            <h2>PO Pre-Audit Queue</h2>
+            <span class="panel-hint">Purchase Orders awaiting Internal Audit signature (default: Renee Aguirre Ong, CPA).</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>PO No. / RF</th><th>Supplier &amp; Fund</th><th>Grand Total</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="poSignQueueBody"><tr><td colspan="5" class="empty-cell">No Purchase Orders awaiting Pre-Audit.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div id="poSignDetailModal" class="fm-modal-backdrop hidden no-print" role="dialog" aria-modal="true">
+        <div class="fm-modal-dialog" style="max-width:720px;padding:1.35rem;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;margin-bottom:0.85rem;">
+            <h3 id="poSignModalTitle" style="margin:0;">Review &amp; Sign Purchase Order</h3>
+            <button type="button" id="poSignBackBtn" class="ghost-3d-btn" style="padding:0.25rem 0.65rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
+          </div>
+          <div id="poSignModalBody"></div>
+          <div class="field-group" style="margin-top:0.85rem;">
+            <label for="poSignRemarksInput">Remarks (required when returning/rejecting)</label>
+            <input type="text" id="poSignRemarksInput" placeholder="Optional note for approval, required reason for return..." />
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:0.55rem;margin-top:0.9rem;flex-wrap:wrap;">
+            <button type="button" id="poSignReturnBtn" class="danger-3d-btn">Return / Reject</button>
+            <button type="button" id="poSignApproveBtn" class="primary-3d-btn">Approve &amp; Sign PO</button>
+          </div>
+        </div>
+      </div>
 
       <!-- VIEW 2: APPROVER HISTORY (STAFF SUBMISSIONS & DECISIONS) -->
       <section id="viewApproverHistory" class="panel-card view-section hidden">
@@ -462,18 +513,21 @@
         <div>
           <h3>Sign &amp; Approve</h3>
         </div>
-        <button
-          type="button"
-          id="cancelLiveSigBtn"
-          class="decision-icon-btn decision-icon-muted"
-          aria-label="Close"
-          title="Close"
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18"></line>
-            <line x1="6" y1="6" x2="18" y2="18"></line>
-          </svg>
-        </button>
+        <div style="display:flex;align-items:center;gap:0.45rem;">
+          <button type="button" class="ghost-3d-btn appr-back-to-queue-btn" data-close-modal="liveSignModal" style="padding:0.25rem 0.6rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
+          <button
+            type="button"
+            id="cancelLiveSigBtn"
+            class="decision-icon-btn decision-icon-muted"
+            aria-label="Close"
+            title="Close"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div id="liveSignInfo" class="live-sign-info"></div>
@@ -533,7 +587,8 @@
 
 <div id="fmPreviewModal" class="fm-modal-backdrop hidden">
     <div class="fm-modal-dialog">
-      <div class="fm-modal-toolbar" style="justify-content: flex-end;">
+      <div class="fm-modal-toolbar" style="justify-content: space-between; align-items: center;">
+        <button type="button" class="ghost-3d-btn appr-back-to-queue-btn" data-close-modal="fmPreviewModal" style="padding:0.25rem 0.65rem;font-size:0.78rem;font-weight:700;">&larr; Back to Queue</button>
         <div class="fm-modal-actions">
           <button type="button" id="printFmPreviewBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
         </div>
@@ -552,6 +607,7 @@
   <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/approvals/role_approver.js"></script>
+  <script type="module" src="../../js/approvals/po_signing_queue.js"></script>
   <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

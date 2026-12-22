@@ -5,7 +5,6 @@ const ROLES = [
   'Budget Officer',
   'Internal Auditor',
   'General Manager',
-  'Canvasing',
   'BAC Member',
   'BAC Member 2',
   'BAC Vice-Chairperson',
@@ -20,7 +19,6 @@ const SECONDARY_ROLES = [
   'Budget Officer',
   'Internal Auditor',
   'General Manager',
-  'Canvasing',
   'BAC Member',
   'BAC Member 2',
   'BAC Vice-Chairperson',
@@ -168,7 +166,7 @@ const ADMIN_ROLE_FILTERS = [
   { key: 'Budget Officer', label: 'Budget' },
   { key: 'Internal Auditor', label: 'Auditor' },
   { key: 'General Manager', label: 'General Manager' },
-  { key: 'Canvasing', label: 'Canvassing' },
+  { key: 'BAC Secretary', label: 'BAC Secretary' },
   { key: 'BAC', label: 'BAC' },
   { key: 'Admin', label: 'Admin' },
 ];
@@ -202,7 +200,7 @@ function resolveCanonicalRoleBucket(roleText) {
   if (r.includes('budget')) return 'Budget Officer';
   if (r.includes('auditor') || r.includes('audit')) return 'Internal Auditor';
   if (r.includes('general manager') || r === 'gm') return 'General Manager';
-  if (r.includes('canvass') || r.includes('canvas') || r.includes('purchaser') || r.includes('procurement po')) return 'Canvasing';
+  if (r.includes('canvass') || r.includes('canvas') || r.includes('purchaser') || r.includes('procurement po') || r.includes('bac secretary')) return 'BAC Secretary';
   if (r.includes('bac') || r.includes('abstract')) return 'BAC';
   return '';
 }
