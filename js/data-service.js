@@ -197,11 +197,7 @@
       case 'bac vice -chairperson':
       case 'bac chairperson':
         return '../bac/abstract.html';
-      case 'canvasing':
-      case 'canvassing':
-      case 'canvasser':
       case 'bac secretary':
-      case 'purchaser':
         return '../bac/canvassing.html';
       default:
         return '../requestor/dashboard.html';

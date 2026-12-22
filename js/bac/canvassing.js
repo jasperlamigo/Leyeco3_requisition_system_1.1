@@ -376,21 +376,21 @@
     });
 
     if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
-      canvassReqTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      canvassReqTableBody.innerHTML = Store.buildSkeletonRowsHtml(5, 4);
       return;
     }
 
     if (!filtered.length) {
       canvassReqTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
         ? Store.buildFriendlyEmptyRowHtml({
-            colSpan: 6,
+            colSpan: 5,
             title: q ? 'No matching Purchase Orders' : 'All caught up!',
             subtitle: q
               ? 'Try another search keyword or RF/PO number.'
               : 'Requisitions ready for Canvassing & Purchase Order preparation will appear here.',
             icon: q ? 'search' : 'check',
           })
-        : `<tr><td colspan="6" class="empty-cell">No matching requisitions found.</td></tr>`;
+        : `<tr><td colspan="5" class="empty-cell">No matching requisitions found.</td></tr>`;
       return;
     }
 
@@ -430,22 +430,6 @@
               }
             </td>
             <td><strong>${escapeHtml(formatPeso(mergedPo?.grandTotal || 0))}</strong></td>
-            <td>
-              <div class="action-group">
-                <button
-                  type="button"
-                  class="decision-icon-btn canvass-icon-sky"
-                  data-open-canvass-req="${escapeHtml(r.rf_control_no)}"
-                  aria-label="Open in Canvasing"
-                  title="Open in Canvasing"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                </button>
-              </div>
-            </td>
           </tr>`;
       })
       .join('');
@@ -816,7 +800,7 @@
       if (subRole === myRole) {
         return !myName || !req.requestor || String(req.requestor).trim().toLowerCase() === myName;
       }
-      if (['canvasing', 'canvassing', 'canvasser', 'bac secretary'].includes(subRole) && ['canvasing', 'canvassing', 'canvasser', 'bac secretary'].includes(myRole)) {
+      if (['bac secretary', 'bac_secretary'].includes(subRole) && ['bac secretary', 'bac_secretary'].includes(myRole)) {
         return !myName || !req.requestor || String(req.requestor).trim().toLowerCase() === myName;
       }
       return false;

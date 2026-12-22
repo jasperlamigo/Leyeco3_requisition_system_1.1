@@ -2663,31 +2663,48 @@ body {
 }
 
 .menu-option-card.req-top-tab[data-view="returned"],
-.menu-option-card.req-top-tab[data-view="my-returned"] {
+.menu-option-card.req-top-tab[data-view="my-returned"],
+.menu-option-card.req-top-tab[data-view="approver-returned"] {
   border-color: rgba(220, 38, 38, 0.38);
   background: rgba(220, 38, 38, 0.1);
 }
 .menu-option-card.req-top-tab[data-view="returned"].active,
 .menu-option-card.req-top-tab[data-view="returned"]:hover,
 .menu-option-card.req-top-tab[data-view="my-returned"].active,
-.menu-option-card.req-top-tab[data-view="my-returned"]:hover {
+.menu-option-card.req-top-tab[data-view="my-returned"]:hover,
+.menu-option-card.req-top-tab[data-view="approver-returned"].active,
+.menu-option-card.req-top-tab[data-view="approver-returned"]:hover {
   border-color: #dc2626;
   background: rgba(220, 38, 38, 0.2);
   box-shadow: 0 8px 18px -6px rgba(220, 38, 38, 0.35);
 }
 
 .menu-option-card.req-top-tab[data-view="approved"],
-.menu-option-card.req-top-tab[data-view="my-approved"] {
+.menu-option-card.req-top-tab[data-view="my-approved"],
+.menu-option-card.req-top-tab[data-view="completed"] {
   border-color: rgba(22, 163, 74, 0.42);
   background: rgba(22, 163, 74, 0.12);
 }
 .menu-option-card.req-top-tab[data-view="approved"].active,
 .menu-option-card.req-top-tab[data-view="approved"]:hover,
 .menu-option-card.req-top-tab[data-view="my-approved"].active,
-.menu-option-card.req-top-tab[data-view="my-approved"]:hover {
+.menu-option-card.req-top-tab[data-view="my-approved"]:hover,
+.menu-option-card.req-top-tab[data-view="completed"].active,
+.menu-option-card.req-top-tab[data-view="completed"]:hover {
   border-color: #16a34a;
   background: rgba(22, 163, 74, 0.22);
   box-shadow: 0 8px 18px -6px rgba(22, 163, 74, 0.38);
+}
+
+.menu-option-card.req-top-tab[data-view="in-bac"] {
+  border-color: rgba(79, 70, 229, 0.4);
+  background: rgba(79, 70, 229, 0.1);
+}
+.menu-option-card.req-top-tab[data-view="in-bac"].active,
+.menu-option-card.req-top-tab[data-view="in-bac"]:hover {
+  border-color: #4f46e5;
+  background: rgba(79, 70, 229, 0.2);
+  box-shadow: 0 8px 18px -6px rgba(79, 70, 229, 0.36);
 }
 
 .menu-option-card.req-top-tab[data-view="history"],
@@ -2802,11 +2819,13 @@ body {
   color: #ea580c;
 }
 .menu-option-card.req-top-tab[data-view="returned"] .top-tab-icon,
-.menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon {
+.menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="approver-returned"] .top-tab-icon {
   color: #dc2626;
 }
 .menu-option-card.req-top-tab[data-view="approved"] .top-tab-icon,
 .menu-option-card.req-top-tab[data-view="my-approved"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="completed"] .top-tab-icon,
 .menu-option-card.req-top-tab[data-view="active-users"] .top-tab-icon,
 .menu-option-card.req-top-tab[data-view="sig-specimens"] .top-tab-icon {
   color: #16a34a;
@@ -2822,6 +2841,7 @@ body {
   color: #0284c7;
 }
 .menu-option-card.req-top-tab[data-view="list"] .top-tab-icon,
+.menu-option-card.req-top-tab[data-view="in-bac"] .top-tab-icon,
 .menu-option-card.req-top-tab[data-view="login-history"] .top-tab-icon {
   color: #4f46e5;
 }
@@ -2837,11 +2857,13 @@ body {
   color: #fb923c;
 }
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="returned"] .top-tab-icon,
-[data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon {
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-returned"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="approver-returned"] .top-tab-icon {
   color: #f87171;
 }
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="approved"] .top-tab-icon,
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="my-approved"] .top-tab-icon,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="completed"] .top-tab-icon,
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="active-users"] .top-tab-icon,
 [data-theme="dark"] .menu-option-card.req-top-tab[data-view="sig-specimens"] .top-tab-icon {
   color: #4ade80;
@@ -5551,7 +5573,8 @@ body[data-theme="dark"] .global-settings-head h3 {
 
 /* 3. RED — Returned (#dc2626) */
 #trackerSection[data-card-tone="returned"],
-#viewMyTracker[data-card-tone="my-returned"] {
+#viewMyTracker[data-card-tone="my-returned"],
+#viewApproverHistory[data-card-tone="returned"] {
   --card-accent-rgb: 220, 38, 38;
   --card-bg-end: #fef2f2;
   --card-bg-dark-start: rgba(52, 22, 26, 0.95);
@@ -5559,16 +5582,26 @@ body[data-theme="dark"] .global-settings-head h3 {
   --card-heading-dark: #f87171;
 }
 
-/* 4. GREEN — Approved / Active Users / Registered Signatures (#16a34a) */
+/* 4. GREEN — Approved / Completed / Active Users / Registered Signatures (#16a34a) */
 #activeUsersView,
 #sigSpecimensView,
 #trackerSection[data-card-tone="approved"],
+#trackerSection[data-card-tone="completed"],
 #viewMyTracker[data-card-tone="my-approved"] {
   --card-accent-rgb: 22, 163, 74;
   --card-bg-end: #f0fdf4;
   --card-bg-dark-start: rgba(18, 42, 30, 0.95);
   --card-heading: #15803d;
   --card-heading-dark: #4ade80;
+}
+
+/* 4B. INDIGO — In BAC / For Delivery (#4f46e5) */
+#trackerSection[data-card-tone="in-bac"] {
+  --card-accent-rgb: 79, 70, 229;
+  --card-bg-end: #eef2ff;
+  --card-bg-dark-start: rgba(30, 27, 75, 0.95);
+  --card-heading: #4338ca;
+  --card-heading-dark: #a5b4fc;
 }
 
 /* 5. TEAL — History / Requisitions / Approval History / Sig History (#0d9488) */

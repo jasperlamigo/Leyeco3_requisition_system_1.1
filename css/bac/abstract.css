@@ -316,3 +316,16 @@
     display: none !important;
   }
 }
+
+/* Remove self-service Create Requisition & personal Tracker tabs from BAC Abstract portal (use Switch Role -> Requestor instead) */
+.req-top-tab[data-view="create"],
+.req-top-tab[data-view="my-pending"],
+.req-top-tab[data-view="my-returned"],
+.req-top-tab[data-view="my-approved"],
+.req-top-tab[data-view="req-history"],
+.req-top-tab[data-view="live-tracker"],
+#viewCreateRequisition,
+#viewMyTracker,
+#viewLiveTracker {
+  display: none !important;
+}

@@ -1432,7 +1432,49 @@
   .smart-review-head,
   #reviewCard .decision-controls-row,
   .bulk-select-bar,
-  .approver-hold-backdrop {
+  .approver-hold-backdrop,
+  .wh-branch-selector {
     display: none !important;
   }
+}
+
+.wh-branch-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+
+.wh-branch-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 0.84rem;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.wh-branch-opt input[type="radio"] {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+}
+
+/* Remove self-service Create Requisition & personal Tracker tabs from Approver portals (use Switch Role -> Requestor instead) */
+.req-top-tab[data-view="create"],
+.req-top-tab[data-view="my-pending"],
+.req-top-tab[data-view="my-returned"],
+.req-top-tab[data-view="my-approved"],
+.req-top-tab[data-view="req-history"],
+.req-top-tab[data-view="live-tracker"],
+#viewCreateRequisition,
+#viewMyTracker,
+#viewLiveTracker,
+#approverSmartCards,
+.smart-action-cards-grid {
+  display: none !important;
 }

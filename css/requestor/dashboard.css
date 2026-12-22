@@ -780,3 +780,304 @@ body::before {
 .pill-count.success {
   background: #16a34a;
 }
+
+/* =========================================================================
+ * STAGE 1: Requestor Top Summary Cards, Signature Gate, 8-Stage Tracker & Read-Only Docs
+ * ========================================================================= */
+.req-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.req-summary-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+  padding: 1rem 1.15rem;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--primary);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.req-summary-card:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+.req-summary-card.tone-pending { border-top-color: #d97706; }
+.req-summary-card.tone-bac { border-top-color: #4f46e5; }
+.req-summary-card.tone-completed { border-top-color: #16a34a; }
+.req-summary-card.tone-returned { border-top-color: #dc2626; }
+
+.req-summary-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.req-summary-value {
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--text);
+}
+
+.req-summary-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.form-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.req-rf-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.32rem 0.78rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: rgba(29, 78, 216, 0.12);
+  border: 1px solid rgba(29, 78, 216, 0.28);
+  color: var(--primary);
+}
+
+.req-sig-gate-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.9rem 1.05rem;
+  margin-bottom: 1rem;
+  border-radius: 14px;
+  border: 1px solid rgba(220, 38, 38, 0.38);
+  border-left: 4px solid #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--text);
+}
+
+.req-sig-gate-alert strong {
+  display: block;
+  font-size: 0.9rem;
+  color: #dc2626;
+}
+
+.req-sig-gate-alert p {
+  margin: 0.18rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.status-pill.in-bac {
+  background: rgba(79, 70, 229, 0.14);
+  color: #4f46e5;
+}
+
+[data-theme="dark"] .status-pill.in-bac {
+  color: #a5b4fc;
+}
+
+/* Modal 8-Stage Tracker & Read-Only Doc Tabs */
+.req-detail-dialog {
+  max-width: 980px;
+}
+
+.req-modal-doc-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.req-modal-doc-tabs {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.req-doc-tab {
+  padding: 0.42rem 0.82rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, color 0.18s ease;
+}
+
+.req-doc-tab.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.req-lock-badge,
+.req-edit-open-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.24rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.req-lock-badge {
+  background: rgba(100, 116, 139, 0.16);
+  color: var(--text-muted);
+  border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.req-edit-open-badge {
+  background: rgba(22, 163, 74, 0.15);
+  color: #16a34a;
+  border: 1px solid rgba(22, 163, 74, 0.3);
+}
+
+.req-detail-pane {
+  padding: 0.25rem 0;
+}
+
+.req-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.9rem;
+}
+
+.req-detail-header h3 {
+  margin: 0 0 0.2rem;
+  font-size: 1.05rem;
+}
+
+.req-detail-header p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.req-8stage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.req-8stage-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--input-bg);
+}
+
+.req-8stage-step.state-done {
+  border-color: rgba(22, 163, 74, 0.42);
+  background: rgba(22, 163, 74, 0.08);
+}
+
+.req-8stage-step.state-current {
+  border-color: rgba(29, 78, 216, 0.5);
+  background: rgba(29, 78, 216, 0.09);
+}
+
+.req-8stage-step.state-returned {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: rgba(220, 38, 38, 0.09);
+}
+
+.req-8stage-num {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  background: rgba(148, 163, 184, 0.25);
+  color: var(--text);
+}
+
+.req-8stage-step.state-done .req-8stage-num { background: #16a34a; color: #ffffff; }
+.req-8stage-step.state-current .req-8stage-num { background: #1d4ed8; color: #ffffff; }
+.req-8stage-step.state-returned .req-8stage-num { background: #dc2626; color: #ffffff; }
+
+.req-8stage-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+}
+
+.req-8stage-body strong { font-size: 0.88rem; }
+.req-8stage-body span { font-size: 0.78rem; color: var(--text-muted); }
+
+.req-tracker-remark {
+  margin-top: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 10px;
+  border-left: 3.5px solid #dc2626;
+  background: rgba(220, 38, 38, 0.1);
+  font-size: 0.8rem;
+}
+
+.req-readonly-doc {
+  padding: 0.85rem;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.req-readonly-doc-head h3 {
+  margin: 0 0 0.2rem;
+  font-size: 1rem;
+}
+
+.req-readonly-doc-head p {
+  margin: 0 0 0.8rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 1024px) {
+  .req-summary-grid,
+  .form-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .req-summary-grid,
+  .form-grid-4 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media print {
+  .req-readonly-doc {
+    margin: 0 auto;
+    border: none;
+    background: #ffffff;
+    color: #000000;
+  }
+}

@@ -307,7 +307,7 @@
     const signatoriesHtml = SIGNATORY_SLOTS.map((meta) => {
       const slot = poSigs[meta.key] || {};
       const sigUrl = slot.signature_data_url || '';
-      const printedName = slot.name || meta.defaultName;
+      const printedName = sigUrl ? (slot.name || meta.defaultName) : '';
       const roleLabel = slot.roleLabel || meta.defaultRole;
 
       return `
@@ -323,7 +323,7 @@
                   : ''
               }
             </div>
-            <div class="po-sig-name">${escapeHtml(printedName)}</div>
+            <div class="po-sig-name">${printedName ? escapeHtml(printedName) : '&nbsp;'}</div>
             <div class="po-sig-role">${escapeHtml(roleLabel)}</div>
           </div>
         </div>

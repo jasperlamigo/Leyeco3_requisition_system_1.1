@@ -529,8 +529,8 @@
       if (!r) return false;
       if (nRole === r) return true;
       if (
-        (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') &&
-        (nRole === 'canvasing' || nRole === 'canvassing' || nRole === 'canvasser' || nRole === 'bac secretary' || nRole === 'purchaser')
+        (r === 'bac secretary' || r === 'bac_secretary') &&
+        (nRole === 'bac secretary' || nRole === 'bac_secretary')
       ) {
         return true;
       }

@@ -346,11 +346,8 @@ function getRedirectForRole(role) {
     return "../bac/abstract.html";
   }
   if (
-    normalized === "canvasing" ||
-    normalized === "canvassing" ||
-    normalized === "canvasser" ||
     normalized === "bac secretary" ||
-    normalized === "purchaser"
+    normalized === "bac_secretary"
   ) {
     return "../bac/canvassing.html";
   }

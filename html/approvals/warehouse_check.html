@@ -44,9 +44,17 @@
         <button type="button" class="menu-option-card req-top-tab active" data-view="awaiting">
           <span class="top-tab-label">
             <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
-            <strong>Approver</strong>
+            <strong>Needs Your Signature</strong>
           </span>
           <span class="pill-count" id="menuAwaitingCount">0</span>
+        </button>
+
+        <button type="button" class="menu-option-card req-top-tab" data-view="approver-returned">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
+            <strong>Returned to You</strong>
+          </span>
+          <span class="pill-count warn" id="menuReturnedToYouCount">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="approver-history">
@@ -119,7 +127,7 @@
       <section id="viewAwaiting" class="panel-card view-section">
         <div class="panel-head">
           <div>
-            <h2>Waiting to Approve</h2>
+            <h2>Needs Your Signature</h2>
           </div>
           <input
             type="text"
@@ -155,9 +163,23 @@
 
         <div id="fmReviewContainer" class="fm-review-wrapper"></div>
 
-        <!-- Editable Stockroom Quantities (Updates FM-PUR-05 Preview Live) -->
+        <!-- Editable Stockroom Quantities + Stage 2 Branch A/B (Updates FM-PUR-05 Live) -->
         <div id="whInventoryBox" class="wh-inventory-box hidden">
-          <h3>Update Stockroom Figures (Updates FM-PUR-05 Live)</h3>
+          <h3>Warehouse Stock Check &amp; Branching</h3>
+          <div class="wh-branch-selector" role="radiogroup" aria-label="Stock Check Outcome">
+            <label class="wh-branch-opt">
+              <input type="radio" name="whStockBranch" value="out_of_stock" checked />
+              <span><strong>Branch B — Out of Stock / For Purchase</strong> (Routes to Pending Funds Check)</span>
+            </label>
+            <label class="wh-branch-opt">
+              <input type="radio" name="whStockBranch" value="in_stock_full" />
+              <span><strong>Branch A — In Stock (100% Covered)</strong> (Issue Digital RIS → Completed - Issued from Stock)</span>
+            </label>
+            <label class="wh-branch-opt">
+              <input type="radio" name="whStockBranch" value="in_stock_partial" />
+              <span><strong>Branch A — Partial Stock</strong> (Issue RIS for available qty + route balance to Funds Check)</span>
+            </label>
+          </div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
@@ -628,6 +650,7 @@
   <script src="../../js/components/req_tracker_modal.js"></script>
   <script src="../../js/components/user_popover.js"></script>
   <script src="../../js/approvals/role_approver.js"></script>
+  <script type="module" src="../../js/approvals/warehouse_receiving.js"></script>
   <script src="../../js/shared/pwa_install.js"></script>
 </body>
 </html>

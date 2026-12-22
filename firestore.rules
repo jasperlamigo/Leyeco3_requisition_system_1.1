@@ -68,9 +68,6 @@ service cloud.firestore {
         'Auditor',
         'Internal Auditor',
         'General Manager',
-        'Canvasing',
-        'Canvassing',
-        'Canvasser',
         'BAC Member',
         'BAC Member 2',
         'BAC Vice-Chairperson',
@@ -100,9 +97,6 @@ service cloud.firestore {
             'Auditor',
             'Internal Auditor',
             'General Manager',
-            'Canvasing',
-            'Canvassing',
-            'Canvasser',
             'BAC Member',
             'BAC Member 2',
             'BAC Vice-Chairperson',
@@ -117,9 +111,6 @@ service cloud.firestore {
 
     function isBacCommitteeRole(roleVal) {
       return roleVal in [
-        'Canvasing',
-        'Canvassing',
-        'Canvasser',
         'BAC Member',
         'BAC Member 2',
         'BAC Vice-Chairperson',
@@ -137,9 +128,6 @@ service cloud.firestore {
           isBacCommitteeRole(getStaffProfile().role) ||
           isBacCommitteeRole(getStaffProfile().secondaryRole) ||
           getStaffRolesList().hasAny([
-            'Canvasing',
-            'Canvassing',
-            'Canvasser',
             'BAC Member',
             'BAC Member 2',
             'BAC Vice-Chairperson',
@@ -149,6 +137,25 @@ service cloud.firestore {
           ])
         )
       );
+    }
+
+    function isBacProcurementReader() {
+      return isAdmin() ||
+        matchesApproverRoleKey('BAC Secretary') ||
+        matchesApproverRoleKey('BAC Member') ||
+        matchesApproverRoleKey('BAC Vice-Chairperson') ||
+        matchesApproverRoleKey('BAC Chairperson') ||
+        matchesApproverRoleKey('General Manager');
+    }
+
+    function isSupplierUser() {
+      return isVerifiedUser() &&
+        hasStaffProfile() &&
+        getStaffProfile().status == 'active' &&
+        (
+          getStaffProfile().role.lower() == 'supplier' ||
+          getStaffProfile().secondaryRole.lower() == 'supplier'
+        );
     }
 
     function matchesApproverRoleKey(roleKey) {
@@ -183,7 +190,6 @@ service cloud.firestore {
             isBacCommitteeRole(getStaffProfile().role) ||
             isBacCommitteeRole(getStaffProfile().secondaryRole) ||
             getStaffRolesList().hasAny([
-              'Canvasing', 'Canvassing', 'Canvasser',
               'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
             ])
           )) ||
@@ -212,11 +218,10 @@ service cloud.firestore {
             getStaffProfile().secondaryRole == 'BAC Chairperson' ||
             'BAC Chairperson' in getStaffRolesList()
           )) ||
-          (roleKey in ['BAC Canvassing', 'BAC Abstract', 'Canvasing', 'Canvassing', 'Canvasser'] && (
+          (roleKey in ['BAC Canvassing', 'BAC Abstract'] && (
             isBacCommitteeRole(getStaffProfile().role) ||
             isBacCommitteeRole(getStaffProfile().secondaryRole) ||
             getStaffRolesList().hasAny([
-              'Canvasing', 'Canvassing', 'Canvasser',
               'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
             ])
           ))
@@ -226,15 +231,15 @@ service cloud.firestore {
 
     function isAllowedInitialStageForCreator(stage, status) {
       return (
-        status == 'Pending Approval' && (
-          stage == 'Department Head' ||
-          (stage == 'Warehouse Section Head' && matchesApproverRoleKey('Department Head')) ||
-          (stage == 'Budget Officer' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head')) ||
-          (stage == 'Auditor' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer')) ||
-          (stage == 'General Manager' && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer') && matchesApproverRoleKey('Auditor'))
+        (
+          (stage == 'Department Head' && status in ['Pending Approval', 'Pending Dept Head']) ||
+          (stage == 'Warehouse Section Head' && status in ['Pending Approval', 'Pending Stock Check'] && matchesApproverRoleKey('Department Head')) ||
+          (stage == 'Budget Officer' && status in ['Pending Approval', 'Pending Funds Check'] && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head')) ||
+          (stage == 'Auditor' && status in ['Pending Approval', 'Pending Pre-Audit'] && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer')) ||
+          (stage == 'General Manager' && status in ['Pending Approval', 'Pending GM Approval'] && matchesApproverRoleKey('Department Head') && matchesApproverRoleKey('Warehouse Section Head') && matchesApproverRoleKey('Budget Officer') && matchesApproverRoleKey('Auditor'))
         )
       ) || (
-        status == 'Approved' &&
+        status in ['Approved', 'For BAC Canvassing'] &&
         stage == 'BAC Canvassing' &&
         matchesApproverRoleKey('Department Head') &&
         matchesApproverRoleKey('Warehouse Section Head') &&
@@ -366,9 +371,6 @@ service cloud.firestore {
           'Auditor',
           'Internal Auditor',
           'General Manager',
-          'Canvasing',
-          'Canvassing',
-          'Canvasser',
           'BAC Member',
           'BAC Member 2',
           'BAC Vice-Chairperson',
@@ -387,9 +389,6 @@ service cloud.firestore {
           'Auditor',
           'Internal Auditor',
           'General Manager',
-          'Canvasing',
-          'Canvassing',
-          'Canvasser',
           'BAC Member',
           'BAC Member 2',
           'BAC Vice-Chairperson',
@@ -417,9 +416,6 @@ service cloud.firestore {
         'Auditor',
         'Internal Auditor',
         'General Manager',
-        'Canvasing',
-        'Canvassing',
-        'Canvasser',
         'BAC Member',
         'BAC Member 2',
         'BAC Vice-Chairperson',
@@ -497,7 +493,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'reqId', 'numericId', 'rfControlNo', 'date', 'department', 'requestor',
           'ownerUid', 'purpose', 'currentStage', 'status', 'submittedByRole',
-          'items', 'signatories', 'approvalHistory', 'createdAt', 'updatedAt'
+          'items', 'signatories', 'approvalHistory',
+          'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris',
+          'createdAt', 'updatedAt'
         ]) &&
         data.reqId is string && data.reqId == reqId && isValidId(data.reqId) &&
         data.numericId is number && data.numericId >= 1 &&
@@ -514,23 +512,120 @@ service cloud.firestore {
           'Auditor',
           'General Manager',
           'BAC Canvassing',
+          'Completed - Issued from Stock',
           'Returned to Requestor',
           'Cancelled'
         ] &&
-        data.status is string && data.status.size() <= 32 && data.status in [
+        data.status is string && data.status.size() <= 40 && data.status in [
           'Pending Approval',
           'Approved',
           'Returned',
           'Disapproved',
           'Cancelled',
-          'Completed'
+          'Completed',
+          'Pending Dept Head',
+          'Pending Stock Check',
+          'Completed - Issued from Stock',
+          'Pending Funds Check',
+          'Pending Pre-Audit',
+          'Pending GM Approval',
+          'For BAC Canvassing',
+          'Returned / Rejected'
         ] &&
         data.submittedByRole is string && data.submittedByRole.size() <= 60 &&
         data.items is list && data.items.size() <= 50 && (data.items.size() == 0 || data.items[0] is map) &&
         data.signatories is map &&
         data.approvalHistory is list && data.approvalHistory.size() <= 30 && (data.approvalHistory.size() == 0 || data.approvalHistory[0] is map) &&
+        (!('ris_no' in data) || (data.ris_no is string && data.ris_no.size() <= 40)) &&
+        (!('risNo' in data) || (data.risNo is string && data.risNo.size() <= 40)) &&
+        (!('stock_result' in data) || (data.stock_result is string && data.stock_result.size() <= 32 && data.stock_result in ['', 'in_stock', 'partial', 'out_of_stock'])) &&
+        (!('issued_from_stock' in data) || data.issued_from_stock is bool) &&
+        (!('stock_branch' in data) || (data.stock_branch is string && data.stock_branch.size() <= 64)) &&
+        (!('partial_ris' in data) || data.partial_ris is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    // Assumed Data Model — Document: config/signatories
+    // Default Budget Officer, Internal Auditor, and General Manager signatory configuration.
+    function isValidSignatoryEntry(entry) {
+      return (entry is string && entry.size() <= 200) || (
+        entry is map &&
+        entry.size() <= 10 &&
+        entry.keys().hasOnly(['fullName', 'roleLabel', 'name', 'role', 'title', 'department', 'email']) &&
+        (!('fullName' in entry) || (entry.fullName is string && entry.fullName.size() <= 120)) &&
+        (!('roleLabel' in entry) || (entry.roleLabel is string && entry.roleLabel.size() <= 120)) &&
+        (!('name' in entry) || (entry.name is string && entry.name.size() <= 120)) &&
+        (!('role' in entry) || (entry.role is string && entry.role.size() <= 120)) &&
+        (!('title' in entry) || (entry.title is string && entry.title.size() <= 120)) &&
+        (!('department' in entry) || (entry.department is string && entry.department.size() <= 120)) &&
+        (!('email' in entry) || (entry.email is string && entry.email.size() <= 200))
+      );
+    }
+
+    function isValidSignatoriesConfig(data) {
+      return data.size() <= 12 &&
+        data.keys().hasOnly([
+          'Budget Officer', 'Auditor', 'Internal Auditor', 'General Manager',
+          'budgetOfficer', 'internalAuditor', 'auditor', 'generalManager',
+          'updatedAt', 'updatedByUid'
+        ]) &&
+        (!('Budget Officer' in data) || isValidSignatoryEntry(data['Budget Officer'])) &&
+        (!('Auditor' in data) || isValidSignatoryEntry(data['Auditor'])) &&
+        (!('Internal Auditor' in data) || isValidSignatoryEntry(data['Internal Auditor'])) &&
+        (!('General Manager' in data) || isValidSignatoryEntry(data['General Manager'])) &&
+        (!('budgetOfficer' in data) || isValidSignatoryEntry(data.budgetOfficer)) &&
+        (!('internalAuditor' in data) || isValidSignatoryEntry(data.internalAuditor)) &&
+        (!('auditor' in data) || isValidSignatoryEntry(data.auditor)) &&
+        (!('generalManager' in data) || isValidSignatoryEntry(data.generalManager)) &&
+        (!('updatedByUid' in data) || isValidId(data.updatedByUid)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Assumed Data Model — Collection: ris_slips/{risId}
+    // Digital Requisition and Issue Slip issued by Warehouse Head on Branch A (In Stock / Partial).
+    function isValidRisSlip(data, risId) {
+      return data.keys().hasAll(['ownerUid']) &&
+        data.keys().hasOnly([
+          'risId', 'risNo', 'ris_no', 'reqId', 'reqNo', 'rfControlNo', 'rf_control_no',
+          'ownerUid', 'issuedByUid', 'issuedByName', 'issuedByRole',
+          'requestor', 'department', 'purpose', 'date',
+          'stockResult', 'stock_result', 'stockBranch', 'stock_branch',
+          'partialRis', 'partial_ris', 'issuedFromStock', 'issued_from_stock',
+          'items', 'issuedItems', 'signatories', 'remarks', 'status',
+          'issuedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('risId' in data) || (data.risId is string && data.risId == risId && isValidId(data.risId))) &&
+        (!('risNo' in data) || (data.risNo is string && data.risNo.size() >= 1 && data.risNo.size() <= 40)) &&
+        (!('ris_no' in data) || (data.ris_no is string && data.ris_no.size() >= 1 && data.ris_no.size() <= 40)) &&
+        (!('reqId' in data) || (data.reqId is string && data.reqId.size() <= 128) || (data.reqId is number && data.reqId >= 0)) &&
+        (!('reqNo' in data) || (data.reqNo is string && data.reqNo.size() <= 40)) &&
+        (!('rfControlNo' in data) || (data.rfControlNo is string && data.rfControlNo.size() <= 40)) &&
+        (!('rf_control_no' in data) || (data.rf_control_no is string && data.rf_control_no.size() <= 40)) &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        (!('issuedByUid' in data) || (data.issuedByUid is string && isValidId(data.issuedByUid))) &&
+        (!('issuedByName' in data) || (data.issuedByName is string && data.issuedByName.size() <= 120)) &&
+        (!('issuedByRole' in data) || (data.issuedByRole is string && data.issuedByRole.size() <= 60)) &&
+        (!('requestor' in data) || (data.requestor is string && data.requestor.size() <= 120)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
+        (!('purpose' in data) || (data.purpose is string && data.purpose.size() <= 1000)) &&
+        (!('date' in data) || (data.date is string && data.date.size() <= 40)) &&
+        (!('stockResult' in data) || (data.stockResult is string && data.stockResult.size() <= 32 && data.stockResult in ['', 'in_stock', 'partial', 'out_of_stock'])) &&
+        (!('stock_result' in data) || (data.stock_result is string && data.stock_result.size() <= 32 && data.stock_result in ['', 'in_stock', 'partial', 'out_of_stock'])) &&
+        (!('stockBranch' in data) || (data.stockBranch is string && data.stockBranch.size() <= 64)) &&
+        (!('stock_branch' in data) || (data.stock_branch is string && data.stock_branch.size() <= 64)) &&
+        (!('partialRis' in data) || data.partialRis is bool) &&
+        (!('partial_ris' in data) || data.partial_ris is bool) &&
+        (!('issuedFromStock' in data) || data.issuedFromStock is bool) &&
+        (!('issued_from_stock' in data) || data.issued_from_stock is bool) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 50 && (data.items.size() == 0 || data.items[0] is map))) &&
+        (!('issuedItems' in data) || (data.issuedItems is list && data.issuedItems.size() <= 50 && (data.issuedItems.size() == 0 || data.issuedItems[0] is map))) &&
+        (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 10)) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 48)) &&
+        (!('issuedAt' in data) || (data.issuedAt is string && data.issuedAt.size() <= 64) || data.issuedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidSignatureChangeRequest(data, requestId) {
@@ -635,12 +730,28 @@ service cloud.firestore {
     //   - deliveryPlace: string (<= 240)
     //   - department: string (<= 120)
     //   - purpose: string (<= 1000)
-    //   - status: string (<= 40, enum of 7 PO/canvassing states)
+    //   - status: string (<= 40, enum of 9 PO/canvassing/delivery states)
     //   - itemOverrides: map (size <= 50)
     //   - extraItems: list (size <= 50, map entries)
     //   - preparedByName: string (<= 120)
     //   - preparedBySignature: string (<= 250000, '' or signature data URL)
     //   - preparedBySignedAt: string (<= 64)
+    //   - winnerUid: string (optional, <= 128, '' or isValidId)
+    //   - conformeName: string (optional, <= 120)
+    //   - conformeSignature: string (optional, <= 250000)
+    //   - conformeDate: string (optional, <= 64) or timestamp
+    //   - expectedDeliveryDate: string (optional, <= 64) or timestamp
+    //   - rrNo: string (optional, <= 60)
+    //   - receivedAt: string (optional, <= 64) or timestamp
+    //   - aocId: string (optional, <= 128)
+    //   - abstractNo: string (optional, <= 60)
+    //   - grandTotal: number (optional, >= 0)
+    //   - deliveryAddress: string (optional, <= 400)
+    //   - fundSource: string (optional, <= 120)
+    //   - supplierAddress: string (optional, <= 400)
+    //   - items: list (optional, size <= 100, map entries)
+    //   - signatories: map (optional, size <= 10)
+    //   - createdByUid: string (optional, isValidId)
     //   - createdAt: timestamp (immutable, == request.time on create)
     //   - updatedAt: timestamp (== request.time on create & update)
     function isValidPurchaseOrder(data, poId) {
@@ -657,7 +768,11 @@ service cloud.firestore {
           'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
           'status', 'itemOverrides', 'extraItems', 'preparedByName',
           'preparedBySignature', 'preparedBySignedAt', 'supplierEmail',
-          'receivingRemarks', 'createdAt', 'updatedAt'
+          'receivingRemarks', 'winnerUid', 'conformeName', 'conformeSignature',
+          'conformeDate', 'expectedDeliveryDate', 'rrNo', 'receivedAt',
+          'aocId', 'abstractNo', 'grandTotal', 'deliveryAddress', 'fundSource',
+          'supplierAddress', 'items', 'signatories', 'createdByUid',
+          'createdAt', 'updatedAt'
         ]) &&
         data.poId is string && data.poId == poId && isValidId(data.poId) &&
         data.numericId is number && data.numericId >= 1 &&
@@ -681,8 +796,11 @@ service cloud.firestore {
           'Canvassing Ready',
           'Ready for PO',
           'PO Issued',
+          'Pending Supplier Conforme',
+          'For Delivery',
           'Partially Delivered',
           'Delivered',
+          'Completed / Ready for Payment',
           'Completed'
         ] &&
         data.itemOverrides is map && data.itemOverrides.size() <= 50 &&
@@ -693,6 +811,22 @@ service cloud.firestore {
         data.preparedBySignedAt is string && data.preparedBySignedAt.size() <= 64 &&
         (!('supplierEmail' in data) || (data.supplierEmail is string && data.supplierEmail.size() <= 200)) &&
         (!('receivingRemarks' in data) || (data.receivingRemarks is string && data.receivingRemarks.size() <= 1000)) &&
+        (!('winnerUid' in data) || (data.winnerUid is string && data.winnerUid.size() <= 128 && (data.winnerUid == '' || isValidId(data.winnerUid)))) &&
+        (!('conformeName' in data) || (data.conformeName is string && data.conformeName.size() <= 120)) &&
+        (!('conformeSignature' in data) || (data.conformeSignature is string && data.conformeSignature.size() <= 250000)) &&
+        (!('conformeDate' in data) || (data.conformeDate is string && data.conformeDate.size() <= 64) || data.conformeDate is timestamp) &&
+        (!('expectedDeliveryDate' in data) || (data.expectedDeliveryDate is string && data.expectedDeliveryDate.size() <= 64) || data.expectedDeliveryDate is timestamp) &&
+        (!('rrNo' in data) || (data.rrNo is string && data.rrNo.size() <= 60)) &&
+        (!('receivedAt' in data) || (data.receivedAt is string && data.receivedAt.size() <= 64) || data.receivedAt is timestamp) &&
+        (!('aocId' in data) || (data.aocId is string && data.aocId.size() <= 128)) &&
+        (!('abstractNo' in data) || (data.abstractNo is string && data.abstractNo.size() <= 60)) &&
+        (!('grandTotal' in data) || (data.grandTotal is number && data.grandTotal >= 0)) &&
+        (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 400)) &&
+        (!('fundSource' in data) || (data.fundSource is string && data.fundSource.size() <= 120)) &&
+        (!('supplierAddress' in data) || (data.supplierAddress is string && data.supplierAddress.size() <= 400)) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
+        (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 10)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -866,6 +1000,270 @@ service cloud.firestore {
         data.savedAtLabel is string && data.savedAtLabel.size() <= 64 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 3 Blind-Bidding Validation Blueprints (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+
+    // Assumed Data Model — Collection: suppliers/{supplierId}
+    // Accredited external supplier records; linkedUids controls supplier portal read access.
+    function isValidSupplier(data, supplierId) {
+      return data.keys().hasAll(['linkedUids']) &&
+        data.keys().hasOnly([
+          'supplierId', 'id', 'name', 'companyName', 'tradeName', 'tin',
+          'email', 'phone', 'contactNo', 'contactPerson', 'address',
+          'category', 'categories', 'businessType', 'philgepsNo',
+          'accreditationStatus', 'status', 'linkedUids', 'linkedEmails',
+          'remarks', 'notes', 'createdByUid', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('supplierId' in data) || (data.supplierId is string && data.supplierId == supplierId && isValidId(data.supplierId))) &&
+        (!('id' in data) || (data.id is string && data.id.size() >= 1 && data.id.size() <= 128)) &&
+        (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 200)) &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 200)) &&
+        (!('tradeName' in data) || (data.tradeName is string && data.tradeName.size() <= 200)) &&
+        (!('tin' in data) || (data.tin is string && data.tin.size() <= 64)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 64)) &&
+        (!('contactNo' in data) || (data.contactNo is string && data.contactNo.size() <= 64)) &&
+        (!('contactPerson' in data) || (data.contactPerson is string && data.contactPerson.size() <= 120)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 400)) &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 120)) &&
+        (!('categories' in data) || (data.categories is list && data.categories.size() <= 20)) &&
+        (!('businessType' in data) || (data.businessType is string && data.businessType.size() <= 120)) &&
+        (!('philgepsNo' in data) || (data.philgepsNo is string && data.philgepsNo.size() <= 64)) &&
+        (!('accreditationStatus' in data) || (data.accreditationStatus is string && data.accreditationStatus in [
+          'Active', 'Pending', 'Accredited', 'Suspended', 'Blacklisted', 'Inactive',
+          'active', 'pending', 'accredited', 'suspended', 'blacklisted', 'inactive'
+        ])) &&
+        (!('status' in data) || (data.status is string && data.status in [
+          'Active', 'Pending', 'Accredited', 'Suspended', 'Blacklisted', 'Inactive',
+          'active', 'pending', 'accredited', 'suspended', 'blacklisted', 'inactive'
+        ])) &&
+        data.linkedUids is list && data.linkedUids.size() <= 20 &&
+        (!('linkedEmails' in data) || (data.linkedEmails is list && data.linkedEmails.size() <= 20)) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Assumed Data Model — Collection: rfqs/{rfqId}
+    // Request for Quotation documents; strictly isolated from Requestors during canvassing.
+    function isValidRfq(data, rfqId) {
+      return data.keys().hasAll(['status', 'invitedSupplierIds']) &&
+        data.keys().hasOnly([
+          'rfqId', 'rfqNo', 'reqId', 'reqNo', 'rfControlNo', 'title',
+          'department', 'purpose', 'description', 'items',
+          'invitedSupplierIds', 'invitedSuppliers', 'supplierStatuses',
+          'status', 'deadline', 'closingDate', 'openingDate',
+          'publishedAt', 'closedAt', 'awardedAt',
+          'awardedSupplierId', 'awardedSupplierName', 'awardedQuoteId',
+          'remarks', 'terms', 'deliveryPlace', 'fundSource',
+          'createdByUid', 'createdByName', 'updatedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('rfqId' in data) || (data.rfqId is string && data.rfqId == rfqId && isValidId(data.rfqId))) &&
+        (!('rfqNo' in data) || (data.rfqNo is string && data.rfqNo.size() <= 64)) &&
+        (!('reqId' in data) || (data.reqId is string && data.reqId.size() <= 128) || (data.reqId is number && data.reqId >= 0)) &&
+        (!('reqNo' in data) || (data.reqNo is string && data.reqNo.size() <= 40)) &&
+        (!('rfControlNo' in data) || (data.rfControlNo is string && data.rfControlNo.size() <= 40)) &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 240)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
+        (!('purpose' in data) || (data.purpose is string && data.purpose.size() <= 1000)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
+        data.invitedSupplierIds is list && data.invitedSupplierIds.size() <= 50 &&
+        (!('invitedSuppliers' in data) || (data.invitedSuppliers is list && data.invitedSuppliers.size() <= 50)) &&
+        (!('supplierStatuses' in data) || (data.supplierStatuses is map && data.supplierStatuses.size() <= 50)) &&
+        data.status is string && data.status in ['Draft', 'Open', 'Closed', 'Awarded', 'Open for Canvassing'] &&
+        (!('deadline' in data) || (data.deadline is string && data.deadline.size() <= 64) || data.deadline is timestamp) &&
+        (!('closingDate' in data) || (data.closingDate is string && data.closingDate.size() <= 64) || data.closingDate is timestamp) &&
+        (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 64) || data.openingDate is timestamp) &&
+        (!('publishedAt' in data) || (data.publishedAt is string && data.publishedAt.size() <= 64) || data.publishedAt is timestamp) &&
+        (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 64) || data.closedAt is timestamp) &&
+        (!('awardedAt' in data) || (data.awardedAt is string && data.awardedAt.size() <= 64) || data.awardedAt is timestamp) &&
+        (!('awardedSupplierId' in data) || (data.awardedSupplierId is string && data.awardedSupplierId.size() <= 128)) &&
+        (!('awardedSupplierName' in data) || (data.awardedSupplierName is string && data.awardedSupplierName.size() <= 200)) &&
+        (!('awardedQuoteId' in data) || (data.awardedQuoteId is string && data.awardedQuoteId.size() <= 128)) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
+        (!('terms' in data) || (data.terms is string && data.terms.size() <= 2000)) &&
+        (!('deliveryPlace' in data) || (data.deliveryPlace is string && data.deliveryPlace.size() <= 240)) &&
+        (!('fundSource' in data) || (data.fundSource is string && data.fundSource.size() <= 120)) &&
+        (!('createdByUid' in data) || (data.createdByUid is string && isValidId(data.createdByUid))) &&
+        (!('createdByName' in data) || (data.createdByName is string && data.createdByName.size() <= 120)) &&
+        (!('updatedByUid' in data) || (data.updatedByUid is string && isValidId(data.updatedByUid))) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Assumed Data Model — Collection: rfq_quotes/{quoteId}
+    // Blind-bidding supplier quotes; each supplier can only read/write their own quotes.
+    function isValidRfqQuote(data, quoteId) {
+      return data.keys().hasAll(['submittedByUid', 'status']) &&
+        data.keys().hasOnly([
+          'quoteId', 'rfqId', 'rfqNo', 'supplierId', 'supplierName', 'supplierEmail',
+          'submittedByUid', 'submittedByName', 'status', 'items', 'totalAmount',
+          'currency', 'validityDays', 'deliveryDays', 'paymentTerms', 'warranty',
+          'notes', 'remarks', 'attachments', 'revision', 'submittedAt',
+          'reviewedByUid', 'reviewedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('quoteId' in data) || (data.quoteId is string && data.quoteId == quoteId && isValidId(data.quoteId))) &&
+        (!('rfqId' in data) || (data.rfqId is string && isValidId(data.rfqId))) &&
+        (!('rfqNo' in data) || (data.rfqNo is string && data.rfqNo.size() <= 64)) &&
+        (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128)) &&
+        (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 200)) &&
+        (!('supplierEmail' in data) || (data.supplierEmail is string && data.supplierEmail.size() <= 200)) &&
+        data.submittedByUid is string && isValidId(data.submittedByUid) &&
+        (!('submittedByName' in data) || (data.submittedByName is string && data.submittedByName.size() <= 120)) &&
+        data.status is string && data.status in ['Draft', 'Submitted', 'Revised', 'Shortlisted', 'Awarded', 'Rejected', 'Disqualified', 'Withdrawn'] &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
+        (!('totalAmount' in data) || (data.totalAmount is number && data.totalAmount >= 0)) &&
+        (!('currency' in data) || (data.currency is string && data.currency.size() <= 16)) &&
+        (!('validityDays' in data) || (data.validityDays is number && data.validityDays >= 0 && data.validityDays <= 3650)) &&
+        (!('deliveryDays' in data) || (data.deliveryDays is number && data.deliveryDays >= 0 && data.deliveryDays <= 3650)) &&
+        (!('paymentTerms' in data) || (data.paymentTerms is string && data.paymentTerms.size() <= 200)) &&
+        (!('warranty' in data) || (data.warranty is string && data.warranty.size() <= 200)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 2000)) &&
+        (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20)) &&
+        (!('revision' in data) || (data.revision is number && data.revision >= 0)) &&
+        (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64) || data.submittedAt is timestamp) &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && isValidId(data.reviewedByUid))) &&
+        (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64) || data.reviewedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // Assumed Data Model — Collection: rfq_messages/{threadId}/messages/{msgId}
+    // Isolated 1-on-1 private chat between BAC procurement staff and a single supplier.
+    // threadId format: ${rfqId}_${supplierId}
+    function isValidRfqMessage(data, msgId) {
+      return data.keys().hasAll(['senderUid']) &&
+        data.keys().hasOnly([
+          'msgId', 'threadId', 'rfqId', 'supplierId', 'supplierUid',
+          'senderUid', 'senderName', 'senderRole', 'text', 'body', 'message',
+          'attachments', 'readBy', 'timestamp', 'createdAt'
+        ]) &&
+        (!('msgId' in data) || (data.msgId is string && data.msgId == msgId && isValidId(data.msgId))) &&
+        (!('threadId' in data) || (data.threadId is string && data.threadId.size() <= 128)) &&
+        (!('rfqId' in data) || (data.rfqId is string && data.rfqId.size() <= 128)) &&
+        (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128)) &&
+        (!('supplierUid' in data) || (data.supplierUid is string && isValidId(data.supplierUid))) &&
+        data.senderUid is string && isValidId(data.senderUid) &&
+        (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 120)) &&
+        (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 60)) &&
+        (!('text' in data) || (data.text is string && data.text.size() <= 4000)) &&
+        (!('body' in data) || (data.body is string && data.body.size() <= 4000)) &&
+        (!('message' in data) || (data.message is string && data.message.size() <= 4000)) &&
+        (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 10)) &&
+        (!('readBy' in data) || (data.readBy is list && data.readBy.size() <= 20)) &&
+        (!('timestamp' in data) || (data.timestamp is string && data.timestamp.size() <= 64) || data.timestamp is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 4 Abstract of Canvass (AOC) Validation Blueprint (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+
+    // Assumed Data Model — Collection: aocs/{aocId}
+    // Official Stage 4 Abstract of Canvass records (strictly internal; suppliers cannot read).
+    // Required fields: abstractNo (string 1..60), status (enum), createdByUid (isValidId, immutable)
+    function isValidAoc(data, aocId) {
+      return isValidId(aocId) &&
+        data.keys().hasAll(['abstractNo', 'status', 'createdByUid']) &&
+        data.keys().hasOnly([
+          'abstractNo', 'rfqId', 'prId', 'rfNo', 'canvassProposalNo',
+          'date', 'fundSource', 'venue', 'openingDate', 'status',
+          'suppliers', 'matrixItems', 'itemAwards', 'justificationNote',
+          'signatories', 'poGenerated', 'generatedPoNos',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.abstractNo is string && data.abstractNo.size() >= 1 && data.abstractNo.size() <= 60 &&
+        (!('rfqId' in data) || (data.rfqId is string && data.rfqId.size() <= 128)) &&
+        (!('prId' in data) || (data.prId is string && data.prId.size() <= 128) || (data.prId is number && data.prId >= 0)) &&
+        (!('rfNo' in data) || (data.rfNo is string && data.rfNo.size() <= 60)) &&
+        (!('canvassProposalNo' in data) || (data.canvassProposalNo is string && data.canvassProposalNo.size() <= 60)) &&
+        (!('date' in data) || (data.date is string && data.date.size() <= 64) || data.date is timestamp) &&
+        (!('fundSource' in data) || (data.fundSource is string && data.fundSource.size() <= 120)) &&
+        (!('venue' in data) || (data.venue is string && data.venue.size() <= 200)) &&
+        (!('openingDate' in data) || (data.openingDate is string && data.openingDate.size() <= 64) || data.openingDate is timestamp) &&
+        data.status is string && data.status in [
+          'Draft AOC',
+          'Pending BAC Concurrence',
+          'Pending GM Approval',
+          'AOC Approved / For PO'
+        ] &&
+        (!('suppliers' in data) || (data.suppliers is list && data.suppliers.size() <= 30 && (data.suppliers.size() == 0 || data.suppliers[0] is map))) &&
+        (!('matrixItems' in data) || (data.matrixItems is list && data.matrixItems.size() <= 100 && (data.matrixItems.size() == 0 || data.matrixItems[0] is map))) &&
+        (!('itemAwards' in data) || (
+          (data.itemAwards is list && data.itemAwards.size() <= 100 && (data.itemAwards.size() == 0 || data.itemAwards[0] is map)) ||
+          (data.itemAwards is map && data.itemAwards.size() <= 100)
+        )) &&
+        (!('justificationNote' in data) || (data.justificationNote is string && data.justificationNote.size() <= 2000)) &&
+        (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 5)) &&
+        (!('poGenerated' in data) || data.poGenerated is bool) &&
+        (!('generatedPoNos' in data) || (data.generatedPoNos is list && data.generatedPoNos.size() <= 30 && (data.generatedPoNos.size() == 0 || data.generatedPoNos[0] is string))) &&
+        data.createdByUid is string && isValidId(data.createdByUid) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 5 Receiving Reports Validation Blueprint (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+
+    // Assumed Data Model — Collection: receiving_reports/{rrId}
+    // Immutable Receiving & Inspection audit report created by Warehouse Section Head / Admin.
+    // Required fields: poNo (string 1..60), receivedByUid (isValidId, == request.auth.uid on create), status (enum)
+    function isValidReceivingReport(data, rrId) {
+      return data.keys().hasAll(['poNo', 'receivedByUid', 'status']) &&
+        data.keys().hasOnly([
+          'rrId', 'rrNo', 'poId', 'poNo', 'reqId', 'reqNo', 'rfControlNo',
+          'ownerUid', 'receivedByUid', 'receivedByName', 'receivedByRole',
+          'receivedBySignature', 'supplier', 'supplierName', 'supplierId',
+          'supplierEmail', 'department', 'deliveryPlace', 'drNo', 'drDate',
+          'drUrl', 'invoiceNo', 'date', 'items', 'attachments', 'signatories',
+          'remarks', 'inspectionNotes', 'status', 'receivedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        (!('rrId' in data) || (data.rrId is string && data.rrId == rrId && isValidId(data.rrId))) &&
+        (!('rrNo' in data) || (data.rrNo is string && data.rrNo.size() >= 1 && data.rrNo.size() <= 60)) &&
+        (!('poId' in data) || (data.poId is string && data.poId.size() <= 128)) &&
+        data.poNo is string && data.poNo.size() >= 1 && data.poNo.size() <= 60 &&
+        (!('reqId' in data) || (data.reqId is string && data.reqId.size() <= 128) || (data.reqId is number && data.reqId >= 0)) &&
+        (!('reqNo' in data) || (data.reqNo is string && data.reqNo.size() <= 40)) &&
+        (!('rfControlNo' in data) || (data.rfControlNo is string && data.rfControlNo.size() <= 40)) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && isValidId(data.ownerUid))) &&
+        data.receivedByUid is string && isValidId(data.receivedByUid) &&
+        (!('receivedByName' in data) || (data.receivedByName is string && data.receivedByName.size() <= 120)) &&
+        (!('receivedByRole' in data) || (data.receivedByRole is string && data.receivedByRole.size() <= 60)) &&
+        (!('receivedBySignature' in data) || (data.receivedBySignature is string && data.receivedBySignature.size() <= 250000)) &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 200)) &&
+        (!('supplierName' in data) || (data.supplierName is string && data.supplierName.size() <= 200)) &&
+        (!('supplierId' in data) || (data.supplierId is string && data.supplierId.size() <= 128)) &&
+        (!('supplierEmail' in data) || (data.supplierEmail is string && data.supplierEmail.size() <= 200)) &&
+        (!('department' in data) || (data.department is string && data.department.size() <= 120)) &&
+        (!('deliveryPlace' in data) || (data.deliveryPlace is string && data.deliveryPlace.size() <= 240)) &&
+        (!('drNo' in data) || (data.drNo is string && data.drNo.size() <= 60)) &&
+        (!('drDate' in data) || (data.drDate is string && data.drDate.size() <= 64) || data.drDate is timestamp) &&
+        (!('drUrl' in data) || (data.drUrl is string && data.drUrl.size() <= 1000 && (data.drUrl == '' || data.drUrl.matches('^https?://.*')))) &&
+        (!('invoiceNo' in data) || (data.invoiceNo is string && data.invoiceNo.size() <= 60)) &&
+        (!('date' in data) || (data.date is string && data.date.size() <= 64)) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 100 && (data.items.size() == 0 || data.items[0] is map))) &&
+        (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20)) &&
+        (!('signatories' in data) || (data.signatories is map && data.signatories.size() <= 10)) &&
+        (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 1000)) &&
+        (!('inspectionNotes' in data) || (data.inspectionNotes is string && data.inspectionNotes.size() <= 1000)) &&
+        data.status is string && data.status in [
+          'Partially Delivered',
+          'Completed / Ready for Payment',
+          'Completed'
+        ] &&
+        (!('receivedAt' in data) || (data.receivedAt is string && data.receivedAt.size() <= 64) || data.receivedAt is timestamp) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     // -------------------------------------------------------------------------
@@ -1140,7 +1538,10 @@ service cloud.firestore {
       );
       allow list: if isAdmin() ||
         (isApproverStaff() && resource.data.status in [
-          'Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed'
+          'Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed',
+          'Pending Dept Head', 'Pending Stock Check', 'Completed - Issued from Stock',
+          'Pending Funds Check', 'Pending Pre-Audit', 'Pending GM Approval',
+          'For BAC Canvassing', 'Returned / Rejected'
         ]) ||
         (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
       allow create: if isVerifiedUser() && isValidId(reqId) &&
@@ -1171,17 +1572,19 @@ service cloud.firestore {
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'requestor', 'department', 'purpose', 'items', 'signatories',
-              'approvalHistory', 'currentStage', 'status', 'updatedAt'
+              'approvalHistory', 'currentStage', 'status',
+              'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris',
+              'updatedAt'
             ])
           ) ||
           (
             // Terminal State Lock: Completed & Cancelled cannot be modified by non-admins
-            !(existing().status in ['Completed', 'Cancelled']) &&
+            !(existing().status in ['Completed', 'Completed - Issued from Stock', 'Cancelled']) &&
             (
               // Action: Owner Revise & Resubmit Returned/Disapproved Requisition
               (
                 existing().ownerUid == request.auth.uid &&
-                existing().status in ['Returned', 'Disapproved'] &&
+                existing().status in ['Returned', 'Disapproved', 'Returned / Rejected'] &&
                 isAllowedInitialStageForCreator(incoming().currentStage, incoming().status) &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'requestor', 'department', 'purpose', 'items', 'signatories',
@@ -1191,7 +1594,11 @@ service cloud.firestore {
               // Action: Owner Cancel Own Requisition
               (
                 existing().ownerUid == request.auth.uid &&
-                existing().status in ['Pending Approval', 'Returned', 'Disapproved'] &&
+                existing().status in [
+                  'Pending Approval', 'Pending Dept Head', 'Pending Stock Check',
+                  'Pending Funds Check', 'Pending Pre-Audit', 'Pending GM Approval',
+                  'Returned', 'Disapproved', 'Returned / Rejected'
+                ] &&
                 incoming().status == 'Cancelled' &&
                 incoming().currentStage == 'Cancelled' &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
@@ -1202,22 +1609,46 @@ service cloud.firestore {
               (
                 isApproverStaff() &&
                 existing().ownerUid != request.auth.uid &&
-                existing().status == 'Pending Approval' &&
+                existing().status in [
+                  'Pending Approval', 'Pending Dept Head', 'Pending Stock Check',
+                  'Pending Funds Check', 'Pending Pre-Audit', 'Pending GM Approval'
+                ] &&
                 matchesApproverRoleKey(existing().currentStage) &&
                 (incoming().currentStage != existing().currentStage || incoming().status != existing().status) &&
-                incoming().status in ['Pending Approval', 'Approved', 'Returned', 'Disapproved'] &&
+                incoming().status in [
+                  'Pending Approval', 'Pending Dept Head', 'Pending Stock Check',
+                  'Pending Funds Check', 'Pending Pre-Audit', 'Pending GM Approval',
+                  'Approved', 'For BAC Canvassing', 'Completed - Issued from Stock',
+                  'Returned', 'Disapproved', 'Returned / Rejected'
+                ] &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny([
+                    'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris'
+                  ]) ||
+                  matchesApproverRoleKey('Warehouse Section Head')
+                ) &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'items', 'signatories', 'approvalHistory', 'currentStage', 'status', 'updatedAt'
+                  'items', 'signatories', 'approvalHistory', 'currentStage', 'status',
+                  'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris',
+                  'updatedAt'
                 ])
               ) ||
               // Action: BAC / Warehouse Post-Approval Fulfillment Stage Update (No Self-Completion)
               (
                 (matchesApproverRoleKey('BAC Secretary') || matchesApproverRoleKey('Warehouse Section Head')) &&
                 existing().ownerUid != request.auth.uid &&
-                existing().status == 'Approved' &&
-                incoming().status in ['Approved', 'Completed'] &&
+                existing().status in ['Approved', 'For BAC Canvassing'] &&
+                incoming().status in ['Approved', 'For BAC Canvassing', 'Completed', 'Completed - Issued from Stock'] &&
+                (
+                  !incoming().diff(existing()).affectedKeys().hasAny([
+                    'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris'
+                  ]) ||
+                  matchesApproverRoleKey('Warehouse Section Head')
+                ) &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
-                  'currentStage', 'status', 'updatedAt'
+                  'currentStage', 'status',
+                  'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris',
+                  'updatedAt'
                 ])
               )
             )
@@ -1225,6 +1656,7 @@ service cloud.firestore {
         );
       allow delete: if isVerifiedUser() && isValidId(reqId) && (
         isAdmin() ||
+        isApproverStaff() ||
         (isActiveStaff() && existing().ownerUid == request.auth.uid)
       );
     }
@@ -1393,6 +1825,12 @@ service cloud.firestore {
         (isActiveStaff() && (
           existing().ownerUid == request.auth.uid ||
           existing().reqOwnerUid == request.auth.uid
+        )) ||
+        (isSupplierUser() && (
+          existing().get('winnerUid', '') == request.auth.uid ||
+          (request.auth.token.email is string &&
+           existing().get('supplierEmail', '') != '' &&
+           existing().get('supplierEmail', '').lower() == request.auth.token.email.lower())
         ))
       );
       allow list: if isAdmin() ||
@@ -1401,13 +1839,22 @@ service cloud.firestore {
           'Canvassing Ready',
           'Ready for PO',
           'PO Issued',
+          'Pending Supplier Conforme',
+          'For Delivery',
           'Partially Delivered',
           'Delivered',
+          'Completed / Ready for Payment',
           'Completed'
         ]) ||
         (isActiveStaff() && (
           resource.data.ownerUid == request.auth.uid ||
           resource.data.reqOwnerUid == request.auth.uid
+        )) ||
+        (isSupplierUser() && (
+          resource.data.winnerUid == request.auth.uid ||
+          (request.auth.token.email is string &&
+           resource.data.supplierEmail is string &&
+           resource.data.supplierEmail.lower() == request.auth.token.email.lower())
         ));
       allow create: if isVerifiedUser() && isValidId(poId) &&
         isValidPurchaseOrder(incoming(), poId) &&
@@ -1431,6 +1878,7 @@ service cloud.firestore {
         incoming().reqNo == existing().reqNo &&
         incoming().reqId == existing().reqId &&
         incoming().ownerUid == existing().ownerUid &&
+        (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
@@ -1448,17 +1896,37 @@ service cloud.firestore {
               'sourceOfFund', 'conforme', 'deliveryPlace', 'department', 'purpose',
               'status', 'itemOverrides', 'extraItems', 'preparedByName',
               'preparedBySignature', 'preparedBySignedAt', 'supplierEmail',
-              'receivingRemarks', 'reqOwnerUid', 'updatedAt'
+              'receivingRemarks', 'reqOwnerUid', 'winnerUid', 'conformeName',
+              'conformeSignature', 'conformeDate', 'expectedDeliveryDate',
+              'rrNo', 'receivedAt', 'aocId', 'abstractNo', 'grandTotal',
+              'deliveryAddress', 'fundSource', 'supplierAddress', 'items',
+              'signatories', 'updatedAt'
             ])
           ) ||
           (
-            // Action: Warehouse Receiving Delivery Status & Remarks Update (No Self-Receiving)
+            // Action: Supplier Conforme acknowledgement moving PO Issued / Pending Supplier Conforme -> For Delivery
+            isSupplierUser() &&
+            (
+              existing().get('winnerUid', '') == request.auth.uid ||
+              (request.auth.token.email is string &&
+               existing().get('supplierEmail', '') != '' &&
+               existing().get('supplierEmail', '').lower() == request.auth.token.email.lower())
+            ) &&
+            existing().status in ['PO Issued', 'Pending Supplier Conforme'] &&
+            incoming().status == 'For Delivery' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'conforme', 'conformeName', 'conformeSignature', 'conformeDate',
+              'expectedDeliveryDate', 'status', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Warehouse Receiving Delivery Status, RR No & Remarks Update (No Self-Receiving)
             matchesApproverRoleKey('Warehouse Section Head') &&
             existing().reqOwnerUid != request.auth.uid &&
-            existing().status in ['PO Issued', 'Partially Delivered'] &&
-            incoming().status in ['Partially Delivered', 'Delivered', 'Completed'] &&
+            existing().status in ['PO Issued', 'For Delivery', 'Partially Delivered'] &&
+            incoming().status in ['Partially Delivered', 'Delivered', 'Completed / Ready for Payment', 'Completed'] &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'receivingRemarks', 'updatedAt'
+              'status', 'receivingRemarks', 'rrNo', 'receivedAt', 'updatedAt'
             ])
           )
         );
@@ -1636,6 +2104,225 @@ service cloud.firestore {
         isAdmin() ||
         (isActiveStaff() && existing().ownerUid == request.auth.uid)
       );
+    }
+
+    // 13. System Signatories Configuration (Stage 2)
+    match /config/signatories {
+      allow get: if isActiveStaff();
+      allow list: if false;
+      allow create, update: if isVerifiedUser() && isAdmin() &&
+        isValidSignatoriesConfig(incoming()) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if false;
+    }
+
+    // 14. Digital Requisition and Issue Slips — Branch A (In Stock / Partial)
+    match /ris_slips/{risId} {
+      allow get: if isValidId(risId) && (
+        isAdmin() ||
+        isApproverStaff() ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid)
+      );
+      allow list: if isAdmin() ||
+        isApproverStaff() ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isVerifiedUser() && isValidId(risId) &&
+        isActiveStaff() &&
+        (isAdmin() || matchesApproverRoleKey('Warehouse Section Head')) &&
+        isValidRisSlip(incoming(), risId) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(risId) &&
+        isAdmin() &&
+        isValidRisSlip(incoming(), risId) &&
+        incoming().ownerUid == existing().ownerUid &&
+        (!('risId' in existing()) || incoming().risId == existing().risId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(risId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 3 Blind-Bidding Collections
+    // -------------------------------------------------------------------------
+
+    // 15. Accredited Suppliers Registry
+    match /suppliers/{supplierId} {
+      allow get: if isVerifiedUser() && isValidId(supplierId) && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && request.auth.uid in resource.data.linkedUids)
+      );
+      allow list: if isVerifiedUser() && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && request.auth.uid in resource.data.linkedUids)
+      );
+      allow create: if isVerifiedUser() && isValidId(supplierId) &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        isValidSupplier(incoming(), supplierId) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(supplierId) &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        isValidSupplier(incoming(), supplierId) &&
+        (!('supplierId' in existing()) || incoming().supplierId == existing().supplierId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(supplierId) && isAdmin();
+    }
+
+    // 16. Requests for Quotation (RFQs) — Blind Bidding
+    // Requestors MUST NOT read live supplier quotes or chats during Open for Canvassing.
+    match /rfqs/{rfqId} {
+      allow get: if isVerifiedUser() && isValidId(rfqId) && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && request.auth.uid in resource.data.invitedSupplierIds)
+      );
+      allow list: if isVerifiedUser() && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && request.auth.uid in resource.data.invitedSupplierIds)
+      );
+      allow create: if isVerifiedUser() && isValidId(rfqId) &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        isValidRfq(incoming(), rfqId) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(rfqId) &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        isValidRfq(incoming(), rfqId) &&
+        (!('rfqId' in existing()) || incoming().rfqId == existing().rfqId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('createdByUid' in existing()) || incoming().createdByUid == existing().createdByUid) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(rfqId) && isAdmin();
+    }
+
+    // 17. Supplier Blind-Bid Quotes
+    match /rfq_quotes/{quoteId} {
+      allow get: if isVerifiedUser() && isValidId(quoteId) && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow list: if isVerifiedUser() && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && resource.data.submittedByUid == request.auth.uid)
+      );
+      allow create: if isVerifiedUser() && isValidId(quoteId) &&
+        isSupplierUser() &&
+        isValidRfqQuote(incoming(), quoteId) &&
+        incoming().submittedByUid == request.auth.uid &&
+        incoming().status in ['Draft', 'Submitted', 'Revised'] &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(quoteId) &&
+        isValidRfqQuote(incoming(), quoteId) &&
+        incoming().submittedByUid == existing().submittedByUid &&
+        (!('quoteId' in existing()) || incoming().quoteId == existing().quoteId) &&
+        (!('rfqId' in existing()) || incoming().rfqId == existing().rfqId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time) &&
+        (
+          isBacProcurementReader() ||
+          (
+            isSupplierUser() &&
+            existing().submittedByUid == request.auth.uid &&
+            incoming().submittedByUid == request.auth.uid &&
+            incoming().status in ['Draft', 'Submitted', 'Revised']
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(quoteId) && isAdmin();
+    }
+
+    // 18. Isolated 1-on-1 RFQ Chat Messages (threadId = ${rfqId}_${supplierId})
+    match /rfq_messages/{threadId}/messages/{msgId} {
+      allow get: if isVerifiedUser() && isValidId(threadId) && isValidId(msgId) && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && (
+          resource.data.supplierUid == request.auth.uid ||
+          resource.data.senderUid == request.auth.uid
+        ))
+      );
+      allow list: if isVerifiedUser() && isValidId(threadId) && (
+        isBacProcurementReader() ||
+        (isSupplierUser() && (
+          resource.data.supplierUid == request.auth.uid ||
+          resource.data.senderUid == request.auth.uid
+        ))
+      );
+      allow create: if isVerifiedUser() && isValidId(threadId) && isValidId(msgId) &&
+        isValidRfqMessage(incoming(), msgId) &&
+        incoming().senderUid == request.auth.uid &&
+        (
+          isBacProcurementReader() ||
+          (isSupplierUser() && incoming().supplierUid == request.auth.uid)
+        ) &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time);
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(threadId) && isValidId(msgId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 4 Abstract of Canvass (AOC) Collection
+    // -------------------------------------------------------------------------
+
+    // 19. Abstract of Canvass (Strictly internal; suppliers MUST NOT read AOCs)
+    match /aocs/{aocId} {
+      allow get: if isVerifiedUser() && isValidId(aocId) && (
+        isAdmin() || isApproverStaff() || isBacProcurementReader()
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() || isApproverStaff() || isBacProcurementReader()
+      );
+      allow create: if isVerifiedUser() && isValidId(aocId) &&
+        isActiveStaff() &&
+        (isAdmin() || matchesApproverRoleKey('BAC Secretary')) &&
+        isValidAoc(incoming(), aocId) &&
+        incoming().createdByUid == request.auth.uid &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(aocId) &&
+        isActiveStaff() &&
+        (isAdmin() || isBacProcurementReader() || matchesApproverRoleKey('General Manager')) &&
+        isValidAoc(incoming(), aocId) &&
+        incoming().createdByUid == existing().createdByUid &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(aocId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 5 Receiving Reports Collection
+    // -------------------------------------------------------------------------
+
+    // 20. Receiving & Inspection Reports (Immutable Audit Trail for Non-Admins)
+    match /receiving_reports/{rrId} {
+      allow get: if isVerifiedUser() && isValidId(rrId) && (
+        isAdmin() ||
+        isApproverStaff() ||
+        isBacProcurementReader() ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid)
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        isApproverStaff() ||
+        isBacProcurementReader() ||
+        (isActiveStaff() && resource.data.ownerUid == request.auth.uid)
+      );
+      allow create: if isVerifiedUser() && isValidId(rrId) &&
+        isActiveStaff() &&
+        (isAdmin() || matchesApproverRoleKey('Warehouse Section Head')) &&
+        isValidReceivingReport(incoming(), rrId) &&
+        incoming().receivedByUid == request.auth.uid &&
+        (!('createdAt' in incoming()) || incoming().createdAt == request.time) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isVerifiedUser() && isValidId(rrId) &&
+        isAdmin() &&
+        isValidReceivingReport(incoming(), rrId) &&
+        incoming().receivedByUid == existing().receivedByUid &&
+        (!('rrId' in existing()) || incoming().rrId == existing().rrId) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isVerifiedUser() && isValidId(rrId) && isAdmin();
     }
   }
 }

@@ -682,6 +682,34 @@
     const trigger = e.target.closest('[data-view]');
     if (!trigger) return;
     const viewKey = trigger.dataset.view;
+    if (viewKey === 'approver-returned') {
+      if (approverHistoryFilter) approverHistoryFilter.value = 'returned';
+      switchView('approver-history');
+      const histCard = document.getElementById('viewApproverHistory');
+      if (histCard) {
+        histCard.dataset.cardTone = 'returned';
+        const h2 = histCard.querySelector('.panel-head h2');
+        const hint = histCard.querySelector('.panel-head .panel-hint');
+        if (h2) h2.textContent = 'Returned to You';
+        if (hint) hint.textContent = 'Requests returned or disapproved requiring follow-up or revision';
+      }
+      document.querySelectorAll('.req-top-tab[data-view]').forEach((tab) => {
+        tab.classList.toggle('active', tab.dataset.view === 'approver-returned');
+      });
+      renderAllHistoryViews();
+      return;
+    }
+    if (viewKey === 'approver-history') {
+      if (approverHistoryFilter) approverHistoryFilter.value = 'all';
+      const histCard = document.getElementById('viewApproverHistory');
+      if (histCard) {
+        histCard.dataset.cardTone = 'approver-history';
+        const h2 = histCard.querySelector('.panel-head h2');
+        const hint = histCard.querySelector('.panel-head .panel-hint');
+        if (h2) h2.textContent = 'Approver History';
+        if (hint) hint.textContent = 'Complete approval activity, signed records, and returned items';
+      }
+    }
     if (viewSections[viewKey]) {
       switchView(viewKey);
     }
@@ -698,9 +726,21 @@
     return isOwnSubmission(req);
   }
 
+  function isPendingQueueStatus(st) {
+    const s = String(st || '').trim().toLowerCase();
+    return (
+      s === 'pending approval' ||
+      s === 'pending dept head' ||
+      s === 'pending stock check' ||
+      s === 'pending funds check' ||
+      s === 'pending pre-audit' ||
+      s === 'pending gm approval'
+    );
+  }
+
   function getStageStats(requisitions) {
     const awaiting = requisitions.filter(
-      (r) => matchesRoleAlias(r.current_stage, ROLE) && r.status === 'Pending Approval'
+      (r) => matchesRoleAlias(r.current_stage, ROLE) && isPendingQueueStatus(r.status)
     );
     const awaitingActionable = awaiting.filter((r) => !isSelfApprovalRestricted(r));
 
@@ -843,6 +883,14 @@
     if (menuAwaitingCount) menuAwaitingCount.textContent = awaitingActionable.length;
     if (pendingQueueCount) pendingQueueCount.textContent = awaitingActionable.length;
     if (menuApproverHistoryCount) menuApproverHistoryCount.textContent = approverHistoryEntries.length;
+    const menuReturnedToYouCount = document.getElementById('menuReturnedToYouCount');
+    if (menuReturnedToYouCount) {
+      const returnedToYouCount = approverHistoryEntries.filter(
+        ({ req, latestRoleEntry }) =>
+          latestRoleEntry?.action === 'Disapproved & Returned' || classifyReqStatus(req?.status) === 'returned'
+      ).length;
+      menuReturnedToYouCount.textContent = returnedToYouCount;
+    }
 
     if (menuMyPendingCount) {
       menuMyPendingCount.textContent = ownList.filter(
@@ -1433,7 +1481,7 @@
     selectedReqId = req.id;
     if (decisionComment) decisionComment.value = '';
 
-    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && isPendingQueueStatus(req.status);
     const selfBlocked = updateSelfApprovalUiState(req, stageMatches);
     const canAct = stageMatches && !selfBlocked;
 
@@ -1464,7 +1512,7 @@
       return;
     }
 
-    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && req.status === 'Pending Approval';
+    const stageMatches = matchesRoleAlias(req.current_stage, ROLE) && isPendingQueueStatus(req.status);
     const selfBlocked = updateSelfApprovalUiState(req, stageMatches);
     const canAct = stageMatches && !selfBlocked;
     const hasActiveWarehouseDraft =
@@ -2233,6 +2281,8 @@
     onViewInfo,
     onDelete = null,
     deleteLabel = 'Disapprove / Return',
+    onDeletePermanent = null,
+    deletePermanentLabel = 'Delete Record',
     onSelectAll,
     onSelectOthers,
   }) {
@@ -2255,7 +2305,7 @@
     const approveAllTileHtml =
       typeof onApproveAll === 'function'
         ? `
-        <button type="button" data-hold-act="approve-all" class="lh-hold-action-tile tone-approve${typeof onApprove === 'function' ? '' : ' lh-hold-tile-span-2'}" aria-label="${escapeHtml(approveAllLabel)}" title="${escapeHtml(approveAllLabel)}">
+        <button type="button" data-hold-act="approve-all" class="lh-hold-action-tile tone-approve" aria-label="${escapeHtml(approveAllLabel)}" title="${escapeHtml(approveAllLabel)}">
           <span class="lh-hold-icon-circle">
             ${SELECT_ALL_ICON_SVG}
           </span>
@@ -2268,9 +2318,20 @@
         ? `
         <button type="button" data-hold-act="delete" class="lh-hold-action-tile tone-danger" aria-label="${escapeHtml(deleteLabel)}" title="${escapeHtml(deleteLabel)}">
           <span class="lh-hold-icon-circle">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
           </span>
           <span class="lh-hold-tile-label">${escapeHtml(deleteLabel)}</span>
+        </button>`
+        : '';
+
+    const deletePermTileHtml =
+      typeof onDeletePermanent === 'function'
+        ? `
+        <button type="button" data-hold-act="delete-permanent" class="lh-hold-action-tile tone-danger" aria-label="${escapeHtml(deletePermanentLabel)}" title="${escapeHtml(deletePermanentLabel)}">
+          <span class="lh-hold-icon-circle">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+          </span>
+          <span class="lh-hold-tile-label">${escapeHtml(deletePermanentLabel)}</span>
         </button>`
         : '';
 
@@ -2293,13 +2354,14 @@
       <div class="lh-hold-actions-row">
         ${approveTileHtml}
         ${approveAllTileHtml}
-        <button type="button" data-hold-act="view" class="lh-hold-action-tile tone-primary${typeof onDelete === 'function' ? '' : ' lh-hold-tile-span-2'}" aria-label="View Info" title="View Info">
+        <button type="button" data-hold-act="view" class="lh-hold-action-tile tone-primary" aria-label="View Info" title="View Info">
           <span class="lh-hold-icon-circle">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
           </span>
           <span class="lh-hold-tile-label">View Info</span>
         </button>
         ${deleteTileHtml}
+        ${deletePermTileHtml}
         <button type="button" data-hold-act="select-all" class="lh-hold-action-tile tone-select" aria-label="Select All" title="Select All">
           <span class="lh-hold-icon-circle">${SELECT_ALL_ICON_SVG}</span>
           <span class="lh-hold-tile-label">Select All</span>
@@ -2331,6 +2393,10 @@
     card.querySelector('[data-hold-act="delete"]')?.addEventListener('click', () => {
       closeModal();
       onDelete?.();
+    });
+    card.querySelector('[data-hold-act="delete-permanent"]')?.addEventListener('click', () => {
+      closeModal();
+      onDeletePermanent?.();
     });
     card.querySelector('[data-hold-act="select-all"]')?.addEventListener('click', () => {
       closeModal();
@@ -2373,6 +2439,32 @@
       onViewInfo: () => inspectRequisition(req.id, true),
       onDelete: selfBlocked ? null : () => openBatchDisapproveModal([Number(req.id)]),
       deleteLabel: 'Disapprove / Return',
+      onDeletePermanent: () => {
+        const label = req.rf_control_no || `REQ-${req.id}`;
+        const ok = window.confirm(
+          `Permanently delete ${label} and its entire approval history from Firebase Firestore? This cannot be undone.`
+        );
+        if (!ok) return;
+        Promise.resolve(Store.deleteRequisitionPermanentlyAsync?.(req))
+          .then(() => {
+            selectedQueueIds.delete(String(req.id));
+            renderTables();
+            renderAllHistoryViews();
+            window.LeyecoUserPopover?.notifyBanner?.(
+              `Deleted ${label} and its complete history from Firebase Firestore.`,
+              false,
+              { title: 'Requisition Deleted', type: 'warning', ref: label }
+            );
+          })
+          .catch((err) => {
+            showBanner(
+              approverBanner,
+              err?.message || `Unable to delete ${label} from Firebase Firestore.`,
+              true
+            );
+          });
+      },
+      deletePermanentLabel: 'Delete Permanently',
       onSelectAll: () => {
         queueSelectMode = true;
         selectedQueueIds.clear();
@@ -2993,6 +3085,10 @@
     try {
       const approveFn = Store.approveAndSignRequisitionAsync || Store.approveAndSignRequisition;
 
+      const selectedWhBranch = IS_WAREHOUSE_CHECK
+        ? document.querySelector('input[name="whStockBranch"]:checked')?.value || 'out_of_stock'
+        : '';
+
       if (!isBatch) {
         const singleId = targetIds[0];
         const updated = await approveFn({
@@ -3001,6 +3097,7 @@
           signatureDataUrl: sigDataUrl,
           remarks: returnToQueue ? '' : decisionComment?.value || '',
           updatedItems: returnToQueue ? undefined : draftWarehouseItems,
+          warehouseBranch: selectedWhBranch || undefined,
         });
         if (!updated) {
           closeLiveSignModal();

@@ -111,6 +111,46 @@
     'BAC Canvassing',
   ];
 
+  // Stage 2: Exact canonical status mapping per sequential stage transition
+  const STAGE_STATUS_MAP = {
+    'Department Head': 'Pending Dept Head',
+    'Warehouse Section Head': 'Pending Stock Check',
+    'Budget Officer': 'Pending Funds Check',
+    Auditor: 'Pending Pre-Audit',
+    'General Manager': 'Pending GM Approval',
+    'BAC Canvassing': 'For BAC Canvassing',
+    'Completed - Issued from Stock': 'Completed - Issued from Stock',
+  };
+
+  // Stage 2: Default signatories (loaded from Firestore config/signatories when customized in Admin)
+  const DEFAULT_STAGE_SIGNATORIES = {
+    'Budget Officer': {
+      fullName: 'Abraham Mendiola Abarca, Jr.',
+      roleLabel: 'Accounting Div. Supervisor/Budget Officer',
+    },
+    Auditor: {
+      fullName: 'Renee Aguirre Ong, CPA',
+      roleLabel: 'Internal Audit Dept. Manager',
+    },
+    'General Manager': {
+      fullName: 'Dr. Allan Lamparaz Laniba, OFS',
+      roleLabel: 'General Manager',
+    },
+  };
+
+  function generateRisControlNo() {
+    const year = new Date().getFullYear();
+    const rand = String(Math.floor(1000 + Math.random() * 9000));
+    return `RIS-${year}-${rand}`;
+  }
+
+  function isValidStageTransition(currentStage, roleKey) {
+    const canonicalRole = normalizeApproverRoleKey(roleKey);
+    const canonicalStage = normalizeApproverRoleKey(currentStage);
+    if (!canonicalRole || !canonicalStage) return false;
+    return canonicalRole === canonicalStage;
+  }
+
   const ROLE_TO_SLOT = {
     Requestor: 'requested_by',
     'Department Head': 'recommending_approval',
@@ -306,9 +346,6 @@
         'auditor',
         'internal auditor',
         'general manager',
-        'canvasing',
-        'canvassing',
-        'canvasser',
         'bac member',
         'bac member 2',
         'bac vice-chairperson',
@@ -1147,8 +1184,8 @@
     const normalizeRoleAlias = (val) => {
       const r = String(val || '').trim().toLowerCase();
       if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
-      if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') {
-        return 'canvasing';
+      if (r === 'bac secretary' || r === 'bac_secretary') {
+        return 'bac_secretary';
       }
       if (r === 'requester' || r === 'requestor') return 'requestor';
       return r;
@@ -1699,7 +1736,7 @@
 
     const dismissRoles = lowerForm.includes('abstract') || lowerForm.includes('bid')
       ? ['BAC Abstract', 'BAC Member', 'BAC Chair', 'BAC Chairman', 'BAC']
-      : ['BAC Canvassing', 'Canvasing', 'Canvassing', 'Canvasser', 'BAC'];
+      : ['BAC Secretary', 'bac_secretary', 'BAC'];
     const dismissTerms = lowerForm.includes('abstract') || lowerForm.includes('bid')
       ? ['new requisition', 'resubmitted', 'approved by gm', 'ready for bac', 'signed (', 'aoc submitted']
       : ['approved by gm', 'ready for bac', 'new requisition', 'resubmitted', 'signed ('];
@@ -1901,8 +1938,21 @@
     );
   }
 
-  function buildApprovedRequisition(originalReq, { roleKey, signatureDataUrl, remarks, updatedItems }) {
+  function isPendingActionableStatus(status) {
+    const s = String(status || '').trim().toLowerCase();
+    return (
+      s === 'pending approval' ||
+      s === 'pending dept head' ||
+      s === 'pending stock check' ||
+      s === 'pending funds check' ||
+      s === 'pending pre-audit' ||
+      s === 'pending gm approval'
+    );
+  }
+
+  function buildApprovedRequisition(originalReq, { roleKey, signatureDataUrl, remarks, updatedItems, warehouseBranch }) {
     const req = JSON.parse(JSON.stringify(originalReq));
+    if (warehouseBranch) req._warehouseBranch = warehouseBranch;
     const canonicalRole = normalizeApproverRoleKey(roleKey);
     const profile = getProfile(canonicalRole);
     const actorName = resolveApproverActorName(canonicalRole, profile);
@@ -2020,20 +2070,51 @@
     const combinedRemark = [baseRemark, warehouseReevalNote, skipNote].filter(Boolean).join(' — ');
 
     const historyEntry = {
+      actorUid: String(resolveSessionUserObj()?.uid || global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || ''),
       approverName: actorName,
       role: canonicalRole,
       slotKey,
       action: isFinal ? 'Final Approved' : 'Approved',
       remarks: combinedRemark,
       timestamp: nowText,
+      signatureRef: slotKey ? `${req.rf_control_no || req.id}/${slotKey}` : '',
       signatureDataUrl,
     };
     req.approval_history = Array.isArray(req.approval_history) ? req.approval_history : [];
     req.approval_history.push(historyEntry);
 
+    const whBranch = String(req._warehouseBranch || '').trim().toLowerCase();
+    delete req._warehouseBranch;
+    if (canonicalRole === 'Warehouse Section Head' && whBranch === 'in_stock_full') {
+      const risNo = req.ris_no || generateRisControlNo();
+      req.ris_no = risNo;
+      req.risNo = risNo;
+      req.stock_result = 'in_stock';
+      req.stock_branch = 'Branch A (In Stock)';
+      req.issued_from_stock = true;
+      req.current_stage = 'Completed - Issued from Stock';
+      req.status = 'Completed - Issued from Stock';
+      historyEntry.action = `RIS Issued (${risNo}) — Completed from Stock`;
+      return { req, canonicalRole, actorName, roleAliases, isFinal: true, nextStage: req.current_stage, slotKey, historyEntry };
+    }
+    if (canonicalRole === 'Warehouse Section Head' && whBranch === 'in_stock_partial') {
+      const risNo = req.ris_no || generateRisControlNo();
+      req.ris_no = risNo;
+      req.risNo = risNo;
+      req.stock_result = 'partial';
+      req.stock_branch = 'Branch A (Partial RIS)';
+      req.partial_ris = true;
+      historyEntry.action = `Partial RIS Issued (${risNo}) — Balance Routed to Funds Check`;
+    } else if (canonicalRole === 'Warehouse Section Head' && whBranch === 'out_of_stock') {
+      req.stock_result = 'out_of_stock';
+      req.stock_branch = 'Branch B (Out of Stock)';
+    }
+
     req.current_stage = nextStage;
     if (isFinal) {
-      req.status = 'Approved';
+      req.status = 'For BAC Canvassing';
+    } else if (STAGE_STATUS_MAP[nextStage]) {
+      req.status = STAGE_STATUS_MAP[nextStage];
     }
     return { req, canonicalRole, actorName, roleAliases, isFinal, nextStage, slotKey, historyEntry };
   }
@@ -2129,8 +2210,8 @@
     const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
     if (!existing) return null;
     const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
-    if (existing.status !== 'Pending Approval') return null;
-    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) return null;
+    if (!isPendingActionableStatus(existing.status)) return null;
+    if (!isValidStageTransition(existing.current_stage, canonicalRole)) return null;
     if (isSelfApprovalBlocked(existing)) return null;
     const built = buildApprovedRequisition(existing, params);
     return finalizeApprovedRequisition(built, list, { skipMainReqSave: false });
@@ -2147,10 +2228,10 @@
     const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
     if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
     const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
-    if (existing.status !== 'Pending Approval') {
+    if (!isPendingActionableStatus(existing.status)) {
       throw new Error(`Requisition ${existing.rf_control_no} is no longer Pending Approval.`);
     }
-    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) {
+    if (!isValidStageTransition(existing.current_stage, canonicalRole)) {
       throw new Error(`Requisition ${existing.rf_control_no} is no longer at the ${canonicalRole} stage.`);
     }
     if (isSelfApprovalBlocked(existing)) {
@@ -2282,8 +2363,8 @@
     const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
     if (!existing) return null;
     const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
-    if (existing.status !== 'Pending Approval') return null;
-    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) return null;
+    if (!isPendingActionableStatus(existing.status)) return null;
+    if (!isValidStageTransition(existing.current_stage, canonicalRole)) return null;
     if (isSelfApprovalBlocked(existing)) return null;
     const built = buildDisapprovedRequisition(existing, params);
     return finalizeDisapprovedRequisition(built, list, { skipMainReqSave: false });
@@ -2300,10 +2381,10 @@
     const existing = list.find((r) => Number(r.id) === Number(params?.reqId));
     if (!existing) throw new Error('Requisition not found. Please refresh and try again.');
     const canonicalRole = normalizeApproverRoleKey(params?.roleKey);
-    if (existing.status !== 'Pending Approval') {
+    if (!isPendingActionableStatus(existing.status)) {
       throw new Error(`Requisition ${existing.rf_control_no} is no longer Pending Approval.`);
     }
-    if (normalizeApproverRoleKey(existing.current_stage) !== canonicalRole) {
+    if (!isValidStageTransition(existing.current_stage, canonicalRole)) {
       throw new Error(`Requisition ${existing.rf_control_no} is no longer at the ${canonicalRole} stage.`);
     }
     if (isSelfApprovalBlocked(existing)) {
@@ -6198,6 +6279,35 @@
     return { draft: record, syncedToCloud: canSyncCloud };
   }
 
+  async function deleteRequisitionPermanentlyAsync(req) {
+    if (!req) return false;
+    const sdk = global.LeyecoFirebaseSDK;
+    if (sdk?.ready) await sdk.ready;
+    if (sdk && typeof sdk.deleteRequisitionByAdmin === 'function' && sdk.isSignedIn?.()) {
+      await sdk.deleteRequisitionByAdmin(req);
+    }
+    const list = getRequisitions();
+    const targetId = Number(req.id);
+    const targetRf = String(req.rf_control_no || '').trim();
+    const filtered = list.filter(
+      (r) => !(Number(r.id) === targetId || (targetRf && String(r.rf_control_no || '').trim() === targetRf))
+    );
+    saveRequisitions(filtered);
+    try {
+      const notifs = readJson(STORAGE_KEYS.NOTIFICATIONS, defaultNotifications);
+      const keepNotifs = notifs.filter((n) => !targetRf || String(n.ref || '').trim() !== targetRf);
+      writeJson(STORAGE_KEYS.NOTIFICATIONS, keepNotifs);
+    } catch (_e) {
+      // ignore
+    }
+    try {
+      global.dispatchEvent(new CustomEvent('leyeco:requisitions-updated'));
+    } catch (_e) {
+      // ignore
+    }
+    return true;
+  }
+
   function deleteRequisitionDraft(draftId) {
     const safeId = String(draftId || '').trim();
     if (!safeId) return false;
@@ -6794,6 +6904,10 @@
     BAC_COMMITTEE_SLOTS,
     BAC_ABSTRACT_SIGNATORIES,
     STAGE_FLOW,
+    STAGE_STATUS_MAP,
+    DEFAULT_STAGE_SIGNATORIES,
+    generateRisControlNo,
+    isValidStageTransition,
     ROLE_TO_SLOT,
     formatNow,
     formatDateOnly,
@@ -6811,6 +6925,7 @@
     getRequisitionDrafts,
     saveRequisitionDraft,
     deleteRequisitionDraft,
+    deleteRequisitionPermanentlyAsync,
     mountRequisitionDraftControls,
     parseEffectivePurchaseQty,
     computeRequestedRequisitionTotal,

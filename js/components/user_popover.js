@@ -2308,7 +2308,7 @@
     { match: '/approvals/auditor.html', allowed: ['internal auditor', 'auditor'] },
     { match: '/approvals/general_manager.html', allowed: ['general manager', 'gm'] },
     { match: '/bac/abstract.html', allowed: ['bac member', 'bac member 2', 'bac vice-chairperson', 'bac vice -chairperson', 'bac chairperson', 'bac'] },
-    { match: '/bac/canvassing.html', allowed: ['canvasing', 'canvassing', 'canvasser', 'bac secretary', 'purchaser'] },
+    { match: '/bac/canvassing.html', allowed: ['bac secretary', 'bac_secretary'] },
   ];
 
   function getPortalRedirectForRole(role) {
@@ -2330,11 +2330,8 @@
       return '../bac/abstract.html';
     }
     if (
-      norm === 'canvasing' ||
-      norm === 'canvassing' ||
-      norm === 'canvasser' ||
       norm === 'bac secretary' ||
-      norm === 'purchaser'
+      norm === 'bac_secretary'
     ) {
       return '../bac/canvassing.html';
     }
@@ -2715,8 +2712,8 @@
     const normalizeRoleAlias = (val) => {
       const r = String(val || '').trim().toLowerCase();
       if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
-      if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') {
-        return 'canvasing';
+      if (r === 'bac secretary' || r === 'bac_secretary') {
+        return 'bac_secretary';
       }
       if (r === 'requester' || r === 'requestor') return 'requestor';
       return r;
@@ -4869,7 +4866,7 @@
       if (s === 'warehouse head' || s === 'warehouse section head') return 'warehouse head';
       if (s === 'auditor' || s === 'internal auditor') return 'internal auditor';
       if (s === 'bac vice -chairperson' || s === 'bac vice-chairperson') return 'bac vice-chairperson';
-      if (s === 'canvasing' || s === 'canvassing' || s === 'canvasser') return 'canvasing';
+      if (s === 'bac secretary' || s === 'bac_secretary') return 'bac_secretary';
       if (s === 'requester' || s === 'requestor') return 'requestor';
       return s;
     };
@@ -5240,7 +5237,7 @@
       return { pagePath: 'warehouse/receiving.html', view: 'archive', ref };
     }
 
-    if (target === 'canvasing' || target === 'canvassing' || target === 'canvasser' || target === 'bac secretary' || target === 'purchaser') {
+    if (target === 'bac secretary' || target === 'bac_secretary') {
       return { pagePath: 'bac/canvassing.html', view: 'form', ref };
     }
 

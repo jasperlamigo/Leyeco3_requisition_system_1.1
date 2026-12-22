@@ -245,7 +245,7 @@ function canonRoleAlias(r) {
   if (s === "warehouse head" || s === "warehouse section head") return "warehouse head";
   if (s === "auditor" || s === "internal auditor") return "internal auditor";
   if (s === "bac vice -chairperson" || s === "bac vice-chairperson") return "bac vice-chairperson";
-  if (s === "canvasing" || s === "canvassing" || s === "canvasser") return "canvasing";
+  if (s === "bac secretary" || s === "bac_secretary") return "bac_secretary";
   if (s === "requester" || s === "requestor") return "requestor";
   return s;
 }

@@ -618,9 +618,6 @@ const ALLOWED_PRIMARY_ROLES = new Set([
   'Auditor',
   'Internal Auditor',
   'General Manager',
-  'Canvasing',
-  'Canvassing',
-  'Canvasser',
   'BAC Member',
   'BAC Member 2',
   'BAC Vice-Chairperson',
@@ -759,8 +756,8 @@ function matchesDbRoleAlias(targetRole, actorRole) {
     return true;
   }
   if (
-    (r === 'canvasing' || r === 'canvassing' || r === 'canvasser' || r === 'bac secretary' || r === 'purchaser') &&
-    (nRole === 'canvasing' || nRole === 'canvassing' || nRole === 'canvasser' || nRole === 'bac secretary' || nRole === 'purchaser')
+    (r === 'bac secretary' || r === 'bac_secretary') &&
+    (nRole === 'bac secretary' || nRole === 'bac_secretary')
   ) {
     return true;
   }
@@ -994,11 +991,8 @@ function roleRedirectForDb(role) {
     case 'bac vice -chairperson':
     case 'bac chairperson':
       return '../bac/abstract.html';
-    case 'canvasing':
-    case 'canvassing':
-    case 'canvasser':
     case 'bac secretary':
-    case 'purchaser':
+    case 'bac_secretary':
       return '../bac/canvassing.html';
     default:
       return '../requestor/dashboard.html';

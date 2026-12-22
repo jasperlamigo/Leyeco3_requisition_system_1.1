@@ -62,7 +62,6 @@ const ROLE_TO_PROFILE_SLUG = Object.freeze({
   'General Manager': 'general_manager',
   Canvasing: 'bac_secretary',
   Canvassing: 'bac_secretary',
-  Canvasser: 'bac_secretary',
   'BAC Member': 'bac_member',
   'BAC Member 2': 'bac_member_2',
   'BAC Vice-Chairperson': 'bac_vice_chairperson',
@@ -81,7 +80,6 @@ const CANONICAL_ROLE_KEY = Object.freeze({
   'General Manager': 'General Manager',
   Canvasing: 'BAC Secretary',
   Canvassing: 'BAC Secretary',
-  Canvasser: 'BAC Secretary',
   'BAC Member': 'BAC Member',
   'BAC Member 2': 'BAC Member 2',
   'BAC Vice-Chairperson': 'BAC Vice-Chairperson',
@@ -113,9 +111,6 @@ const VALID_ROLES = new Set([
   'Auditor',
   'Internal Auditor',
   'General Manager',
-  'Canvasing',
-  'Canvassing',
-  'Canvasser',
   'BAC Member',
   'BAC Member 2',
   'BAC Vice-Chairperson',
@@ -135,9 +130,6 @@ const VALID_SECONDARY_ROLES = new Set([
   'Auditor',
   'Internal Auditor',
   'General Manager',
-  'Canvasing',
-  'Canvassing',
-  'Canvasser',
   'BAC Member',
   'BAC Member 2',
   'BAC Vice-Chairperson',
@@ -151,7 +143,7 @@ function canonicalizeRoleAliasForDedup(roleVal) {
   if (r === 'warehouse head' || r === 'warehouse section head') return 'warehouse head';
   if (r === 'auditor' || r === 'internal auditor') return 'internal auditor';
   if (r === 'bac vice -chairperson' || r === 'bac vice-chairperson') return 'bac vice-chairperson';
-  if (r === 'canvasing' || r === 'canvassing' || r === 'canvasser') return 'canvasing';
+  if (r === 'canvasing' || r === 'canvassing' || r === 'bac_secretary' || r === 'bac secretary') return 'bac_secretary';
   if (r === 'requester' || r === 'requestor') return 'requestor';
   return r;
 }
@@ -252,9 +244,6 @@ function isApproverRoleName(roleVal) {
     'Auditor',
     'Internal Auditor',
     'General Manager',
-    'Canvasing',
-    'Canvassing',
-    'Canvasser',
     'BAC Member',
     'BAC Member 2',
     'BAC Vice-Chairperson',
@@ -651,11 +640,8 @@ function getRoleRedirect(role) {
     return '../bac/abstract.html';
   }
   if (
-    norm === 'canvasing' ||
-    norm === 'canvassing' ||
-    norm === 'canvasser' ||
     norm === 'bac secretary' ||
-    norm === 'purchaser'
+    norm === 'bac_secretary'
   ) {
     return '../bac/canvassing.html';
   }
@@ -4811,10 +4797,8 @@ async function adminDeleteUsersBatch(entries = []) {
 }
 
 const BAC_NOTIFICATION_ROLES = new Set([
-  'canvasing',
-  'canvassing',
-  'canvasser',
   'bac secretary',
+  'bac_secretary',
   'bac member',
   'bac member 2',
   'bac vice-chairperson',

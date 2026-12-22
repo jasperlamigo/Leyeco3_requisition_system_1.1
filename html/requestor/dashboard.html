@@ -44,7 +44,7 @@
         <button type="button" class="menu-option-card req-top-tab active" data-view="create">
           <span class="top-tab-label">
             <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="12" y1="18" x2="12" y2="12"></line><line x1="9" y1="15" x2="15" y2="15"></line></svg>
-            <strong>Create</strong>
+            <strong>+ New PR</strong>
           </span>
         </button>
 
@@ -56,20 +56,28 @@
           <span class="pill-count" id="pendingReqBadge">0</span>
         </button>
 
+        <button type="button" class="menu-option-card req-top-tab" data-view="in-bac">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>
+            <strong>In BAC</strong>
+          </span>
+          <span class="pill-count" id="inBacReqBadge">0</span>
+        </button>
+
+        <button type="button" class="menu-option-card req-top-tab" data-view="completed">
+          <span class="top-tab-label">
+            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <strong>Completed</strong>
+          </span>
+          <span class="pill-count success" id="completedReqBadge">0</span>
+        </button>
+
         <button type="button" class="menu-option-card req-top-tab" data-view="returned">
           <span class="top-tab-label">
             <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>
             <strong>Returned</strong>
           </span>
           <span class="pill-count warn" id="returnedReqBadge">0</span>
-        </button>
-
-        <button type="button" class="menu-option-card req-top-tab" data-view="approved">
-          <span class="top-tab-label">
-            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-            <strong>Approved</strong>
-          </span>
-          <span class="pill-count success" id="approvedReqBadge">0</span>
         </button>
 
         <button type="button" class="menu-option-card req-top-tab" data-view="history">
@@ -95,12 +103,21 @@
       <section class="panel-card" id="createRequisitionSection">
         <div class="panel-head">
           <div>
-            <h2>Create Requisition Form (FM-PUR-05)</h2>
+            <h2>+ New Purchase Request (FM-PUR-05)</h2>
           </div>
+          <span class="req-rf-badge" id="reqRfNoPreview" title="Auto-generated unique RF No.">RF NO.: Auto-generated</span>
+        </div>
+
+        <div id="reqSigGateAlert" class="req-sig-gate-alert hidden no-print" role="alert">
+          <div>
+            <strong>Signature Required Before Submitting</strong>
+            <p>Upload or draw your official digital signature in your profile before submitting a Purchase Request.</p>
+          </div>
+          <button type="button" id="reqSetupSigBtn" class="primary-3d-btn">Set Up Signature</button>
         </div>
 
         <form id="requisitionForm" class="req-form">
-          <div class="form-grid-3">
+          <div class="form-grid-4">
             <div class="field-group">
               <label for="reqRequestorName">Name</label>
               <input
@@ -131,6 +148,18 @@
                 <option value="OGM (OFFICE OF THE GENERAL MANAGER)">OGM (OFFICE OF THE GENERAL MANAGER)</option>
               </select>
             </div>
+
+            <div class="field-group">
+              <label for="reqSourceOfFund">Source of Fund</label>
+              <select id="reqSourceOfFund" required>
+                <option value="General Fund">General Fund</option>
+                <option value="CAPEX">CAPEX</option>
+                <option value="OPEX">OPEX</option>
+                <option value="Revolving Fund">Revolving Fund</option>
+                <option value="Special Fund">Special Fund</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
           </div>
 
           <div class="field-group">
@@ -154,9 +183,10 @@
               <table class="data-table items-table">
                 <thead>
                   <tr>
-                    <th>Description</th>
-                    <th>Unit</th>
                     <th>Qty</th>
+                    <th>Unit</th>
+                    <th>Description / Particulars</th>
+                    <th>Preferred Brand / Specs</th>
                     <th>Est. Unit Cost</th>
                     <th>Remarks</th>
                     <th>Subtotal</th>
@@ -166,13 +196,16 @@
                 <tbody id="itemsTableBody">
                   <tr class="item-row">
                     <td>
-                      <textarea class="item-desc" rows="1" placeholder="e.g., Bond Paper A4 / Conductor Wire" required></textarea>
+                      <input type="number" class="item-qty" min="1" value="1" required />
                     </td>
                     <td>
                       <input type="text" class="item-unit" placeholder="ream / pc / box" required />
                     </td>
                     <td>
-                      <input type="number" class="item-qty" min="1" value="1" required />
+                      <textarea class="item-desc" rows="1" placeholder="e.g., Bond Paper A4 / Conductor Wire" required></textarea>
+                    </td>
+                    <td>
+                      <input type="text" class="item-brand-specs" placeholder="Optional brand / specs" />
                     </td>
                     <td>
                       <input type="number" class="item-cost" min="0" step="0.01" value="0.00" required />
@@ -288,16 +321,27 @@
     </main>
   </div>
 
-  <!-- LIVE OFFICIAL FM-PUR-05 PREVIEW MODAL -->
+  <!-- LIVE OFFICIAL FM-PUR-05 + 8-STAGE TRACKER + READ-ONLY DOCS MODAL -->
   <div id="fmFormModal" class="fm-modal-backdrop hidden">
-    <div class="fm-modal-dialog">
-      <div class="fm-modal-toolbar" style="justify-content: flex-end;">
+    <div class="fm-modal-dialog req-detail-dialog">
+      <div class="fm-modal-toolbar req-modal-doc-toolbar no-print">
+        <div class="req-modal-doc-tabs" id="reqModalDocTabs" role="tablist" aria-label="Request Documents">
+          <button type="button" class="req-doc-tab active" data-doc-tab="tracker">8-Stage Status Tracker</button>
+          <button type="button" class="req-doc-tab" data-doc-tab="pr">PR / RF (FM-PUR-05)</button>
+          <button type="button" class="req-doc-tab hidden" id="reqDocTabRisBtn" data-doc-tab="ris">RIS (Issued from Stock)</button>
+          <button type="button" class="req-doc-tab hidden" id="reqDocTabPoBtn" data-doc-tab="po">Final PO Summary</button>
+        </div>
         <div class="fm-modal-actions">
+          <span id="reqModalEditLockBadge" class="req-lock-badge hidden">Locked</span>
           <button type="button" id="printFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
+          <button type="button" id="closeFmModalBtn" class="ghost-3d-btn" aria-label="Close" title="Close" style="min-width:34px;min-height:34px;padding:0.2rem 0.55rem;">&#10005;</button>
         </div>
       </div>
 
-      <div id="fmModalFormContainer"></div>
+      <div id="reqModalTrackerPane" class="req-detail-pane no-print"></div>
+      <div id="fmModalFormContainer" class="req-detail-pane hidden"></div>
+      <div id="reqModalRisContainer" class="req-detail-pane hidden"></div>
+      <div id="reqModalPoSummaryContainer" class="req-detail-pane hidden"></div>
     </div>
   </div>
 
