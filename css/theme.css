@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+
 *,
 *::before,
 *::after {
@@ -5,6 +7,8 @@
 }
 
 :root {
+  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --bg: #f4efe8;
   --surface: rgba(255, 255, 255, 0.9);
   --surface-solid: #ffffff;
@@ -8396,4 +8400,325 @@ table.data-table:not(.items-table):has(> tbody:empty) {
 .table-wrap:has(> table.data-table:not(.items-table) > tbody > tr.friendly-empty-row),
 .table-wrap:has(> table.data-table:not(.items-table) > tbody:empty) {
   overflow-x: hidden !important;
+}
+
+/* ==========================================================================
+ * Unified Modern Typography — Titles, Brand Lockup & Notifications
+ * Display: Plus Jakarta Sans | Body / UI: Inter
+ * ========================================================================== */
+body,
+input,
+select,
+textarea,
+button {
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+.brand-leyeco,
+.panel-head h2,
+.auth-title,
+.login-title,
+.showcase-title {
+  font-family: var(--font-display);
+  letter-spacing: -0.022em;
+  line-height: 1.22;
+}
+
+.panel-head h2 {
+  font-weight: 800;
+  font-size: clamp(1.12rem, 1.5vw, 1.38rem);
+}
+
+.brand-leyeco {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.015em;
+}
+
+.brand-coop-bar {
+  font-family: var(--font-body);
+  font-weight: 700;
+  letter-spacing: 0.055em;
+}
+
+/* Polished Notification Text (Popover, History Cards & Alert Banners) */
+.notif-item,
+.notif-list-item,
+.notif-card,
+.alert-banner,
+.toast-banner {
+  font-family: var(--font-body);
+}
+
+.notif-item-title,
+.notif-title,
+.alert-banner strong {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.012em;
+  line-height: 1.32;
+}
+
+.notif-item-msg,
+.notif-item-message,
+.notif-msg,
+.notif-message,
+.alert-banner:not(.hidden) {
+  font-family: var(--font-body);
+  font-size: 0.87rem;
+  font-weight: 500;
+  line-height: 1.48;
+  letter-spacing: -0.004em;
+}
+
+.notif-item-time,
+.notif-time {
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.alert-banner:not(.hidden) {
+  border-radius: 14px;
+  padding: 0.78rem 1.05rem;
+}
+
+/* Subtle Login / Auth Title Polish */
+.auth-card h1,
+.auth-card h2,
+.login-card h1,
+.login-card h2 {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.028em;
+}
+
+/* ==========================================================================
+ * Settings Card Polish (Desktop: No Scrollbars; Icon-Only Settings Buttons)
+ * ========================================================================== */
+#globalSettingsModal .global-settings-icon-row button.settings-icon-btn,
+#globalSettingsModal button.settings-icon-btn,
+[data-theme="dark"] #globalSettingsModal button.settings-icon-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0.45rem !important;
+  border-radius: 50% !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
+
+#globalSettingsModal .global-settings-icon-row button.settings-icon-btn::before,
+#globalSettingsModal .global-settings-icon-row button.settings-icon-btn::after {
+  display: none !important;
+  content: none !important;
+}
+
+#globalSettingsModal .global-settings-icon-row button.settings-icon-btn:hover:not(:disabled) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  transform: scale(1.14) !important;
+}
+
+#globalSettingsModal .global-settings-icon-row button.settings-icon-btn:active:not(:disabled) {
+  transform: scale(0.96) !important;
+}
+
+@media (min-width: 769px) {
+  #globalSettingsModal .global-settings-dialog {
+    overflow: hidden !important;
+    overflow-x: hidden !important;
+    overflow-y: hidden !important;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+
+  #globalSettingsModal .global-settings-dialog::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+}
+
+/* Hide visible scrollbar inside Change Signature card & all Settings dialogs */
+#globalSigChangeModal .global-settings-dialog,
+.global-settings-dialog,
+.fm-modal-dialog {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+#globalSigChangeModal .global-settings-dialog::-webkit-scrollbar,
+.global-settings-dialog::-webkit-scrollbar,
+.fm-modal-dialog::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* ==========================================================================
+ * Warehouse PO Receiving Tab Color & Card UI Polish (Teal Logistics Theme)
+ * ========================================================================== */
+.menu-option-card.req-top-tab[data-view="po-receiving"] {
+  border-color: rgba(13, 148, 136, 0.42);
+  background: rgba(13, 148, 136, 0.1);
+}
+.menu-option-card.req-top-tab[data-view="po-receiving"].active,
+.menu-option-card.req-top-tab[data-view="po-receiving"]:hover {
+  border-color: #0d9488;
+  background: rgba(13, 148, 136, 0.2);
+  box-shadow: 0 8px 18px -6px rgba(13, 148, 136, 0.35);
+}
+.menu-option-card.req-top-tab[data-view="po-receiving"] .top-tab-icon {
+  color: #0f766e;
+}
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="po-receiving"] .top-tab-icon {
+  color: #5eead4;
+}
+
+/* Polished Purchase Order Receiving, Digital RR & Live Inventory Cards */
+#viewPoReceiving {
+  border-top: 4px solid #0d9488;
+}
+
+#viewPoReceiving > .panel-head h2 {
+  color: #0f766e;
+}
+[data-theme="dark"] #viewPoReceiving > .panel-head h2 {
+  color: #5eead4;
+}
+
+#whDigitalRrCard,
+#whSmartInventoryCard {
+  margin-top: 1.25rem;
+  padding: 1.15rem 1.2rem;
+  border-radius: 16px;
+  border: 1px solid rgba(13, 148, 136, 0.24);
+  background: rgba(13, 148, 136, 0.04);
+  box-shadow: none;
+}
+
+[data-theme="dark"] #whDigitalRrCard,
+[data-theme="dark"] #whSmartInventoryCard {
+  border-color: rgba(94, 234, 212, 0.2);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+#whDigitalRrCard h3,
+#whSmartInventoryCard h3 {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  margin: 0 0 0.2rem;
+  color: var(--text);
+}
+
+#whSmartInventoryCard h4 {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 700;
+  margin: 1.1rem 0 0.55rem;
+  color: var(--text);
+}
+
+#whInvAddForm {
+  display: grid !important;
+  grid-template-columns: 2fr 1.1fr 0.75fr 0.75fr auto !important;
+  gap: 0.6rem !important;
+  align-items: center;
+  margin-bottom: 1rem !important;
+  padding: 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+}
+
+#whInvAddForm input {
+  width: 100%;
+  height: 40px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--input-bg, var(--surface));
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+#whInvAddForm button[type="submit"],
+#whInvAddForm button.wh-inv-add-icon-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: #0d9488;
+  cursor: pointer;
+  border-radius: 50%;
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+#whInvAddForm button[type="submit"]::before,
+#whInvAddForm button[type="submit"]::after {
+  display: none !important;
+  content: none !important;
+}
+
+[data-theme="dark"] #whInvAddForm button[type="submit"],
+[data-theme="dark"] #whInvAddForm button.wh-inv-add-icon-btn {
+  color: #5eead4;
+}
+
+#whInvAddForm button[type="submit"]:hover {
+  transform: scale(1.18);
+  color: #0f766e;
+  filter: none;
+}
+
+[data-theme="dark"] #whInvAddForm button[type="submit"]:hover {
+  color: #99f6e4;
+}
+
+@media (max-width: 860px) {
+  #whInvAddForm {
+    grid-template-columns: 1fr 1fr !important;
+  }
+  #whInvAddForm button[type="submit"] {
+    grid-column: 1 / -1;
+  }
+}
+
+#whDigitalRrCard .table-wrap,
+#whSmartInventoryCard .table-wrap {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  overflow-x: auto;
+}
+
+#whDigitalRrCard .panel-hint,
+#whSmartInventoryCard .panel-hint {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+#whDigitalRrCard .empty-cell,
+#whSmartInventoryCard .empty-cell,
+#poReceivingTableBody .empty-cell {
+  padding: 1.4rem 1rem;
+  text-align: center;
+  font-size: 0.86rem;
+  color: var(--text-muted);
 }

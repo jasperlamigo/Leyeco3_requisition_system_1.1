@@ -228,12 +228,12 @@ let knownHasDatabaseAdmin = null;
 let selectedExtraRoles = [];
 
 const MULTI_ROLE_NON_ADMIN_OPTIONS = [
+  "Requestor",
   "Department Head",
   "Warehouse Head",
   "Budget Officer",
   "Internal Auditor",
   "General Manager",
-  "Canvasing",
   "BAC Member",
   "BAC Vice-Chairperson",
   "BAC Chairperson",
@@ -268,8 +268,7 @@ function getAllSelectedRegRoles() {
       if (String(r || "").trim() !== "Admin") push(r);
     });
   }
-  const hasNonReq = list.some((r) => canonRoleAlias(r) !== "requestor");
-  return hasNonReq ? list.filter((r) => canonRoleAlias(r) !== "requestor") : list;
+  return list;
 }
 
 function renderSelectedRegRolesChips() {
@@ -289,14 +288,19 @@ function renderSelectedRegRolesChips() {
     regSelectedRolesChips.classList.add("hidden");
     return;
   }
+  const extraChips = allRoles.filter((r) => canonRoleAlias(r) !== canonRoleAlias(primary));
+  if (!extraChips.length) {
+    regSelectedRolesChips.classList.add("hidden");
+    regSelectedRolesChips.innerHTML = "";
+    return;
+  }
   regSelectedRolesChips.classList.remove("hidden");
-  regSelectedRolesChips.innerHTML = allRoles
+  regSelectedRolesChips.innerHTML = extraChips
     .map((r) => {
       const safe = String(r).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-      const isPrimaryChip = canonRoleAlias(r) === canonRoleAlias(primary);
-      return `<span class="reg-role-chip${isPrimaryChip ? " is-primary" : ""}">
+      return `<span class="reg-role-chip">
         <span>${safe}</span>
-        ${isPrimaryChip ? "" : `<button type="button" class="reg-role-chip-remove" data-remove-role="${safe}" aria-label="Remove ${safe}" title="Remove ${safe}">&#10005;</button>`}
+        <button type="button" class="reg-role-chip-remove" data-remove-role="${safe}" aria-label="Remove ${safe}" title="Remove ${safe}">&#10005;</button>
       </span>`;
     })
     .join("");
@@ -524,22 +528,51 @@ function showPendingApprovalNotice(info = {}) {
 }
 
 function syncPasswordRequirementForVerification() {
+  const isSupplier = String(regRoleSelect?.value || "").trim().toLowerCase() === "supplier";
+  const deptSelect = document.getElementById("regDepartment");
+  if (deptSelect) {
+    deptSelect.required = !isSupplier;
+    const deptGroup = deptSelect.closest(".input-group");
+    if (deptGroup) deptGroup.style.display = isSupplier ? "none" : "";
+    if (isSupplier && !deptSelect.value) {
+      const opt = Array.from(deptSelect.options).find((o) => o.value === "External Supplier");
+      if (!opt) {
+        const extra = document.createElement("option");
+        extra.value = "External Supplier";
+        extra.textContent = "External Supplier";
+        deptSelect.appendChild(extra);
+      }
+      deptSelect.value = "External Supplier";
+    } else if (!isSupplier && deptSelect.value === "External Supplier") {
+      deptSelect.value = "";
+    }
+  }
+  const addRoleBtn = document.getElementById("regAddRoleBtn");
+  if (addRoleBtn) addRoleBtn.style.display = isSupplier ? "none" : "";
   const currentEmail = String(regEmailInput?.value || "").trim().toLowerCase();
   const googleOk = isGoogleVerifiedForEmail(currentEmail);
+  const regPasswordRow = document.getElementById("regPasswordRow");
+  if (regPasswordRow) {
+    regPasswordRow.classList.toggle("hidden", googleOk);
+    regPasswordRow.style.display = googleOk ? "none" : "";
+  }
   if (regPasswordInput) {
     regPasswordInput.required = !googleOk;
-    regPasswordInput.placeholder = googleOk ? "Optional: Link Password" : "Create password";
+    if (googleOk) regPasswordInput.value = "";
+    regPasswordInput.placeholder = "Create password";
     regPasswordInput.setCustomValidity?.("");
   }
   if (regConfirmPasswordInput) {
     regConfirmPasswordInput.required = !googleOk;
-    regConfirmPasswordInput.placeholder = googleOk ? "Optional: Confirm Password" : "Confirm password";
+    if (googleOk) regConfirmPasswordInput.value = "";
+    regConfirmPasswordInput.placeholder = "Confirm password";
     regConfirmPasswordInput.setCustomValidity?.("");
   }
-  regPasswordOptTag?.classList.toggle("hidden", !googleOk);
-  regConfirmPassOptTag?.classList.toggle("hidden", !googleOk);
-  regPasswordOptionalHint?.classList.toggle("hidden", !googleOk);
+  regPasswordOptTag?.classList.add("hidden");
+  regConfirmPassOptTag?.classList.add("hidden");
+  regPasswordOptionalHint?.classList.add("hidden");
 }
+regRoleSelect?.addEventListener("change", syncPasswordRequirementForVerification);
 
 function setEmailVerifyStatus(text, tone = "info") {
   if (!regEmailVerifyStatus) return;
@@ -648,7 +681,7 @@ function applyGoogleVerifiedRegistration(detail) {
     regEmailVerifiedBadge.classList.remove("hidden");
   }
   setEmailVerifyStatus(
-    "Google verified! Your registration will save directly to Firebase online. Password is optional.",
+    "Google verified! Your registration will save directly to Firebase online.",
     "success"
   );
   updateSendCodeButtonState();
@@ -965,11 +998,8 @@ function restoreRegistrationDraft() {
       const hasOpt = Array.from(regRoleSelect.options || []).some((o) => o.value === draft.role);
       if (hasOpt) regRoleSelect.value = draft.role;
     }
-    if (Array.isArray(draft.extra_roles) && draft.extra_roles.length) {
-      selectedExtraRoles = draft.extra_roles.filter((r) => MULTI_ROLE_NON_ADMIN_OPTIONS.includes(r));
-    } else if (draft.secondary_role && MULTI_ROLE_NON_ADMIN_OPTIONS.includes(draft.secondary_role)) {
-      selectedExtraRoles = [draft.secondary_role];
-    }
+    // Always start with zero pre-added extra role chips; user explicitly clicks + Add.
+    selectedExtraRoles = [];
     renderSelectedRegRolesChips();
     refreshExtraRolePickerOptions();
     if (regEmailInput && !regEmailInput.value && draft.email) {

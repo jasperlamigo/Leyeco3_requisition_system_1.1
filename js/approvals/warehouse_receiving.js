@@ -52,7 +52,6 @@ if (hostSection) {
       <div class="panel-head" style="padding:0 0 0.75rem;">
         <div>
           <h3 style="margin:0;">Digital Receiving &amp; Inspection Report (RR)</h3>
-          <span class="panel-hint">Queue: POs with status "For Delivery" or "Partially Delivered".</span>
         </div>
       </div>
       <div class="table-wrap">

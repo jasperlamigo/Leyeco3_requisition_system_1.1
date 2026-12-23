@@ -95,7 +95,9 @@
           <div>
             <h2>+ New Purchase Request</h2>
           </div>
-          <span class="req-rf-badge" id="reqRfNoPreview" title="Auto-generated unique RF No.">RF NO.: Auto-generated</span>
+          <span class="req-rf-badge" id="reqRfNoPreview" title="Set starting RF sequence number (continues sequentially)">
+            RF NO.: RF-<span id="reqRfYearLabel">2026</span>-<input type="number" id="reqRfSeqInput" min="1" step="1" placeholder="001" aria-label="Starting RF sequence number" style="width:58px;padding:0;border:none;border-radius:0;background:transparent;box-shadow:none;color:inherit;font:inherit;font-weight:800;text-align:left;outline:none;" />
+          </span>
         </div>
 
         <div id="reqSigGateAlert" class="req-sig-gate-alert hidden no-print" role="alert">
@@ -164,8 +166,8 @@
                     <th>Qty</th>
                     <th>Unit</th>
                     <th>Description / Particulars</th>
-                    <th>Preferred Brand / Specs</th>
-                    <th>Est. Unit Cost</th>
+                    <th>Brand / Specs</th>
+                    <th>Unit Cost</th>
                     <th>Remarks</th>
                     <th>Subtotal</th>
                     <th>Remove</th>
@@ -244,10 +246,9 @@
 
 
       <!-- VIEW 4: SUBMITTED FM-PUR-05 FORM VIEW (Shown right after creating a request) -->
-      <section class="panel-card hidden" id="submittedFormSection">
+      <section class="panel-card hidden" id="submittedFormSection" style="max-width:860px;margin:0 auto;">
         <div class="panel-head no-print">
           <div>
-            <span class="eyebrow">Submitted Requisition</span>
             <h2 id="submittedFormTitle">Requisition Form</h2>
           </div>
           <div class="panel-head-actions" style="display:flex;gap:0.55rem;flex-wrap:wrap;">
@@ -317,7 +318,6 @@
           <button type="button" class="req-doc-tab hidden" id="reqDocTabPoBtn" data-doc-tab="po">Final PO Summary</button>
         </div>
         <div class="fm-modal-actions">
-          <span id="reqModalEditLockBadge" class="req-lock-badge hidden">Locked</span>
           <button type="button" id="printFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
         </div>
       </div>

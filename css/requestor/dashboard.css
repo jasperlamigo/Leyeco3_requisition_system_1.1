@@ -846,12 +846,12 @@ body::before {
 .req-rf-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.32rem 0.78rem;
-  border-radius: 999px;
-  font-size: 0.78rem;
+  padding: 0;
+  border-radius: 0;
+  font-size: 0.88rem;
   font-weight: 800;
-  background: rgba(29, 78, 216, 0.12);
-  border: 1px solid rgba(29, 78, 216, 0.28);
+  background: transparent;
+  border: none;
   color: var(--primary);
 }
 
@@ -963,11 +963,17 @@ body::before {
 }
 
 .req-form-actions-col {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.28rem;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0.35rem;
+}
+
+.req-form-actions-col button {
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0.32rem;
 }
 
 .req-modal-doc-toolbar {

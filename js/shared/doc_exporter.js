@@ -439,7 +439,7 @@
       { width: 34 }, // D: Description
       { width: 13 }, // E: Warehouse Inv.
       { width: 13 }, // F: Balance for Purchase
-      { width: 15 }, // G: Est. Unit Cost
+      { width: 15 }, // G: Unit Cost
       { width: 16 }, // H: Est. Total
       { width: 18 }, // I: Remarks
     ];
@@ -482,7 +482,7 @@
 
     // Table header
     const headerRowIdx = 7;
-    const headers = ['No.', 'QTY', 'Unit', 'Description / Specifications', 'Warehouse Inv.', 'Bal. for Purchase', 'Est. Unit Cost', 'Est. Total', 'Remarks'];
+    const headers = ['No.', 'QTY', 'Unit', 'Description / Specifications', 'Warehouse Inv.', 'Bal. for Purchase', 'Unit Cost', 'Est. Total', 'Remarks'];
     const hr = ws.getRow(headerRowIdx);
     headers.forEach((label, idx) => {
       const cell = hr.getCell(idx + 1);
@@ -764,7 +764,7 @@
                     docxCell(docx, 'DESCRIPTION / SPECIFICATIONS', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 34 }),
                     docxCell(docx, 'WH INV.', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 12 }),
                     docxCell(docx, 'BAL. FOR PURCH.', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 12 }),
-                    docxCell(docx, 'EST. UNIT COST', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 12 }),
+                    docxCell(docx, 'UNIT COST', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 12 }),
                     docxCell(docx, 'REMARKS', { bold: true, size: 16, color: 'FFFFFF', fill: '1E3A8A', align: docx.AlignmentType.CENTER, widthPct: 12 }),
                   ],
                 }),

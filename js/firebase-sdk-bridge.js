@@ -117,6 +117,7 @@ const VALID_ROLES = new Set([
   'BAC Vice -Chairperson',
   'BAC Chairperson',
   'BAC Secretary',
+  'Supplier',
   'Admin',
 ]);
 
@@ -167,17 +168,7 @@ function normalizeUserRolesList({ role = '', secondaryRole = '', roles = null, a
     deduped.push(clean);
   });
 
-  const hasNonRequestor = deduped.some((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor');
-  const hasAdminRole = deduped.some((r) => {
-    const a = canonicalizeRoleAliasForDedup(r);
-    return a === 'admin' || a === 'super_admin';
-  });
-  const finalRoles =
-    hasNonRequestor && !hasAdminRole
-      ? deduped.filter((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor')
-      : deduped;
-
-  return finalRoles.slice(0, 12);
+  return deduped.slice(0, 12);
 }
 
 const VALID_REQUISITION_STAGES = new Set([
@@ -643,6 +634,9 @@ function getRoleRedirect(role) {
     norm === 'bac chairperson'
   ) {
     return '../bac/abstract.html';
+  }
+  if (norm === 'supplier') {
+    return '../supplier/dashboard.html';
   }
   if (
     norm === 'bac secretary' ||
@@ -2958,7 +2952,11 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
           const prevSeq = counterExists
             ? Math.max(0, Math.floor(Number(counterSnap.data()?.lastSeq) || 0))
             : seedBaseSeq;
-          const nextSeq = prevSeq + 1;
+          const requestedSeq = Math.floor(Number(req.customRfSeq) || 0);
+          const nextSeq =
+            requestedSeq >= prevSeq + 1
+              ? requestedSeq
+              : prevSeq + 1;
           const sequentialRfNo = formatSequentialRfNo(year, nextSeq);
 
           const payload = {

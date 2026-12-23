@@ -321,11 +321,24 @@
       reqSigGateAlert.classList.add('hidden');
     }
     if (reqRfNoPreview && !editingReqId) {
-      const nextPreview = Store.suggestNextRfControlNo?.() || `RF-${new Date().getFullYear()}-XXX`;
-      reqRfNoPreview.textContent = `RF NO.: ${nextPreview} (Auto)`;
+      const year = new Date().getFullYear();
+      const yearEl = document.getElementById('reqRfYearLabel');
+      const seqInput = document.getElementById('reqRfSeqInput');
+      const nextPreview = Store.suggestNextRfControlNo?.() || `RF-${year}-001`;
+      const m = String(nextPreview).match(/(\d+)$/);
+      if (yearEl) yearEl.textContent = String(year);
+      if (seqInput && !seqInput.dataset.userEdited) {
+        seqInput.value = m ? m[1] : '001';
+      } else if (!seqInput) {
+        reqRfNoPreview.textContent = `RF NO.: ${nextPreview}`;
+      }
     }
     return hasSig;
   }
+
+  document.getElementById('reqRfSeqInput')?.addEventListener('input', (e) => {
+    e.target.dataset.userEdited = '1';
+  });
 
   reqSetupSigBtn?.addEventListener('click', () => {
     if (window.LeyecoUserPopover?.openSignatureSecurityModal) {
@@ -644,7 +657,7 @@
     recalculateTotals();
 
     if (createFormTitleEl) {
-      createFormTitleEl.textContent = `Revise & Resubmit Requisition (${req.rf_control_no})`;
+      createFormTitleEl.textContent = 'Revise & Resubmit Requisition';
     }
     if (submitReqBtn) {
       submitReqBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
@@ -868,9 +881,9 @@
             <td><strong>${formatPeso(total)}</strong></td>
             <td>
               <span class="status-pill ${pillClass}">${escapeHtml(r.status)}</span>
-              <span class="sig-progress-text">${signedCount} / 6 signed${!canEdit ? ' · Locked' : ''}</span>
+              <span class="sig-progress-text">${signedCount} / 6 signed</span>
             </td>
-            <td style="text-align:center;">
+            <td style="text-align:left;vertical-align:top;">
               <div class="req-form-actions-col">
                 ${
                   canEdit
@@ -1037,7 +1050,7 @@
           <h3>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose || 'Purchase Request')}</h3>
           <p>${escapeHtml(formatDisplayDept(req.department))} &bull; Status: <strong>${escapeHtml(req.status)}</strong></p>
         </div>
-        ${canRequestorEditOrCancel(req) ? `<span class="req-edit-open-badge">Editable</span>` : `<span class="req-lock-badge">Locked (Past Dept Head)</span>`}
+        ${canRequestorEditOrCancel(req) ? `<span class="req-edit-open-badge">Editable</span>` : ''}
       </div>
       <div class="req-8stage-list">
         ${steps
@@ -1066,7 +1079,7 @@
           <p>Ref: <strong>${escapeHtml(req.ris_no || req.risNo || req.rf_control_no)}</strong> &bull; Department: ${escapeHtml(formatDisplayDept(req.department))} &bull; Status: <strong>Completed (Issued from Stock)</strong></p>
         </div>
         <table class="data-table">
-          <thead><tr><th>#</th><th>Qty</th><th>Unit</th><th>Description</th><th>Preferred Brand / Specs</th></tr></thead>
+          <thead><tr><th>#</th><th>Qty</th><th>Unit</th><th>Description</th><th>Brand / Specs</th></tr></thead>
           <tbody>
             ${items
               .map(
@@ -1141,7 +1154,7 @@
     const hasPo = isPoReleasedForRequestor(req);
     reqDocTabRisBtn?.classList.toggle('hidden', !hasRis);
     reqDocTabPoBtn?.classList.toggle('hidden', !hasPo);
-    reqModalEditLockBadge?.classList.toggle('hidden', canRequestorEditOrCancel(req));
+    reqModalEditLockBadge?.classList.add('hidden');
 
     if (reqModalTrackerPane) reqModalTrackerPane.innerHTML = buildEightStageTrackerHtml(req);
     renderForm(fmModalFormContainer, req);
@@ -1391,6 +1404,10 @@
         return;
       }
 
+      const seqInputEl = document.getElementById('reqRfSeqInput');
+      const rawSeqVal = seqInputEl && seqInputEl.dataset.userEdited ? parseInt(seqInputEl.value, 10) : 0;
+      const customRfSeq = Number.isInteger(rawSeqVal) && rawSeqVal > 0 ? rawSeqVal : 0;
+
       const createFn = Store.createRequisitionAsync || Store.createRequisition;
       const created = await createFn({
         requestorName,
@@ -1398,6 +1415,7 @@
         department,
         source_of_fund,
         purpose,
+        customRfSeq,
         items,
         signatureDataUrl,
       });

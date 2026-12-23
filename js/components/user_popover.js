@@ -2606,6 +2606,7 @@
     { match: '/approvals/general_manager.html', allowed: ['general manager', 'gm'] },
     { match: '/bac/abstract.html', allowed: ['bac member', 'bac member 2', 'bac vice-chairperson', 'bac vice -chairperson', 'bac chairperson', 'bac'] },
     { match: '/bac/canvassing.html', allowed: ['bac secretary', 'bac_secretary'] },
+    { match: '/supplier/dashboard.html', allowed: ['supplier'] },
   ];
 
   function getPortalRedirectForRole(role) {
@@ -2625,6 +2626,9 @@
       norm === 'bac chairperson'
     ) {
       return '../bac/abstract.html';
+    }
+    if (norm === 'supplier') {
+      return '../supplier/dashboard.html';
     }
     if (
       norm === 'bac secretary' ||
@@ -3109,15 +3113,7 @@
     if (Array.isArray(cachedUser?.roles)) {
       cachedUser.roles.forEach(pushIdentityRole);
     }
-    const hasNonReqInList = rolesList.some((r) => normalizeRoleAlias(r) !== 'requestor');
-    const hasAdminInList = rolesList.some((r) => {
-      const a = normalizeRoleAlias(r);
-      return a === 'admin' || a === 'super_admin';
-    });
-    const cleanRolesList =
-      hasNonReqInList && !hasAdminInList
-        ? rolesList.filter((r) => normalizeRoleAlias(r) !== 'requestor')
-        : rolesList;
+    const cleanRolesList = rolesList;
     const hasAddedNonAdminRole = cleanRolesList.some((r) => {
       const a = normalizeRoleAlias(r);
       return a && a !== 'admin' && a !== 'super_admin';
@@ -3624,20 +3620,6 @@
           <div id="globalSettingsFeedback" class="alert-banner hidden"></div>
 
           <div class="global-settings-icon-row">
-            <div class="settings-icon-item" id="showSigSettingsItem" data-label="Show Signature">
-              <button
-                type="button"
-                id="openShowSigModalBtn"
-                class="ghost-3d-btn settings-icon-btn"
-                aria-label="Show Signature"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              </button>
-            </div>
-
             <div class="settings-icon-item" id="sigChangeSettingsItem" data-label="Change Signature">
               <button
                 type="button"
@@ -3702,12 +3684,12 @@
               <small id="globalSigStatusMeta" class="sig-user-status-meta"></small>
             </div>
             <div id="globalSigStatusReason" class="sig-user-compare-reason hidden"></div>
-            <div class="sig-user-compare-grid">
+            <div class="sig-user-compare-grid" id="globalSigCompareGrid">
               <div class="sig-user-compare-slot">
-                <span class="sig-slot-label">Old Signature <small>(Dating Signature)</small></span>
+                <span class="sig-slot-label" id="globalSigOldLabel">Active Signature</span>
                 <div id="globalSigOldFrame" class="sig-frame-box compact"></div>
               </div>
-              <div class="sig-user-compare-slot">
+              <div class="sig-user-compare-slot hidden" id="globalSigNewSlot">
                 <span class="sig-slot-label">New Signature <small>(Binagong Signature)</small></span>
                 <div id="globalSigNewFrame" class="sig-frame-box compact"></div>
               </div>
@@ -4042,14 +4024,31 @@
     function setSigComparisonFrame(frameEl, dataUrl, emptyText) {
       if (!frameEl) return;
       frameEl.innerHTML = '';
+      frameEl.style.display = 'flex';
+      frameEl.style.alignItems = 'center';
+      frameEl.style.justifyContent = 'center';
+      frameEl.style.overflow = 'hidden';
+      frameEl.style.padding = '6px 10px';
+      frameEl.style.background = '#ffffff';
+      frameEl.style.minHeight = '84px';
+      frameEl.style.height = 'auto';
+      frameEl.style.borderRadius = '10px';
+      frameEl.style.border = '1px solid rgba(15, 23, 42, 0.16)';
       if (dataUrl && typeof dataUrl === 'string') {
         const img = document.createElement('img');
         img.src = dataUrl;
         img.alt = emptyText || 'Signature';
+        img.style.maxHeight = '68px';
+        img.style.maxWidth = '100%';
+        img.style.width = 'auto';
+        img.style.height = 'auto';
+        img.style.objectFit = 'contain';
+        img.style.display = 'block';
         frameEl.appendChild(img);
       } else {
         const span = document.createElement('span');
         span.className = 'sig-empty-note';
+        span.style.color = '#64748b';
         span.textContent = emptyText || 'No signature';
         frameEl.appendChild(span);
       }
@@ -4131,11 +4130,11 @@
         metaText = userRec?.updatedAt ? `Updated ${userRec.updatedAt}` : (sigState.registeredAt ? `Registered ${sigState.registeredAt}` : '');
         oldSig = userRec?.previousSignature || latestApprovedReq?.currentSignature || archivedHist?.signatureDataUrl || null;
         newSig = sigState.specimenSignature || userRec?.specimenSignature || null;
-      } else if (sigState.specimenSignature) {
+      } else if (sigState.specimenSignature || userRec?.specimenSignature || userRec?.signatureUrl || userRec?.signature_data_url || identity?.specimenSignature) {
         statusText = 'Active Signature';
         statusTone = 'approved';
         metaText = sigState.registeredAt ? `Registered ${sigState.registeredAt}` : '';
-        oldSig = sigState.specimenSignature;
+        oldSig = sigState.specimenSignature || userRec?.specimenSignature || userRec?.signatureUrl || userRec?.signature_data_url || identity?.specimenSignature || null;
         newSig = null;
       } else {
         card.classList.add('hidden');
@@ -4159,8 +4158,26 @@
           reasonEl.classList.add('hidden');
         }
       }
-      setSigComparisonFrame(oldFrame, oldSig, 'No prior signature');
-      setSigComparisonFrame(newFrame, newSig, newEmptyNote);
+      const activeFallbackSig = oldSig || sigState.specimenSignature || userRec?.specimenSignature || userRec?.signatureUrl || userRec?.signature_data_url || identity?.specimenSignature || null;
+      setSigComparisonFrame(oldFrame, activeFallbackSig, 'No signature registered yet');
+      const oldLabelEl = document.getElementById('globalSigOldLabel');
+      const newSlotEl = document.getElementById('globalSigNewSlot');
+      const compareGridEl = document.getElementById('globalSigCompareGrid');
+      const hasNewSig = Boolean(newSig);
+      if (oldLabelEl) {
+        oldLabelEl.innerHTML = hasNewSig
+          ? 'Old Signature <small>(Dating Signature)</small>'
+          : 'Active Signature';
+      }
+      if (newSlotEl) {
+        newSlotEl.classList.toggle('hidden', !hasNewSig);
+      }
+      if (compareGridEl) {
+        compareGridEl.style.gridTemplateColumns = hasNewSig ? '' : '1fr';
+      }
+      if (hasNewSig) {
+        setSigComparisonFrame(newFrame, newSig, newEmptyNote);
+      }
     }
 
     function openSigChangeModal({ prefillReason = '', raiseAboveSecurity = false } = {}) {
@@ -4856,41 +4873,41 @@
               ? 'Your Account & Signature Are Activated'
               : 'Welcome Back — Signature Active Again';
 
-            // Single quiet heads-up toast on initial activation / 30+ day return (no bell ring, no device popup)
-            showHeadsUpNotification({
-              title: notifTitle,
-              message: isFirstActivation
-                ? 'Official signature confirmed and activated. Document signing is unlocked.'
-                : 'Welcome back! Your signature is active again for this session.',
-              type: 'signature',
-              dedupeKey: `${isFirstActivation ? 'sig_first_act' : 'sig_welcome_back'}_${actorKey}`,
-              playSound: false,
-              notifyDevice: false,
-            });
+            if (!isFirstActivation) {
+              // Single quiet heads-up toast on 30+ day return (no bell ring, no device popup)
+              showHeadsUpNotification({
+                title: notifTitle,
+                message: 'Welcome back! Your signature is active again for this session.',
+                type: 'signature',
+                dedupeKey: `sig_welcome_back_${actorKey}`,
+                playSound: false,
+                notifyDevice: false,
+              });
+            }
 
             try {
               if (Store?.addNotification) {
-                const userNotif = Store.addNotification(
-                  {
-                    targetRole: 'User',
-                    targetUid: sigActorUid,
-                    targetEmail: sigActorEmail,
-                    title: notifTitle,
-                    message: isFirstActivation
-                      ? `Hi ${sigActorName}, your account and official e-signature have been activated for your ${sigActorRole} portal. You can now sign and process documents.`
-                      : `Welcome back, ${sigActorName}! Your e-signature is active again for your ${sigActorRole} portal after more than 30 days away.`,
-                    type: 'signature',
-                    ref: sigActorEmail || sigActorRole,
-                  },
-                  {
-                    silent: true,
-                    extraEmails: sigActorEmail ? [sigActorEmail] : [],
-                    stage: isFirstActivation ? 'Account & Signature Activated' : 'Signature Reactivated',
-                    actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
+                if (!isFirstActivation) {
+                  const userNotif = Store.addNotification(
+                    {
+                      targetRole: 'User',
+                      targetUid: sigActorUid,
+                      targetEmail: sigActorEmail,
+                      title: notifTitle,
+                      message: `Welcome back, ${sigActorName}! Your e-signature is active again for your ${sigActorRole} portal after more than 30 days away.`,
+                      type: 'signature',
+                      ref: sigActorEmail || sigActorRole,
+                    },
+                    {
+                      silent: true,
+                      extraEmails: sigActorEmail ? [sigActorEmail] : [],
+                      stage: 'Signature Reactivated',
+                      actions: [{ label: 'Open Portal', url: window.location.pathname || '/html/auth/index.html', variant: 'primary' }],
+                    }
+                  );
+                  if (userNotif?.id !== undefined) {
+                    knownUnreadNotifIds.add(String(userNotif.id));
                   }
-                );
-                if (userNotif?.id !== undefined) {
-                  knownUnreadNotifIds.add(String(userNotif.id));
                 }
                 if (String(sigActorRole).toLowerCase() !== 'admin') {
                   Store.addNotification(
@@ -5281,12 +5298,12 @@
   }
 
   const REQUESTABLE_NON_ADMIN_ROLES = [
+    'Requestor',
     'Department Head',
     'Warehouse Head',
     'Budget Officer',
     'Internal Auditor',
     'General Manager',
-    'Canvasing',
     'BAC Member',
     'BAC Vice-Chairperson',
     'BAC Chairperson',
@@ -5530,8 +5547,7 @@
         <div class="role-req-modal-head">
           <div>
             <h3 id="roleReqModalTitle">Request Additional Role</h3>
-            <p class="role-req-modal-sub">Admin approval is required before a new role becomes active. Admin role cannot be requested.</p>
-          </div>
+              </div>
           <button type="button" class="role-req-modal-close" id="roleReqCloseBtn" aria-label="Close">&#10005;</button>
         </div>
         <div class="role-req-section">

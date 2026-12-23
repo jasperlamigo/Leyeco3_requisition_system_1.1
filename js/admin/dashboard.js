@@ -55,12 +55,7 @@ function getUserAllRoles(u) {
     seen.add(key);
     deduped.push(clean);
   });
-  const hasNonReq = deduped.some((r) => r.toLowerCase() !== 'requestor');
-  const hasAdmin = deduped.some((r) => {
-    const k = r.toLowerCase();
-    return k === 'admin' || k === 'super_admin';
-  });
-  return (hasNonReq && !hasAdmin ? deduped.filter((r) => r.toLowerCase() !== 'requestor') : deduped).slice(0, 12);
+  return deduped.slice(0, 12);
 }
 
 const adminExtraRolesDraft = new Map();
@@ -95,12 +90,7 @@ function collectUserRolesFromRow(userId, fallbackUser = null, overrides = null) 
     seen.add(key);
     combined.push(clean);
   });
-  const hasNonReq = combined.some((r) => r.toLowerCase() !== 'requestor');
-  const hasAdmin = combined.some((r) => {
-    const k = r.toLowerCase();
-    return k === 'admin' || k === 'super_admin';
-  });
-  const finalRoles = (hasNonReq && !hasAdmin ? combined.filter((r) => r.toLowerCase() !== 'requestor') : combined).slice(0, 12);
+  const finalRoles = combined.slice(0, 12);
   return {
     role: finalRoles[0] || '',
     secondaryRole: finalRoles[1] || '',

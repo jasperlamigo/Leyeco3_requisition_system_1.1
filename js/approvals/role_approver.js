@@ -762,12 +762,15 @@
   function getApproverHistoryEntries(requisitions) {
     return requisitions
       .map((req) => {
-        const roleEntries = (req.approval_history || []).filter((h) => matchesRoleAlias(h.role, ROLE));
+        const roleEntries = [
+          ...(Array.isArray(req.approval_history) ? req.approval_history : []),
+          ...(Array.isArray(req.approvalHistory) ? req.approvalHistory : []),
+        ].filter((h) => matchesRoleAlias(h.role, ROLE));
         const awaitingMe =
           matchesRoleAlias(req.current_stage, ROLE) &&
           req.status === 'Pending Approval' &&
           !isSelfApprovalRestricted(req);
-        if (!roleEntries.length && !awaitingMe) return null;
+        if (!roleEntries.length) return null;
 
         const latestRoleEntry = roleEntries.length ? roleEntries[roleEntries.length - 1] : null;
         return {
@@ -1196,21 +1199,21 @@
     });
 
     if (Store.isLoadingInitialData?.() && !q && Store.buildSkeletonRowsHtml) {
-      approverHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(6, 4);
+      approverHistoryTableBody.innerHTML = Store.buildSkeletonRowsHtml(5, 4);
       return;
     }
 
     if (!filtered.length) {
       approverHistoryTableBody.innerHTML = Store.buildFriendlyEmptyRowHtml
         ? Store.buildFriendlyEmptyRowHtml({
-            colSpan: 6,
+            colSpan: 5,
             title: q ? 'No matching approval records' : 'No approval history yet',
             subtitle: q
               ? 'Try another search term or switch the status filter.'
               : `No staff submissions or ${DISPLAY_ROLE} approval records match this filter.`,
             icon: q ? 'search' : 'inbox',
           })
-        : `<tr><td colspan="6" class="empty-cell">No staff submissions or ${escapeHtml(DISPLAY_ROLE)} approval records match this filter.</td></tr>`;
+        : `<tr><td colspan="5" class="empty-cell">No staff submissions or ${escapeHtml(DISPLAY_ROLE)} approval records match this filter.</td></tr>`;
       return;
     }
 
@@ -1247,11 +1250,6 @@
               <div><small style="color: var(--text-muted);">${escapeHtml(req.status)}</small></div>
             </td>
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
-            <td>
-              <div style="display:flex;gap:0.4rem;align-items:center;">
-                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View Requisition Form" title="View Requisition Form"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
-              </div>
-            </td>
           </tr>`;
       })
       .join('');
@@ -1259,7 +1257,11 @@
 
   function renderApprovalHistoryCards(req) {
     if (!reviewHistoryGrid) return;
-    const history = req.approval_history || [];
+    const rawHistory = [
+      ...(Array.isArray(req.approval_history) ? req.approval_history : []),
+      ...(Array.isArray(req.approvalHistory) ? req.approvalHistory : []),
+    ];
+    const history = rawHistory;
 
     if (!history.length) {
       reviewHistoryGrid.innerHTML = `<div class="empty-cell" style="grid-column: 1 / -1;">No signatures recorded on this requisition yet.</div>`;

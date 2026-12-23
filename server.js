@@ -635,6 +635,7 @@ const ALLOWED_PRIMARY_ROLES = new Set([
   'BAC Vice -Chairperson',
   'BAC Chairperson',
   'BAC Secretary',
+  'Supplier',
   'Admin',
 ]);
 
@@ -1002,6 +1003,8 @@ function roleRedirectForDb(role) {
     case 'bac vice -chairperson':
     case 'bac chairperson':
       return '../bac/abstract.html';
+    case 'supplier':
+      return '../supplier/dashboard.html';
     case 'bac secretary':
     case 'bac_secretary':
       return '../bac/canvassing.html';
@@ -2231,8 +2234,7 @@ app.post('/api/db/auth/register', async (req, res) => {
       pushRole(rawSecRole);
       rawRolesArr.forEach(pushRole);
     }
-    const hasNonReq = dedupRoles.some((r) => r.toLowerCase() !== 'requestor' && r.toLowerCase() !== 'requester');
-    const safeRoles = (hasNonReq ? dedupRoles.filter((r) => r.toLowerCase() !== 'requestor' && r.toLowerCase() !== 'requester') : dedupRoles).slice(0, 12);
+    const safeRoles = dedupRoles.slice(0, 12);
     const finalPrimary = safeRoles[0] || safeRole;
     const safeSecRole = safeRoles[1] || '';
 
@@ -2333,14 +2335,6 @@ app.post('/api/db/auth/register', async (req, res) => {
           ],
         })
       : Promise.resolve({ sent: false, configured: false }),
-    sendServerNotificationEmail(req, {
-      to: [email],
-      title: 'Welcome to Requisition System',
-      message: `Hi ${fullName}, your Requisition System account (${department} — ${safeRole}) is now active and ready to use.`,
-      ref: email,
-      stage: 'Account Active',
-      actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
-    }),
   ]);
 
   const adminNotified =
@@ -2414,8 +2408,7 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       seen.add(key);
       out.push(val);
     });
-    const hasNonReq = out.some((r) => r.toLowerCase() !== 'requestor');
-    const clean = (hasNonReq ? out.filter((r) => r.toLowerCase() !== 'requestor') : out).slice(0, 12);
+    const clean = out.slice(0, 12);
     return clean.length ? clean : [role];
   })();
   const finalPrimaryRole = requestedRoles[0] || role;
@@ -2558,14 +2551,6 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
           ],
         })
       : Promise.resolve({ sent: false, configured: false }),
-    sendServerNotificationEmail(req, {
-      to: [email],
-      title: 'Welcome to Requisition System',
-      message: `Hi ${fullName}, your Requisition System account (${department} — ${role}) is now active and ready to use.`,
-      ref: email,
-      stage: 'Account Active',
-      actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
-    }),
   ]);
 
   const adminNotified =
@@ -4849,8 +4834,7 @@ app.post('/api/db/admin/sync-firestore-user', async (req, res) => {
       seen.add(key);
       cleaned.push(val);
     });
-    const hasNonReq = cleaned.some((r) => r.toLowerCase() !== 'requestor');
-    target.roles = (hasNonReq ? cleaned.filter((r) => r.toLowerCase() !== 'requestor') : cleaned).slice(0, 12);
+    target.roles = cleaned.slice(0, 12);
     if (target.roles.length) {
       target.role = target.roles[0];
       target.secondary_role = target.roles[1] || '';

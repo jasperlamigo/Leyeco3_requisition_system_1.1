@@ -359,7 +359,10 @@ service cloud.firestore {
         data.numericId is number && data.numericId >= 1 &&
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
-        data.department is string && data.department.size() >= 1 && data.department.size() <= 120 &&
+        data.department is string && data.department.size() <= 120 && (
+          (data.role in ['Supplier', 'supplier'] && (data.department == '' || data.department == 'External Supplier')) ||
+          (!(data.role in ['Supplier', 'supplier']) && data.department.size() >= 1)
+        ) &&
         data.gender is string && data.gender in ['male', 'female'] && data.gender.size() <= 10 &&
         data.role is string && data.role.size() <= 60 && data.role in [
           '',
@@ -377,7 +380,9 @@ service cloud.firestore {
           'BAC Vice -Chairperson',
           'BAC Chairperson',
           'BAC Secretary',
-          'Admin'
+          'Admin',
+          'Supplier',
+          'supplier'
         ] &&
         data.secondaryRole is string && data.secondaryRole.size() <= 60 && data.secondaryRole in [
           '',
@@ -400,6 +405,21 @@ service cloud.firestore {
           data.roles is list &&
           data.roles.size() <= 12
         )) &&
+        // Strict blind-bidding isolation: external Supplier cannot be combined with internal roles
+        (
+          !(data.role in ['Supplier', 'supplier']) ||
+          (
+            data.secondaryRole == '' &&
+            (!('roles' in data) || (
+              data.roles.size() <= 1 &&
+              data.roles.hasOnly(['Supplier', 'supplier'])
+            ))
+          )
+        ) &&
+        (
+          data.role in ['Supplier', 'supplier'] ||
+          (!('roles' in data) || !data.roles.hasAny(['Supplier', 'supplier']))
+        ) &&
         data.status is string && data.status.size() <= 24 && data.status in ['pending', 'active', 'inactive', 'deactivated', 'rejected'] &&
         data.avatarUrl is string && data.avatarUrl.size() <= 150000 &&
         data.createdAt is timestamp &&

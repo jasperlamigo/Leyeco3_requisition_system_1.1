@@ -134,6 +134,7 @@
                 <option value="BAC Vice-Chairperson">BAC Vice-Chairperson</option>
                 <option value="BAC Chairperson">BAC Chairperson</option>
                 <option value="BAC Secretary">BAC Secretary</option>
+                <option value="Supplier">Supplier (External)</option>
                 <option value="Admin" data-admin-role-option="true">Admin</option>
               </select>
               <button type="button" id="regAddRoleBtn" class="reg-role-add-btn" title="Add another role" aria-label="Add another role">
@@ -143,6 +144,7 @@
             <div id="regExtraRolePicker" class="reg-extra-role-picker hidden">
               <select id="regSecondaryRole" aria-label="Choose additional role">
                 <option value="">Select additional role...</option>
+                <option value="Requestor">Requestor</option>
                 <option value="Department Head">Department Head</option>
                 <option value="Warehouse Head">Warehouse Head</option>
                 <option value="Budget Officer">Budget Officer</option>
@@ -198,7 +200,7 @@
             <small id="regEmailVerifyStatus" class="reg-verify-status hidden" aria-live="polite"></small>
           </div>
 
-          <div class="input-row">
+          <div class="input-row" id="regPasswordRow">
             <div class="input-group">
               <label for="regPassword">Password <span id="regPasswordOptTag" class="reg-pass-opt-tag hidden">(Optional: Link Password)</span></label>
               <div class="password-box">

@@ -121,7 +121,6 @@ if (host) {
       <div class="panel-head" style="padding:0 0 0.75rem;">
         <div>
           <h3 style="margin:0;">Live Inventory &amp; Auto-Stock Branching</h3>
-          <span class="panel-hint">Automatically compares Pending Stock Check PRs against Firestore <code>inventory</code>.</span>
         </div>
       </div>
 
@@ -130,7 +129,12 @@ if (host) {
         <input type="text" id="whInvUnit" placeholder="Unit (ream / pc / box)" required />
         <input type="number" id="whInvQty" min="0" value="0" placeholder="Qty on Hand" required />
         <input type="number" id="whInvReorder" min="0" value="5" placeholder="Reorder Pt" />
-        <button type="submit" class="primary-3d-btn">+ Add / Update Stock</button>
+        <button type="submit" class="wh-inv-add-icon-btn" aria-label="Add or Update Stock" title="Add / Update Stock">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
       </form>
 
       <div class="table-wrap" style="margin-bottom:1rem;">
@@ -244,11 +248,12 @@ if (host) {
       const classified = classifyStockBranch(req.items || [], inventory);
       const auditEntry = {
         actorUid: currentUser.uid,
-        role: 'warehouse_head',
-        action: risNo ? `Stock Check (${branch}) — ${risNo}` : `Stock Check (${branch})`,
+        approverName: u.fullName || u.name || currentUser.displayName || currentUser.email || 'Warehouse Head',
+        role: 'Warehouse Head',
+        action: risNo ? `Stock Check (${branch}) — ${risNo}` : `Approved & Routed (${branch})`,
         signatureRef: sigRef,
         remarks: `Routed to ${nextStatus}`,
-        timestamp: new Date().toISOString(),
+        timestamp: new Date().toLocaleString('en-PH'),
       };
 
       await updateDoc(doc(db, 'requisitions', reqId), {

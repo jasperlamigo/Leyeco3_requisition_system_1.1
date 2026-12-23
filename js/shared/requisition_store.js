@@ -1515,6 +1515,7 @@
     items,
     signatureDataUrl,
     submittedByRole = null,
+    customRfSeq = 0,
   }) {
     const list = getRequisitions();
     const numericId = generateUniqueNumericId(list);
@@ -1538,6 +1539,7 @@
       id: numericId,
       reqId,
       rf_control_no: rfControlNo,
+      customRfSeq: Number.isInteger(Number(customRfSeq)) && Number(customRfSeq) > 0 ? Number(customRfSeq) : 0,
       date: formatDateOnly(),
       department,
       requestor: requestorName,

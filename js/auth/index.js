@@ -345,6 +345,9 @@ function getRedirectForRole(role) {
   ) {
     return "../bac/abstract.html";
   }
+  if (normalized === "supplier") {
+    return "../supplier/dashboard.html";
+  }
   if (
     normalized === "bac secretary" ||
     normalized === "bac_secretary"
