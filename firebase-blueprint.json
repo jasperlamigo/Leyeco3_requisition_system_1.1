@@ -333,6 +333,10 @@
             "Auditor",
             "General Manager",
             "BAC Canvassing",
+            "Warehouse Receiving",
+            "Warehouse Partial Delivery (Backorder)",
+            "Completed & Archived",
+            "Completed - Issued from Stock",
             "Returned to Requestor",
             "Cancelled"
           ],
@@ -347,9 +351,17 @@
             "Returned",
             "Disapproved",
             "Cancelled",
-            "Completed"
+            "Completed",
+            "Pending Dept Head",
+            "Pending Stock Check",
+            "Completed - Issued from Stock",
+            "Pending Funds Check",
+            "Pending Pre-Audit",
+            "Pending GM Approval",
+            "For BAC Canvassing",
+            "Returned / Rejected"
           ],
-          "maxLength": 32,
+          "maxLength": 40,
           "description": "Workflow status."
         },
         "submittedByRole": {

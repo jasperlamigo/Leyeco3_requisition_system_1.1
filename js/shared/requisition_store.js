@@ -876,29 +876,8 @@
     });
   }
 
-  function isSelfApprovalBlocked(req, userOverride = null) {
-    if (!req) return false;
-    if (req.selfApprovalExempt === true) return false;
-    const u = userOverride && typeof userOverride === 'object' ? userOverride : resolveSessionUserObj() || {};
-    if (isUserAdmin(u)) return false;
-
-    const authUid = String(global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || u.uid || '').trim();
-    const reqOwnerUid = String(req.ownerUid || req.requestorUid || '').trim();
-    if (authUid && reqOwnerUid) {
-      return authUid === reqOwnerUid;
-    }
-
-    const curEmail = String(u.email || global.LeyecoFirebaseSDK?.getAuthUser?.()?.email || '').trim().toLowerCase();
-    const reqEmail = String(req.requestor_email || '').trim().toLowerCase();
-    if (curEmail && reqEmail) {
-      return curEmail === reqEmail;
-    }
-
-    const curName = String(u.full_name || u.name || '').trim().toLowerCase();
-    const reqName = String(req.requestor || '').trim().toLowerCase();
-    if (!reqOwnerUid && !reqEmail && curName && reqName) {
-      return curName === reqName;
-    }
+  function isSelfApprovalBlocked(_req, _userOverride = null) {
+    // Own-role stages auto-approve on submission and authorized approvers are allowed to sign their own role stage.
     return false;
   }
 
@@ -1418,7 +1397,7 @@
     let val = h >>> 0;
     for (let i = 0; i < length; i += 1) {
       out += SAFE_ID_ALPHABET[val % SAFE_ID_ALPHABET.length];
-      val = Math.floor(val / SAFE_ID_ALPHABET.length) ^ ((val << 5) >>> 0);
+      val = (Math.floor(val / SAFE_ID_ALPHABET.length) ^ ((val << 5) >>> 0)) >>> 0;
     }
     return out;
   }
@@ -5302,18 +5281,27 @@
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
+    let canSyncReqStage = false;
     if (hitReq) {
-      hitReq.current_stage = 'Warehouse Receiving';
+      const prevStatus = String(hitReq.status || '').trim();
+      const isTerminal = ['Completed', 'Completed - Issued from Stock', 'Cancelled'].includes(prevStatus);
+      canSyncReqStage = !isTerminal && !isSelfApprovalBlocked(hitReq);
+      if (!isTerminal) {
+        hitReq.current_stage = 'Warehouse Receiving';
+        if (!hitReq.status || hitReq.status === 'Pending Approval') {
+          hitReq.status = 'For BAC Canvassing';
+        }
+      }
       if (!item.reqOwnerUid && hitReq.ownerUid) item.reqOwnerUid = hitReq.ownerUid;
     }
 
-    return { pos, item, reqs, hitReq };
+    return { pos, item, reqs, hitReq, canSyncReqStage };
   }
 
   function generatePurchaseOrder(poAwardId, customDetails = {}) {
     const built = buildPoIssuedState(poAwardId, customDetails);
     if (!built) return null;
-    const { pos, item, reqs, hitReq } = built;
+    const { pos, item, reqs, hitReq, canSyncReqStage } = built;
     savePurchaseOrders(pos);
     if (hitReq) saveRequisitions(reqs);
 
@@ -5341,7 +5329,7 @@
     );
     pushCloud((sdk) => {
       const ops = [sdk.savePurchaseOrder(item)];
-      if (hitReq) {
+      if (hitReq && canSyncReqStage) {
         ops.push(
           sdk.updateRequisitionStageStatus
             ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
@@ -5376,13 +5364,13 @@
     if (!built) {
       throw new Error('Purchase Order record was not found.');
     }
-    const { pos, item, reqs, hitReq } = built;
+    const { pos, item, reqs, hitReq, canSyncReqStage } = built;
 
     const poSaved = await sdk.savePurchaseOrder(item);
     if (!poSaved) {
       throw new Error('Cloud Firestore rejected issuing this Purchase Order. Please verify your role and connection.');
     }
-    if (hitReq) {
+    if (hitReq && canSyncReqStage) {
       try {
         if (sdk.updateRequisitionStageStatus) {
           await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });
@@ -5534,21 +5522,27 @@
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
+    let canSyncReqStage = false;
     if (hitReq) {
-      hitReq.status = 'Completed';
-      hitReq.current_stage = 'Completed & Archived';
+      const prevStatus = String(hitReq.status || '').trim();
+      const isTerminal = ['Completed', 'Completed - Issued from Stock', 'Cancelled'].includes(prevStatus);
+      canSyncReqStage = !isTerminal && !isSelfApprovalBlocked(hitReq);
+      if (!isTerminal) {
+        hitReq.status = 'Completed';
+        hitReq.current_stage = 'Completed & Archived';
+      }
       if (record.requestor === 'Staff Requestor' && hitReq.requestor) {
         record.requestor = hitReq.requestor;
       }
     }
 
-    return { pos, item, archive, record, reqs, hitReq };
+    return { pos, item, archive, record, reqs, hitReq, canSyncReqStage };
   }
 
   function completeDeliveryAndArchive({ poId, receivedItems, remarks, receivedBy }) {
     const built = buildCompletedDeliveryState({ poId, receivedItems, remarks, receivedBy });
     if (!built) return null;
-    const { pos, item, archive, record, reqs, hitReq } = built;
+    const { pos, item, archive, record, reqs, hitReq, canSyncReqStage } = built;
 
     savePurchaseOrders(pos);
     saveArchiveRecords(archive);
@@ -5582,7 +5576,7 @@
           ? sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
           : sdk.savePurchaseOrder(item),
       ];
-      if (hitReq) {
+      if (hitReq && canSyncReqStage) {
         ops.push(
           sdk.updateRequisitionStageStatus
             ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
@@ -5605,7 +5599,7 @@
     if (!built) {
       throw new Error('Purchase Order record was not found.');
     }
-    const { pos, item, archive, record, reqs, hitReq } = built;
+    const { pos, item, archive, record, reqs, hitReq, canSyncReqStage } = built;
 
     const poSaved = sdk.updatePurchaseOrderStatus
       ? await sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
@@ -5613,7 +5607,7 @@
     if (!poSaved) {
       throw new Error('Cloud Firestore rejected completing this Purchase Order delivery.');
     }
-    if (hitReq) {
+    if (hitReq && canSyncReqStage) {
       try {
         if (sdk.updateRequisitionStageStatus) {
           await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });
@@ -5677,24 +5671,30 @@
 
     const reqs = getRequisitions();
     const hitReq = reqs.find((r) => r.rf_control_no === item.reqNo);
-    if (hitReq && hitReq.status !== 'Completed') {
+    const prevStatus = String(hitReq?.status || '').trim();
+    const isTerminal = ['Completed', 'Completed - Issued from Stock', 'Cancelled'].includes(prevStatus);
+    const canSyncReqStage = Boolean(hitReq && !isTerminal && !isSelfApprovalBlocked(hitReq));
+    if (hitReq && !isTerminal) {
       hitReq.current_stage = 'Warehouse Partial Delivery (Backorder)';
+      if (!hitReq.status || hitReq.status === 'Pending Approval') {
+        hitReq.status = 'For BAC Canvassing';
+      }
     }
 
     const backorderCount = (item.receivedItems || []).filter(
       (ri) => Number(ri.receivedQty ?? 0) < Number(ri.orderedQty ?? ri.qty ?? 0)
     ).length;
 
-    return { pos, item, reqs, hitReq, receiverName, cleanRemarks, backorderCount };
+    return { pos, item, reqs, hitReq, receiverName, cleanRemarks, backorderCount, canSyncReqStage };
   }
 
   function logPartialDelivery({ poId, receivedItems, remarks, receivedBy }) {
     const built = buildPartialDeliveryState({ poId, receivedItems, remarks, receivedBy });
     if (!built) return null;
-    const { pos, item, reqs, hitReq, receiverName, backorderCount } = built;
+    const { pos, item, reqs, hitReq, receiverName, backorderCount, canSyncReqStage } = built;
 
     savePurchaseOrders(pos);
-    if (hitReq && hitReq.status !== 'Completed') saveRequisitions(reqs);
+    if (hitReq && canSyncReqStage) saveRequisitions(reqs);
 
     const purPartialNotif = addNotification(
       {
@@ -5725,7 +5725,7 @@
           ? sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
           : sdk.savePurchaseOrder(item),
       ];
-      if (hitReq) {
+      if (hitReq && canSyncReqStage) {
         ops.push(
           sdk.updateRequisitionStageStatus
             ? sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status })
@@ -5749,7 +5749,7 @@
     if (!built) {
       throw new Error('Purchase Order record was not found.');
     }
-    const { pos, item, reqs, hitReq, receiverName, backorderCount } = built;
+    const { pos, item, reqs, hitReq, receiverName, backorderCount, canSyncReqStage } = built;
 
     const poSaved = sdk.updatePurchaseOrderStatus
       ? await sdk.updatePurchaseOrderStatus(item, item.status, { receivingRemarks: item.receivingRemarks })
@@ -5757,7 +5757,7 @@
     if (!poSaved) {
       throw new Error('Cloud Firestore rejected updating this Purchase Order delivery.');
     }
-    if (hitReq && hitReq.status !== 'Completed') {
+    if (hitReq && canSyncReqStage) {
       try {
         if (sdk.updateRequisitionStageStatus) {
           await sdk.updateRequisitionStageStatus(hitReq, { currentStage: hitReq.current_stage, status: hitReq.status });

@@ -178,17 +178,40 @@ const VALID_REQUISITION_STAGES = new Set([
   'Auditor',
   'General Manager',
   'BAC Canvassing',
+  'Warehouse Receiving',
+  'Warehouse Partial Delivery (Backorder)',
+  'Completed & Archived',
+  'Completed - Issued from Stock',
   'Returned to Requestor',
   'Cancelled',
 ]);
 
-const VALID_REQUISITION_STATUSES = new Set([
+const VALID_REQUISITION_STATUS_LIST = [
   'Pending Approval',
   'Approved',
   'Returned',
   'Disapproved',
   'Cancelled',
   'Completed',
+  'Pending Dept Head',
+  'Pending Stock Check',
+  'Completed - Issued from Stock',
+  'Pending Funds Check',
+  'Pending Pre-Audit',
+  'Pending GM Approval',
+  'For BAC Canvassing',
+  'Returned / Rejected',
+];
+
+const VALID_REQUISITION_STATUSES = new Set(VALID_REQUISITION_STATUS_LIST);
+
+const PENDING_ACTIONABLE_REQUISITION_STATUSES = new Set([
+  'Pending Approval',
+  'Pending Dept Head',
+  'Pending Stock Check',
+  'Pending Funds Check',
+  'Pending Pre-Audit',
+  'Pending GM Approval',
 ]);
 
 const VALID_NOTIF_TYPES = new Set([
@@ -469,7 +492,7 @@ function displayNow() {
   });
 }
 
-function handleFirestoreError(error, operationType, path) {
+function handleFirestoreError(error, operationType, path, details = null) {
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -489,6 +512,9 @@ function handleFirestoreError(error, operationType, path) {
     operationType,
     path,
   };
+  if (details && typeof details === 'object') {
+    errInfo.details = details;
+  }
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(`${errInfo.error} [${operationType} -> ${path}]`);
 }
@@ -696,7 +722,7 @@ function mapRoleRequestDocToApp(data) {
 }
 
 function mapRequisitionDocToApp(data) {
-  return {
+  const mapped = {
     id: Number(data.numericId),
     reqId: data.reqId,
     rf_control_no: data.rfControlNo,
@@ -712,6 +738,13 @@ function mapRequisitionDocToApp(data) {
     signatories: data.signatories || {},
     approval_history: Array.isArray(data.approvalHistory) ? data.approvalHistory : [],
   };
+  if (typeof data.ris_no === 'string' && data.ris_no) mapped.ris_no = data.ris_no;
+  if (typeof data.risNo === 'string' && data.risNo) mapped.risNo = data.risNo;
+  if (typeof data.stock_result === 'string' && data.stock_result) mapped.stock_result = data.stock_result;
+  if (typeof data.issued_from_stock === 'boolean') mapped.issued_from_stock = data.issued_from_stock;
+  if (typeof data.stock_branch === 'string' && data.stock_branch) mapped.stock_branch = data.stock_branch;
+  if (typeof data.partial_ris === 'boolean') mapped.partial_ris = data.partial_ris;
+  return mapped;
 }
 
 function mapChangeRequestDocToApp(data) {
@@ -2750,15 +2783,19 @@ async function upsertApproverProfile(roleKey, profile) {
 }
 
 function sanitizeItems(items) {
-  return (Array.isArray(items) ? items : []).slice(0, 50).map((it) => ({
-    qty: Number(it.qty || 1),
-    unit: safeStr(it.unit || '', 40),
-    description: safeStr(it.description || it.desc || '', 300),
-    est_unit_cost: Number(it.est_unit_cost ?? it.cost ?? 0),
-    warehouse_inventory: safeStr(it.warehouse_inventory || '', 120),
-    balance_for_purchase: safeStr(it.balance_for_purchase || '', 120),
-    remarks: safeStr(it.remarks || '', 250),
-  }));
+  return (Array.isArray(items) ? items : []).slice(0, 50).map((it) => {
+    const rawQty = Number(it?.qty ?? 1);
+    const rawCost = Number(it?.est_unit_cost ?? it?.cost ?? 0);
+    return {
+      qty: Number.isFinite(rawQty) && rawQty >= 0 ? rawQty : 1,
+      unit: safeStr(it?.unit || '', 40),
+      description: safeStr(it?.description || it?.desc || '', 300),
+      est_unit_cost: Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 0,
+      warehouse_inventory: safeStr(it?.warehouse_inventory || '', 120),
+      balance_for_purchase: safeStr(it?.balance_for_purchase || '', 120),
+      remarks: safeStr(it?.remarks || '', 250),
+    };
+  });
 }
 
 function sanitizeSignatories(sigs) {
@@ -2828,7 +2865,7 @@ async function resolveCurrentMaxRfSeqFromCloud(year) {
     const snap = await getDocs(
       query(
         collection(db, 'requisitions'),
-        where('status', 'in', ['Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed']),
+        where('status', 'in', VALID_REQUISITION_STATUS_LIST),
         limit(200)
       )
     );
@@ -3022,6 +3059,15 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
     const slotKey = opts?.slotKey ? String(opts.slotKey).trim() : '';
     const updateItems = opts?.updateItems === true || expectedStage === 'Warehouse Section Head';
 
+    let diagContext = { mode, expectedStage, slotKey };
+    const allowedReqKeys = new Set([
+      'reqId', 'numericId', 'rfControlNo', 'date', 'department', 'requestor',
+      'ownerUid', 'purpose', 'currentStage', 'status', 'submittedByRole',
+      'items', 'signatories', 'approvalHistory',
+      'ris_no', 'risNo', 'stock_result', 'issued_from_stock', 'stock_branch', 'partial_ris',
+      'createdAt', 'updatedAt',
+    ]);
+
     try {
       const txResult = await runTransaction(db, async (tx) => {
         const existingSnap = await tx.get(reqRef);
@@ -3055,7 +3101,7 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
         const liveStage = normalizeStage(live.currentStage);
         const liveRfNo = live.rfControlNo || req.rf_control_no || reqId;
 
-        if (liveStatus !== 'Pending Approval') {
+        if (!PENDING_ACTIONABLE_REQUISITION_STATUSES.has(liveStatus)) {
           const conflictErr = new Error(
             `First-to-Sign Wins: ${liveRfNo} is already ${liveStatus} (${liveStage}). Refreshing your view.`
           );
@@ -3124,6 +3170,71 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
           status: normalizeStatus(req.status),
           updatedAt: serverTimestamp(),
         };
+        if (mode === 'approve' && expectedStage === 'Warehouse Section Head') {
+          if (typeof req.ris_no === 'string' && req.ris_no.trim() && req.ris_no.trim() !== live.ris_no) {
+            updatePayload.ris_no = safeStr(req.ris_no.trim(), 40);
+          }
+          if (typeof req.risNo === 'string' && req.risNo.trim() && req.risNo.trim() !== live.risNo) {
+            updatePayload.risNo = safeStr(req.risNo.trim(), 40);
+          }
+          if (
+            typeof req.stock_result === 'string' &&
+            ['', 'in_stock', 'partial', 'out_of_stock'].includes(req.stock_result.trim()) &&
+            req.stock_result.trim() !== live.stock_result
+          ) {
+            updatePayload.stock_result = req.stock_result.trim();
+          }
+          if (typeof req.issued_from_stock === 'boolean' && req.issued_from_stock !== live.issued_from_stock) {
+            updatePayload.issued_from_stock = req.issued_from_stock;
+          }
+          if (typeof req.stock_branch === 'string' && req.stock_branch.trim() && req.stock_branch.trim() !== live.stock_branch) {
+            updatePayload.stock_branch = safeStr(req.stock_branch.trim(), 64);
+          }
+          if (typeof req.partial_ris === 'boolean' && req.partial_ris !== live.partial_ris) {
+            updatePayload.partial_ris = req.partial_ris;
+          }
+        }
+        const mergedDoc = Object.assign({}, live, updatePayload);
+        const failedChecks = [];
+        if (mergedDoc.reqId !== reqId) failedChecks.push('reqIdMatch');
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(String(mergedDoc.reqId || ''))) failedChecks.push('reqIdValid');
+        if (!(typeof mergedDoc.numericId === 'number' && mergedDoc.numericId >= 1)) failedChecks.push('numericId');
+        if (!(typeof mergedDoc.rfControlNo === 'string' && mergedDoc.rfControlNo.length >= 1 && mergedDoc.rfControlNo.length <= 40)) failedChecks.push('rfControlNo');
+        if (!(typeof mergedDoc.date === 'string' && mergedDoc.date.length >= 1 && mergedDoc.date.length <= 40)) failedChecks.push('date');
+        if (!(typeof mergedDoc.department === 'string' && mergedDoc.department.length >= 1 && mergedDoc.department.length <= 120)) failedChecks.push('dept');
+        if (!(typeof mergedDoc.requestor === 'string' && mergedDoc.requestor.length >= 1 && mergedDoc.requestor.length <= 120)) failedChecks.push('requestor');
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(String(mergedDoc.ownerUid || ''))) failedChecks.push('ownerUid');
+        if (!(typeof mergedDoc.purpose === 'string' && mergedDoc.purpose.length >= 1 && mergedDoc.purpose.length <= 1000)) failedChecks.push('purpose');
+        if (!(typeof mergedDoc.submittedByRole === 'string' && mergedDoc.submittedByRole.length <= 60)) failedChecks.push('submittedByRole');
+        if (!(Array.isArray(mergedDoc.items) && mergedDoc.items.length <= 50)) failedChecks.push('items');
+        if (!(typeof mergedDoc.signatories === 'object' && mergedDoc.signatories !== null && !Array.isArray(mergedDoc.signatories))) failedChecks.push('signatories');
+        if (!(Array.isArray(mergedDoc.approvalHistory) && mergedDoc.approvalHistory.length <= 30)) failedChecks.push('approvalHistory');
+        if (!(live.createdAt && typeof live.createdAt.toDate === 'function')) failedChecks.push('createdAt');
+        if ('stock_result' in mergedDoc && !(typeof mergedDoc.stock_result === 'string' && ['', 'in_stock', 'partial', 'out_of_stock'].includes(mergedDoc.stock_result))) failedChecks.push('stock_result');
+        if ('stock_branch' in mergedDoc && !(typeof mergedDoc.stock_branch === 'string' && mergedDoc.stock_branch.length <= 64)) failedChecks.push('stock_branch');
+        if ('ris_no' in mergedDoc && !(typeof mergedDoc.ris_no === 'string' && mergedDoc.ris_no.length <= 40)) failedChecks.push('ris_no');
+        if ('risNo' in mergedDoc && !(typeof mergedDoc.risNo === 'string' && mergedDoc.risNo.length <= 40)) failedChecks.push('risNo');
+        if ('issued_from_stock' in mergedDoc && typeof mergedDoc.issued_from_stock !== 'boolean') failedChecks.push('issued_from_stock');
+        if ('partial_ris' in mergedDoc && typeof mergedDoc.partial_ris !== 'boolean') failedChecks.push('partial_ris');
+        const missingKeys = [
+          'reqId', 'numericId', 'rfControlNo', 'date', 'department', 'requestor',
+          'ownerUid', 'purpose', 'currentStage', 'status', 'submittedByRole',
+          'items', 'signatories', 'approvalHistory', 'createdAt', 'updatedAt',
+        ].filter((k) => !(k in mergedDoc));
+        if (missingKeys.length) failedChecks.push(`missing:${missingKeys.join(',')}`);
+        const extraKeys = Object.keys(live).filter((k) => !allowedReqKeys.has(k));
+        if (extraKeys.length) failedChecks.push(`extra:${extraKeys.join(',')}`);
+
+        diagContext = {
+          failedChecks,
+          createdAtCtor: live.createdAt?.constructor?.name || typeof live.createdAt,
+          liveBytes: (() => { try { return JSON.stringify(mergedDoc).length; } catch { return -1; } })(),
+          liveStatus: String(live.status || ''),
+          liveStage: String(live.currentStage || ''),
+          nextStatus: String(updatePayload.status || ''),
+          nextStage: String(updatePayload.currentStage || ''),
+          isOwner: Boolean(live.ownerUid && live.ownerUid === auth.currentUser.uid),
+        };
         tx.update(reqRef, updatePayload);
         return true;
       });
@@ -3132,7 +3243,30 @@ async function saveRequisition(req, mode = 'create', opts = {}) {
       if (err?.isStageConflict) {
         throw err;
       }
-      handleFirestoreError(err, OperationType.UPDATE, path);
+      const shortErr = {
+        errCode: String(err?.code || ''),
+        dbId: String(firebaseConfig?.firestoreDatabaseId || '(default)'),
+      };
+      try {
+        const tok = await auth.currentUser.getIdTokenResult(false);
+        shortErr.tokVerified = Boolean(tok?.claims?.email_verified === true);
+        shortErr.provider = String(tok?.signInProvider || '');
+      } catch (_tErr) {
+        shortErr.tokVerified = 'err';
+      }
+      try {
+        const uSnap = await getDoc(doc(db, 'users', auth.currentUser.uid));
+        shortErr.uExists = uSnap.exists();
+        if (uSnap.exists()) {
+          const ud = uSnap.data() || {};
+          shortErr.uRole = ud.role;
+          shortErr.uStatus = ud.status;
+          shortErr.uRoles = Array.isArray(ud.roles) ? ud.roles : [];
+        }
+      } catch (_uErr) {
+        shortErr.uExists = 'err';
+      }
+      handleFirestoreError(err, OperationType.UPDATE, path, Object.assign(shortErr, diagContext));
     }
   } else {
     // Check if document exists in Firestore; if it was only local seed, skip remote update cleanly
@@ -4475,20 +4609,64 @@ async function updateRequisitionStageStatus(req, { currentStage, status } = {}) 
   const reqId = resolveRequisitionDocId(req, numericId, false);
   const path = `requisitions/${reqId}`;
   const docRef = doc(db, 'requisitions', reqId);
+  const isBootstrapAdmin =
+    auth.currentUser?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
   const payload = {
     updatedAt: serverTimestamp(),
   };
+  let nextStage = null;
   if (currentStage !== undefined && currentStage !== null) {
-    payload.currentStage = safeStr(currentStage, 80);
+    nextStage = normalizeStage(currentStage);
+    payload.currentStage = nextStage;
   }
   if (status !== undefined && status !== null) {
-    payload.status = safeStr(status, 32);
+    let nextStatus = normalizeStatus(status);
+    if (nextStage === 'Completed & Archived') {
+      nextStatus = 'Completed';
+    } else if (
+      (nextStage === 'Warehouse Receiving' || nextStage === 'Warehouse Partial Delivery (Backorder)') &&
+      PENDING_ACTIONABLE_REQUISITION_STATUSES.has(nextStatus)
+    ) {
+      nextStatus = 'For BAC Canvassing';
+    }
+    payload.status = nextStatus;
   }
+  let diagContext = { action: 'updateRequisitionStageStatus', requestedStage: currentStage ?? null, requestedStatus: status ?? null };
   try {
+    const existingSnap = await getDoc(docRef);
+    if (!existingSnap.exists()) return false;
+    const live = existingSnap.data() || {};
+    const liveStatus = String(live.status || '').trim();
+    const liveStage = String(live.currentStage || '').trim();
+    const isLegacyPostApproval =
+      liveStatus === 'Pending Approval' &&
+      ['BAC Canvassing', 'Warehouse Receiving', 'Warehouse Partial Delivery (Backorder)'].includes(liveStage);
+
+    if (!isBootstrapAdmin) {
+      if (['Completed', 'Completed - Issued from Stock', 'Cancelled'].includes(liveStatus)) {
+        return false;
+      }
+      if (!['Approved', 'For BAC Canvassing'].includes(liveStatus) && !isLegacyPostApproval) {
+        return false;
+      }
+    }
+
+    if (isLegacyPostApproval && (payload.status === undefined || PENDING_ACTIONABLE_REQUISITION_STATUSES.has(payload.status))) {
+      payload.status = nextStage === 'Completed & Archived' ? 'Completed' : 'For BAC Canvassing';
+    }
+
+    diagContext = {
+      action: 'updateRequisitionStageStatus',
+      liveStatus,
+      liveStage,
+      nextStatus: String(payload.status || liveStatus),
+      nextStage: String(payload.currentStage || liveStage),
+      updatedKeys: Object.keys(payload),
+    };
     await updateDoc(docRef, payload);
     return true;
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
+    handleFirestoreError(err, OperationType.UPDATE, path, diagContext);
   }
   return false;
 }
@@ -4998,7 +5176,7 @@ async function fetchCloudState(activeUser) {
       : isApprover
         ? query(
             collection(db, 'requisitions'),
-            where('status', 'in', ['Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed']),
+            where('status', 'in', VALID_REQUISITION_STATUS_LIST),
             limit(120)
           )
         : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(120));
@@ -5151,7 +5329,7 @@ function startLiveSync(activeUser, onUpdate) {
     : isApprover
       ? query(
           collection(db, 'requisitions'),
-          where('status', 'in', ['Pending Approval', 'Approved', 'Returned', 'Disapproved', 'Cancelled', 'Completed']),
+          where('status', 'in', VALID_REQUISITION_STATUS_LIST),
           limit(120)
         )
       : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(120));

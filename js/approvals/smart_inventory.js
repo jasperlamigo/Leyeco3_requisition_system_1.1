@@ -17,7 +17,6 @@ import {
   addDoc,
   getDoc,
   updateDoc,
-  arrayUnion,
   query,
   where,
   onSnapshot,
@@ -229,6 +228,16 @@ if (host) {
       const req = pendingStockReqs.find((r) => r.id === reqId);
       if (!req) return;
 
+      const reqOwnerUid = String(req.ownerUid || req.requestorUid || '').trim();
+
+      const reqStage = String(req.currentStage || '').trim();
+      if (reqStage && reqStage !== 'Warehouse Section Head' && reqStage !== 'Warehouse Head') {
+        notify(`This requisition is already at ${reqStage}. Refreshing queue.`, true);
+        return;
+      }
+
+      const rfNo = String(req.rfControlNo || req.rf_control_no || reqId).trim();
+
       // Mandatory signature gate
       const uSnap = await getDoc(doc(db, 'users', currentUser.uid)).catch(() => null);
       const u = uSnap?.exists() ? uSnap.data() : {};
@@ -242,51 +251,72 @@ if (host) {
         return;
       }
 
-      const nextStatus =
-        branch === '100% In Stock' ? 'Completed - Issued from Stock' : 'Pending Funds Check';
-      const risNo = branch !== 'Out of Stock' ? `RIS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}` : '';
+      const isFullStock = branch === '100% In Stock';
+      const isPartialStock = branch === 'Partial Stock';
+      const stockResult = isFullStock ? 'in_stock' : isPartialStock ? 'partial' : 'out_of_stock';
+      const stockBranchLabel = isFullStock
+        ? 'Branch A (In Stock)'
+        : isPartialStock
+          ? 'Branch A (Partial RIS)'
+          : 'Branch B (Out of Stock)';
+      const nextStatus = isFullStock ? 'Completed - Issued from Stock' : 'Pending Funds Check';
+      const risNo = isFullStock || isPartialStock
+        ? `RIS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
+        : '';
       const classified = classifyStockBranch(req.items || [], inventory);
       const auditEntry = {
-        actorUid: currentUser.uid,
-        approverName: u.fullName || u.name || currentUser.displayName || currentUser.email || 'Warehouse Head',
-        role: 'Warehouse Head',
-        action: risNo ? `Stock Check (${branch}) — ${risNo}` : `Approved & Routed (${branch})`,
-        signatureRef: sigRef,
-        remarks: `Routed to ${nextStatus}`,
-        timestamp: new Date().toLocaleString('en-PH'),
+        approverName: String(u.fullName || u.name || currentUser.displayName || currentUser.email || 'Warehouse Head').slice(0, 120),
+        role: 'Warehouse Section Head',
+        slotKey: 'inventory_checked',
+        action: (risNo ? `Stock Check (${branch}) — ${risNo}` : `Approved & Routed (${branch})`).slice(0, 80),
+        remarks: `Routed to ${nextStatus}`.slice(0, 400),
+        timestamp: new Date().toLocaleString('en-PH').slice(0, 64),
+        signatureDataUrl: String(sigRef).slice(0, 220000),
       };
 
-      const nextStage = nextStatus === 'Pending Funds Check' ? 'Budget Officer' : 'Warehouse Section Head';
-      await updateDoc(doc(db, 'requisitions', reqId), {
-        status: nextStatus,
-        currentStage: nextStage,
-        stock_branch: branch,
-        ...(risNo ? { risNo } : {}),
-        approvalHistory: arrayUnion(auditEntry),
-        updatedAt: serverTimestamp(),
-      }).catch((err) => notify(`Unable to update PR: ${err.message}`, true));
+      const nextStage = isFullStock ? 'Completed - Issued from Stock' : 'Budget Officer';
+      const nextHistory = Array.isArray(req.approvalHistory)
+        ? req.approvalHistory.concat([auditEntry]).slice(-30)
+        : [auditEntry];
+
+      try {
+        await updateDoc(doc(db, 'requisitions', reqId), {
+          status: nextStatus,
+          currentStage: nextStage,
+          stock_result: stockResult,
+          stock_branch: stockBranchLabel,
+          ...(isFullStock ? { issued_from_stock: true } : {}),
+          ...(isPartialStock ? { partial_ris: true } : {}),
+          ...(risNo ? { risNo, ris_no: risNo } : {}),
+          approvalHistory: nextHistory,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        notify(`Unable to update PR: ${err?.message || 'Permission denied.'}`, true);
+        return;
+      }
 
       if (risNo) {
-        lastRisRecord = { risNo, rfNo: req.rf_control_no || reqId, branch, items: classified.details, signatureRef: sigRef };
+        lastRisRecord = { risNo, rfNo, branch: stockBranchLabel, items: classified.details, signatureRef: sigRef };
         const bar = card.querySelector('#whLastRisPrintBar');
         const lbl = card.querySelector('#whLastRisPrintLabel');
-        if (lbl) lbl.textContent = `Generated ${risNo} for ${req.rf_control_no || reqId} (${branch}).`;
+        if (lbl) lbl.textContent = `Generated ${risNo} for ${rfNo} (${stockBranchLabel}).`;
         bar?.classList.remove('hidden');
       }
 
       await addDoc(collection(db, 'notifications'), {
         numericId: Date.now(),
-        targetUid: req.requestorUid || req.ownerUid || '',
-        targetRole: nextStatus === 'Pending Funds Check' ? 'Budget Officer' : 'Requestor',
-        title: `Auto-Stock Branch: ${req.rf_control_no || reqId}`,
-        message: `Warehouse Head applied "${branch}"${risNo ? ` (${risNo})` : ''} -> ${nextStatus}.`,
-        type: 'approval',
-        ref: req.rf_control_no || reqId,
+        targetUid: reqOwnerUid,
+        targetRole: isFullStock ? 'Requestor' : 'Budget Officer',
+        title: `Auto-Stock Branch: ${rfNo}`,
+        message: `Warehouse Head applied "${stockBranchLabel}"${risNo ? ` (${risNo})` : ''} -> ${nextStatus}.`,
+        type: 'signature',
+        ref: rfNo,
         read: false,
         createdAt: serverTimestamp(),
       }).catch(() => {});
 
-      notify(`Applied "${branch}"${risNo ? ` (${risNo})` : ''} -> ${nextStatus}`);
+      notify(`Applied "${stockBranchLabel}"${risNo ? ` (${risNo})` : ''} -> ${nextStatus}`);
     });
 
     return card;
@@ -336,7 +366,7 @@ if (host) {
                   ? 'Apply Partial + Funds Check'
                   : 'Route to Funds Check';
             return `<tr>
-              <td><strong>${escapeHtml(r.rf_control_no || r.id)}</strong></td>
+              <td><strong>${escapeHtml(r.rfControlNo || r.rf_control_no || r.id)}</strong></td>
               <td><small>${summary || '—'}</small></td>
               <td><span class="status-pill">${escapeHtml(res.badge)}</span></td>
               <td><button type="button" class="primary-3d-btn" data-req-id="${escapeHtml(r.id)}" data-apply-branch="${escapeHtml(res.branch)}">${btnLabel}</button></td>
@@ -366,9 +396,14 @@ if (host) {
         () => {}
       );
       onSnapshot(
-        query(collection(db, 'requisitions'), where('status', '==', 'Pending Stock Check')),
+        query(collection(db, 'requisitions'), where('status', 'in', ['Pending Stock Check', 'Pending Approval'])),
         (snap) => {
-          pendingStockReqs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          pendingStockReqs = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((r) => {
+              const st = String(r.currentStage || '').trim();
+              return st === 'Warehouse Section Head' || st === 'Warehouse Head';
+            });
           render();
         },
         () => {}
