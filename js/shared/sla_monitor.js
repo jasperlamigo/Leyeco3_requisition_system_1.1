@@ -86,7 +86,10 @@ async function runSlaCheck() {
     const overdue = [];
 
     try {
-      const snap = await getDocs(collection(db, 'requisitions'));
+      const validQueryStatuses = PENDING_STATUSES.filter((s) => s !== 'Open for Canvassing');
+      const snap = await getDocs(
+        query(collection(db, 'requisitions'), where('status', 'in', validQueryStatuses))
+      );
       snap.docs.forEach((docSnap) => {
         const d = docSnap.data();
         const st = String(d.status || '').trim();

@@ -87,8 +87,8 @@ service cloud.firestore {
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
         (
-          isApproverRole(getStaffProfile().role) ||
-          isApproverRole(getStaffProfile().secondaryRole) ||
+          isApproverRole(getStaffProfile().get('role', '')) ||
+          isApproverRole(getStaffProfile().get('secondaryRole', '')) ||
           getStaffRolesList().hasAny([
             'Department Head',
             'Warehouse Head',
@@ -125,8 +125,8 @@ service cloud.firestore {
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
         (
-          isBacCommitteeRole(getStaffProfile().role) ||
-          isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+          isBacCommitteeRole(getStaffProfile().get('role', '')) ||
+          isBacCommitteeRole(getStaffProfile().get('secondaryRole', '')) ||
           getStaffRolesList().hasAny([
             'BAC Member',
             'BAC Member 2',
@@ -153,8 +153,8 @@ service cloud.firestore {
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
         (
-          getStaffProfile().role.lower() == 'supplier' ||
-          getStaffProfile().secondaryRole.lower() == 'supplier'
+          getStaffProfile().get('role', '').lower() == 'supplier' ||
+          getStaffProfile().get('secondaryRole', '').lower() == 'supplier'
         );
     }
 
@@ -163,64 +163,64 @@ service cloud.firestore {
         hasStaffProfile() &&
         getStaffProfile().status == 'active' &&
         (
-          getStaffProfile().role == roleKey ||
-          getStaffProfile().secondaryRole == roleKey ||
+          getStaffProfile().get('role', '') == roleKey ||
+          getStaffProfile().get('secondaryRole', '') == roleKey ||
           roleKey in getStaffRolesList() ||
           (roleKey == 'Warehouse Section Head' && (
-            getStaffProfile().role == 'Warehouse Head' ||
-            getStaffProfile().secondaryRole == 'Warehouse Head' ||
+            getStaffProfile().get('role', '') == 'Warehouse Head' ||
+            getStaffProfile().get('secondaryRole', '') == 'Warehouse Head' ||
             'Warehouse Head' in getStaffRolesList()
           )) ||
           (roleKey == 'Warehouse Head' && (
-            getStaffProfile().role == 'Warehouse Section Head' ||
-            getStaffProfile().secondaryRole == 'Warehouse Section Head' ||
+            getStaffProfile().get('role', '') == 'Warehouse Section Head' ||
+            getStaffProfile().get('secondaryRole', '') == 'Warehouse Section Head' ||
             'Warehouse Section Head' in getStaffRolesList()
           )) ||
           (roleKey == 'Auditor' && (
-            getStaffProfile().role == 'Internal Auditor' ||
-            getStaffProfile().secondaryRole == 'Internal Auditor' ||
+            getStaffProfile().get('role', '') == 'Internal Auditor' ||
+            getStaffProfile().get('secondaryRole', '') == 'Internal Auditor' ||
             'Internal Auditor' in getStaffRolesList()
           )) ||
           (roleKey == 'Internal Auditor' && (
-            getStaffProfile().role == 'Auditor' ||
-            getStaffProfile().secondaryRole == 'Auditor' ||
+            getStaffProfile().get('role', '') == 'Auditor' ||
+            getStaffProfile().get('secondaryRole', '') == 'Auditor' ||
             'Auditor' in getStaffRolesList()
           )) ||
           (roleKey == 'BAC Secretary' && (
-            isBacCommitteeRole(getStaffProfile().role) ||
-            isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+            isBacCommitteeRole(getStaffProfile().get('role', '')) ||
+            isBacCommitteeRole(getStaffProfile().get('secondaryRole', '')) ||
             getStaffRolesList().hasAny([
               'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
             ])
           )) ||
           (roleKey == 'BAC Member' && (
-            getStaffProfile().role in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffProfile().get('role', '') in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffProfile().get('secondaryRole', '') in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
             getStaffRolesList().hasAny(['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'])
           )) ||
           (roleKey == 'BAC Member 2' && (
-            getStaffProfile().role in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffProfile().get('role', '') in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
+            getStaffProfile().get('secondaryRole', '') in ['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'] ||
             getStaffRolesList().hasAny(['BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson'])
           )) ||
           (roleKey == 'BAC Vice-Chairperson' && (
-            getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().get('role', '') in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().get('secondaryRole', '') in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
             getStaffRolesList().hasAny(['BAC Vice-Chairperson', 'BAC Vice -Chairperson'])
           )) ||
           (roleKey == 'BAC Vice -Chairperson' && (
-            getStaffProfile().role in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
-            getStaffProfile().secondaryRole in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().get('role', '') in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
+            getStaffProfile().get('secondaryRole', '') in ['BAC Vice-Chairperson', 'BAC Vice -Chairperson'] ||
             getStaffRolesList().hasAny(['BAC Vice-Chairperson', 'BAC Vice -Chairperson'])
           )) ||
           (roleKey == 'BAC Chairperson' && (
-            getStaffProfile().role == 'BAC Chairperson' ||
-            getStaffProfile().secondaryRole == 'BAC Chairperson' ||
+            getStaffProfile().get('role', '') == 'BAC Chairperson' ||
+            getStaffProfile().get('secondaryRole', '') == 'BAC Chairperson' ||
             'BAC Chairperson' in getStaffRolesList()
           )) ||
           (roleKey in ['BAC Canvassing', 'BAC Abstract'] && (
-            isBacCommitteeRole(getStaffProfile().role) ||
-            isBacCommitteeRole(getStaffProfile().secondaryRole) ||
+            isBacCommitteeRole(getStaffProfile().get('role', '')) ||
+            isBacCommitteeRole(getStaffProfile().get('secondaryRole', '')) ||
             getStaffRolesList().hasAny([
               'BAC Member', 'BAC Member 2', 'BAC Vice-Chairperson', 'BAC Vice -Chairperson', 'BAC Chairperson', 'BAC Secretary'
             ])
@@ -1884,7 +1884,11 @@ service cloud.firestore {
           existing().createdByUid == request.auth.uid ||
           existing().targetRole == 'All' ||
           matchesApproverRoleKey(existing().targetRole) ||
-          (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+          (existing().targetRole == 'Requestor' && (
+            getStaffProfile().get('role', '') == 'Requestor' ||
+            getStaffProfile().get('secondaryRole', '') == 'Requestor' ||
+            'Requestor' in getStaffRolesList()
+          ))
         ))
       );
       allow list: if isAdmin() ||
@@ -1893,7 +1897,11 @@ service cloud.firestore {
           resource.data.createdByUid == request.auth.uid ||
           resource.data.targetRole == 'All' ||
           matchesApproverRoleKey(resource.data.targetRole) ||
-          (resource.data.targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+          (resource.data.targetRole == 'Requestor' && (
+            getStaffProfile().get('role', '') == 'Requestor' ||
+            getStaffProfile().get('secondaryRole', '') == 'Requestor' ||
+            'Requestor' in getStaffRolesList()
+          ))
         ));
       allow create: if isVerifiedUser() && isValidId(notifId) &&
         isValidNotificationItem(incoming(), notifId) &&
@@ -1922,7 +1930,11 @@ service cloud.firestore {
             existing().targetUid == request.auth.uid ||
             existing().targetRole == 'All' ||
             matchesApproverRoleKey(existing().targetRole) ||
-            (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+            (existing().targetRole == 'Requestor' && (
+              getStaffProfile().get('role', '') == 'Requestor' ||
+              getStaffProfile().get('secondaryRole', '') == 'Requestor' ||
+              'Requestor' in getStaffRolesList()
+            ))
           ))
         );
       allow delete: if isVerifiedUser() && isValidId(notifId) && (
@@ -1932,7 +1944,11 @@ service cloud.firestore {
           existing().targetUid == request.auth.uid ||
           existing().createdByUid == request.auth.uid ||
           matchesApproverRoleKey(existing().targetRole) ||
-          (existing().targetRole == 'Requestor' && (getStaffProfile().role == 'Requestor' || getStaffProfile().secondaryRole == 'Requestor'))
+          (existing().targetRole == 'Requestor' && (
+            getStaffProfile().get('role', '') == 'Requestor' ||
+            getStaffProfile().get('secondaryRole', '') == 'Requestor' ||
+            'Requestor' in getStaffRolesList()
+          ))
         ))
       );
     }

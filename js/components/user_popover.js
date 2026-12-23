@@ -2961,7 +2961,25 @@
   }
 
   function formatDisplayNotifText(val) {
-    return String(val || '')
+    let raw = String(val || '').trim();
+    if (raw.startsWith('{') && (raw.includes('"authInfo"') || raw.includes('"providerInfo"') || raw.includes('"operationType"'))) {
+      let innerErr = '';
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.error === 'string') innerErr = parsed.error;
+      } catch (_e) {
+        const m = raw.match(/"error"\s*:\s*"([^"]+)"/);
+        if (m) innerErr = m[1];
+      }
+      if (/missing or insufficient permissions|permission[-_\s]?denied/i.test(innerErr || raw)) {
+        return 'Your account does not have permission for this action right now. Please refresh or contact your Admin if this continues.';
+      }
+      raw = innerErr || 'A cloud sync error occurred. Please try again.';
+    } else if (/missing or insufficient permissions/i.test(raw)) {
+      return 'Your account does not have permission for this action right now. Please refresh or contact your Admin if this continues.';
+    }
+    return raw
+      .replace(/\s*\[(?:create|update|delete|list|get|write)\s*->\s*[^\]]+\]\s*$/i, '')
       .replace(/\bLEYTE\s+III\s+ELECTRIC\s+COOPERATIVE,?\s*INC\.?\s*(?:\(\s*LEYECO\s*(?:III|3)\s*\))?/gi, 'Requisition System')
       .replace(/\bLEYECO\s*(?:III|3)\s+Requisition\s+System\b/gi, 'Requisition System')
       .replace(/\bLEYECO\s*(?:III|3)\b/gi, 'Requisition System')

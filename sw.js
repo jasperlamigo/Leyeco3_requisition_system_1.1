@@ -1,6 +1,6 @@
 /* Requisition System — Installable PWA & Notification Service Worker */
 
-const CACHE_NAME = 'leyeco-pwa-shell-v167';
+const CACHE_NAME = 'leyeco-pwa-shell-v168';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',

@@ -4184,11 +4184,24 @@ async function resolveNotificationDocRef(idOrNotifId) {
   const num = Number(idOrNotifId);
   if (!Number.isFinite(num) || num <= 0) return null;
   const legacyRef = doc(db, 'notifications', `notif_${num}`);
-  const legacySnap = await getDoc(legacyRef);
-  if (legacySnap.exists()) return legacyRef;
-  const q = query(collection(db, 'notifications'), where('numericId', '==', num), limit(1));
-  const qSnap = await getDocs(q);
-  if (!qSnap.empty) return qSnap.docs[0].ref;
+  const legacySnap = await getDoc(legacyRef).catch(() => null);
+  if (legacySnap && legacySnap.exists()) return legacyRef;
+  const uid = auth?.currentUser?.uid || '';
+  const isBootstrapAdmin = String(auth?.currentUser?.email || '').toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+  if (isBootstrapAdmin) {
+    const q = query(collection(db, 'notifications'), where('numericId', '==', num), limit(1));
+    const qSnap = await getDocs(q).catch(() => null);
+    if (qSnap && !qSnap.empty) return qSnap.docs[0].ref;
+  } else if (uid) {
+    const q = query(
+      collection(db, 'notifications'),
+      where('targetUid', '==', uid),
+      where('numericId', '==', num),
+      limit(1)
+    );
+    const qSnap = await getDocs(q).catch(() => null);
+    if (qSnap && !qSnap.empty) return qSnap.docs[0].ref;
+  }
   return null;
 }
 
@@ -4894,7 +4907,7 @@ function addRoleNotificationAliases(targetRoles, rawRole) {
   }
 }
 
-async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
+async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin, allRoles = []) {
   const colRef = collection(db, 'notifications');
   const email = String(auth?.currentUser?.email || '').trim().toLowerCase();
   if (isAdmin) {
@@ -4909,7 +4922,8 @@ async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
   }
 
   const targetRoles = new Set(['All']);
-  [role, secondaryRole].forEach((r) => addRoleNotificationAliases(targetRoles, r));
+  const roleCandidates = [role, secondaryRole, ...(Array.isArray(allRoles) ? allRoles : [])];
+  roleCandidates.forEach((r) => addRoleNotificationAliases(targetRoles, r));
 
   const merged = new Map();
   const queries = [query(colRef, where('targetUid', '==', uid), limit(30))];
@@ -4927,7 +4941,7 @@ async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin) {
         }
       });
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'notifications');
+      console.error('Notification bucket skipped:', err?.code || err?.message || err);
     }
   }
   return Array.from(merged.values()).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 50);
@@ -5077,7 +5091,7 @@ async function fetchCloudState(activeUser) {
   }
 
   // 8. Notifications
-  const notifications = await fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin);
+  const notifications = await fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin, allRoles);
 
   // 9. Saved Requisition Drafts (Owner-scoped)
   const drafts = await fetchUserDrafts(uid);
@@ -5120,11 +5134,17 @@ function startLiveSync(activeUser, onUpdate) {
   const uid = auth.currentUser.uid;
   const email = String(auth.currentUser.email || '').toLowerCase();
   const role = activeUser?.role || '';
-  const secondaryRole = activeUser?.secondary_role || '';
+  const secondaryRole = activeUser?.secondary_role || activeUser?.secondaryRole || '';
+  const allRoles = normalizeUserRolesList({
+    role,
+    secondaryRole,
+    roles: Array.isArray(activeUser?.roles) ? activeUser.roles : null,
+    allowAdmin: true,
+  });
   const isAdmin =
     email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() ||
-    String(role).toLowerCase() === 'admin';
-  const isApprover = isAdmin || isApproverRoleName(role) || isApproverRoleName(secondaryRole);
+    allRoles.some((r) => String(r).toLowerCase() === 'admin');
+  const isApprover = isAdmin || allRoles.some((r) => isApproverRoleName(r));
 
   const reqQuery = isAdmin
     ? query(collection(db, 'requisitions'), orderBy('numericId', 'desc'), limit(120))
@@ -5364,7 +5384,7 @@ function startLiveSync(activeUser, onUpdate) {
   } else {
     const colRef = collection(db, 'notifications');
     const targetRoles = new Set(['All']);
-    [role, secondaryRole].forEach((r) => addRoleNotificationAliases(targetRoles, r));
+    [role, secondaryRole, ...allRoles].forEach((r) => addRoleNotificationAliases(targetRoles, r));
 
     const queryBuckets = new Map();
     const emitMergedNotifications = () => {
@@ -5403,7 +5423,7 @@ function startLiveSync(activeUser, onUpdate) {
           emitMergedNotifications();
         },
         (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'notifications');
+          console.error(`Notification live listener skipped (${key}):`, err?.code || err?.message || err);
         }
       );
       activeUnsubscribers.push(unsub);
