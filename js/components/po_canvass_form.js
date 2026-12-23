@@ -180,7 +180,7 @@
   }
 
   /**
-   * Renders the official LEYECO III Purchase Order / Canvasing Sheet
+   * Renders the official Requisition System Purchase Order / Canvasing Sheet
    * matching PURCHASE-ORDER-NO.docx with live requisition item auto-fill,
    * optional direct inline inputs, dynamic `+` item rows, and live floating approver e-signatures.
    */
@@ -393,7 +393,7 @@
       ${printGuardHtml}
       ${syncBannerHtml}
       <div class="po-form-scroll">
-        <article class="po-form-sheet${densityClass}" aria-label="Official LEYECO III Purchase Order and Canvasing Form">
+        <article class="po-form-sheet${densityClass}" aria-label="Official Purchase Order and Canvasing Form">
           <table class="po-items-table">
             <colgroup>
               <col style="width: 6.5%;" />
@@ -410,11 +410,11 @@
                 <th colspan="8" class="po-repeat-header-cell">
                   <div class="po-header">
                     <div class="po-brand-left">
-                      <img class="po-logo-img" src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
+                      <img class="po-logo-img" src="../../assets/requisition-logo.webp" alt="Requisition System Logo" />
                       <div class="po-brand-text">
-                        <span class="po-coop-abbr">LEYECO III</span>
-                        <span class="po-coop-full">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-                        <span class="po-coop-tagline">Lighting Houses, Lighting Homes, Lighting Hopes</span>
+                        <span class="po-coop-abbr">REQUISITION SYSTEM</span>
+                        <span class="po-coop-full">PROCUREMENT &amp; PURCHASING MANAGEMENT</span>
+                        <span class="po-coop-tagline">Official Purchase Order &amp; Canvassing Document</span>
                       </div>
                     </div>
                     <div class="po-iso-right">
@@ -448,7 +448,7 @@
                   </table>
 
                   <p class="po-directive">
-                    Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered. Be informed further to DELIVER the same to ${escapeHtml(canvassPoObj.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte')}.
+                    Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered. Be informed further to DELIVER the same to ${escapeHtml(canvassPoObj.deliveryPlace || 'Main Office')}.
                   </p>
                 </th>
               </tr>

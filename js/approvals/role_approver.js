@@ -69,7 +69,7 @@
   const menuMyApprovedCount = document.getElementById('menuMyApprovedCount');
   const menuReqHistoryCount = document.getElementById('menuReqHistoryCount');
 
-  // Approver Queue, Approver History & Single-View FM-PUR-05 Inspect Card
+  // Approver Queue, Approver History & Single-View Requisition Form Inspect Card
   const queueSearch = document.getElementById('queueSearch');
   const approvalsTableBody = document.getElementById('approvalsTableBody');
   const approverHistorySearch = document.getElementById('approverHistorySearch');
@@ -431,7 +431,7 @@
     refreshProfileUI();
     showBanner(
       approverBanner,
-      'Official signature confirmed and registered! You can now Approve & Sign on FM-PUR-05.'
+      'Official signature confirmed and registered! You can now Approve & Sign on Requisition Form.'
     );
   });
 
@@ -566,7 +566,7 @@
     'req-history': {
       eyebrow: 'My Own Submissions • Complete History',
       title: 'Requisition History',
-      hint: 'Complete history of FM-PUR-05 requisitions submitted using your account',
+      hint: 'Complete history of requisitions submitted using your account',
       bucket: 'all',
       empty: 'You have not submitted any requisitions under this account yet.',
     },
@@ -576,9 +576,9 @@
     const metaMap = {
       awaiting: defaultHeaderMeta,
       review: {
-        eyebrow: `${DISPLAY_ROLE} Review — FM-PUR-05`,
+        eyebrow: `${DISPLAY_ROLE} Review — Requisition Form`,
         title: 'Inspect & Sign Requisition',
-        subtitle: `Inspect the official FM-PUR-05 form and affix your live e-signature above your name.`,
+        subtitle: `Inspect the official Requisition Form and affix your live e-signature above your name.`,
       },
       menu: {
         eyebrow: `${DISPLAY_ROLE} Navigation Menu`,
@@ -587,13 +587,13 @@
           'Switch cleanly between Staff Approver Queue/History and your own Requestor Views.',
       },
       'approver-history': {
-        eyebrow: `${DISPLAY_ROLE} Decisions • FM-PUR-05`,
+        eyebrow: `${DISPLAY_ROLE} Decisions • Requisition Form`,
         title: 'Approver History',
         subtitle: `View staff requests awaiting review, approved & signed, or returned by ${DISPLAY_ROLE}.`,
       },
       create: {
-        eyebrow: 'Self-Service Request • FM-PUR-05',
-        title: 'Create Requisition (FM-PUR-05)',
+        eyebrow: 'Self-Service Request • Requisition Form',
+        title: 'Create Requisition',
         subtitle: `Submit an official requisition using your ${DISPLAY_ROLE} account without creating another account.`,
       },
       'my-pending': MY_TRACKER_META['my-pending'],
@@ -1144,7 +1144,7 @@
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
               <div style="display:flex;gap:0.42rem;align-items:center;">
-                <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Review FM-PUR-05" title="Review FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                <button type="button" class="btn-inspect btn-view-icon" data-inspect-id="${req.id}" aria-label="Review Requisition Form" title="Review Requisition Form"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
                 ${
                   selfBlocked
                     ? ''
@@ -1249,7 +1249,7 @@
             <td><strong>${formatPeso(Store.computeRequisitionTotal(req))}</strong></td>
             <td>
               <div style="display:flex;gap:0.4rem;align-items:center;">
-                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${req.id}" aria-label="View Requisition Form" title="View Requisition Form"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
               </div>
             </td>
           </tr>`;
@@ -1590,8 +1590,16 @@
     editingOwnReqId = null;
     approverDraftControls?.clearActiveDraft?.();
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
-    if (approverResetFormBtn) approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+    if (submitBtn) {
+      submitBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+      submitBtn.title = 'Submit Requisition';
+      submitBtn.setAttribute('aria-label', 'Submit Requisition');
+    }
+    if (approverResetFormBtn) {
+      approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+      approverResetFormBtn.title = 'Reset Form';
+      approverResetFormBtn.setAttribute('aria-label', 'Reset Form');
+    }
     approverReqForm?.reset();
     syncCreateFormIdentity(true);
     if (approverItemsBody) {
@@ -1718,8 +1726,16 @@
     updateApproverLiveSigPreview();
 
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.textContent = `Re-Sign & Resubmit ${req.rf_control_no}`;
-    if (approverResetFormBtn) approverResetFormBtn.textContent = 'Cancel Edit';
+    if (submitBtn) {
+      submitBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+      submitBtn.title = `Re-Sign & Resubmit ${req.rf_control_no}`;
+      submitBtn.setAttribute('aria-label', `Re-Sign & Resubmit ${req.rf_control_no}`);
+    }
+    if (approverResetFormBtn) {
+      approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+      approverResetFormBtn.title = 'Cancel Edit';
+      approverResetFormBtn.setAttribute('aria-label', 'Cancel Edit');
+    }
 
     showBanner(
       approverReqBanner,
@@ -1819,7 +1835,7 @@
 
     if (
       window.LeyecoUserPopover?.requireSignatureSecurity &&
-      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit FM-PUR-05' })
+      !window.LeyecoUserPopover.requireSignatureSecurity({ actionLabel: 'submit Requisition Form' })
     ) {
       return;
     }
@@ -1856,7 +1872,7 @@
 
     const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
       ? await window.LeyecoUserPopover.obtainActionSignature({
-          actionLabel: 'submit FM-PUR-05',
+          actionLabel: 'submit Requisition Form',
           roleKey: ROLE,
         })
       : Store.getCurrentUserSignatureState?.(ROLE)?.specimenSignature || '';
@@ -2070,14 +2086,14 @@
             <td><strong>${formatPeso(total)}</strong></td>
             <td>
               <span class="status-pill ${pillClass}">${escapeHtml(r.status)}</span>
-              <span class="sig-progress-text">${signedCount} / 6 signed on FM-PUR-05</span>
+              <span class="sig-progress-text">${signedCount} / 6 signed on Requisition Form</span>
             </td>
             <td>
               <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
-                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${r.id}" aria-label="View FM-PUR-05" title="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+                <button type="button" class="btn-inspect btn-view-icon" data-preview-fm-id="${r.id}" aria-label="View Requisition Form" title="View Requisition Form"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
                 ${
                   canResubmit
-                    ? `<button type="button" class="primary-3d-btn" data-approver-edit-req="${r.id}">Edit &amp; Resubmit</button>`
+                    ? `<button type="button" class="btn-edit-icon" data-approver-edit-req="${r.id}" aria-label="Edit &amp; Resubmit" title="Edit &amp; Resubmit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
                     : ''
                 }
                 ${
@@ -2556,7 +2572,7 @@
 
     const sigDataUrl = window.LeyecoUserPopover?.obtainActionSignature
       ? await window.LeyecoUserPopover.obtainActionSignature({
-          actionLabel: 'approve & sign FM-PUR-05',
+          actionLabel: 'approve & sign Requisition Form',
           roleKey: ROLE,
         })
       : Store.getCurrentUserSignatureState?.(ROLE)?.specimenSignature || '';
@@ -3123,7 +3139,7 @@
 
         hideBanner(approverBanner);
         window.LeyecoUserPopover?.notifyBanner?.(
-          `${updated.rf_control_no} signed on FM-PUR-05 and forwarded to ${formatDisplayRole(updated.current_stage)}!`,
+          `${updated.rf_control_no} signed on Requisition Form and forwarded to ${formatDisplayRole(updated.current_stage)}!`,
           false,
           {
             title: `${updated.rf_control_no} Signed & Forwarded`,
@@ -3168,7 +3184,7 @@
         const summaryMsg =
           succeeded.length === 1
             ? `${succeeded[0].rf_control_no} signed and forwarded to ${lastStage}.`
-            : `${succeeded.length} requisition(s) signed on FM-PUR-05 and forwarded!${failed.length ? ` (${failed.length} skipped)` : ''}`;
+            : `${succeeded.length} requisition(s) signed on Requisition Form and forwarded!${failed.length ? ` (${failed.length} skipped)` : ''}`;
         window.LeyecoUserPopover?.notifyBanner?.(summaryMsg, false, {
           title: `Batch Approved (${succeeded.length})`,
           type: 'signature',
@@ -3534,32 +3550,8 @@
 
   // Startup signature security prompt is handled uniformly by user_popover.js (#globalSigSecurityModal)
 
-  // Compact header "☰ Menu" dropdown + explicit "← Back to Queue" modal buttons
-  const apprMenuBtn = document.getElementById('apprQuickMenuBtn');
-  const apprMenuDrop = document.getElementById('apprQuickMenuDropdown');
-  const syncApprMenuActive = () => {
-    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'approver';
-    apprMenuDrop?.querySelectorAll('[data-appr-qmenu]').forEach((item) => {
-      const k = item.dataset.apprQmenu;
-      const isMatch = (k === 'history' && activeTab === 'approver-history') || k === activeTab;
-      item.style.fontWeight = isMatch ? '800' : '600';
-      item.style.color = isMatch ? 'var(--primary)' : 'var(--text)';
-    });
-  };
-  apprMenuBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    apprMenuDrop?.classList.toggle('hidden');
-    syncApprMenuActive();
-  });
-  apprMenuDrop?.parentElement?.addEventListener('mouseenter', () => {
-    apprMenuDrop?.classList.remove('hidden');
-    syncApprMenuActive();
-  });
-  apprMenuDrop?.parentElement?.addEventListener('mouseleave', () => {
-    apprMenuDrop?.classList.add('hidden');
-  });
+  // Explicit "← Back to Queue" modal buttons
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('#apprQuickMenuWrap')) apprMenuDrop?.classList.add('hidden');
     const backBtn = e.target.closest('.appr-back-to-queue-btn[data-close-modal]');
     if (backBtn) {
       const mid = backBtn.dataset.closeModal;
@@ -3569,19 +3561,5 @@
         document.getElementById(mid)?.classList.add('hidden');
       }
     }
-  });
-  apprMenuDrop?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-appr-qmenu]');
-    if (!btn) return;
-    const act = btn.dataset.apprQmenu;
-    if (act === 'profile') {
-      document.getElementById('userPillBtn')?.click();
-    } else if (act === 'history') {
-      document.querySelector('.req-top-tab[data-view="approver-history"]')?.click();
-    } else {
-      document.querySelector(`.req-top-tab[data-view="${act}"]`)?.click();
-    }
-    apprMenuDrop?.classList.add('hidden');
-    syncApprMenuActive();
   });
 })();

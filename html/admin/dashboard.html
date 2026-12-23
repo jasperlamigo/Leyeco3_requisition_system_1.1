@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
-  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="icon" type="image/webp" href="../../assets/requisition-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <meta name="apple-mobile-web-app-title" content="Requisition System" />
   <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
-  <title>Admin Dashboard — LEYECO III Requisition System</title>
+  <title>Admin Dashboard — Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
   <link rel="stylesheet" href="../../css/components/fm_pur_05.css" />
   <link rel="stylesheet" href="../../css/admin/dashboard.css" />
@@ -24,23 +24,10 @@
   <!-- Top Bar -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III" /></div>
-      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+      <div class="brand-badge"><img src="../../assets/requisition-logo.webp" alt="Requisition System" /></div>
+      <div class="brand-lockup" aria-label="Requisition System">
         <div class="brand-lockup-text">
-          <span class="brand-leyeco">LEYECO</span>
-          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-        </div>
-        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
-      </div>
-      <div id="adminQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
-        <button type="button" id="adminQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
-        <div id="adminQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:210px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
-          <button type="button" role="menuitem" data-admin-qmenu="approvals" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Pending Accounts</button>
-          <button type="button" role="menuitem" data-admin-qmenu="active-users" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Users &amp; Roles</button>
-          <button type="button" role="menuitem" data-admin-qmenu="signatories-config" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Signatories Config</button>
-          <button type="button" role="menuitem" data-admin-qmenu="approval-audit" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Audit Logs</button>
-          <button type="button" role="menuitem" data-admin-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Profile &amp; Signature</button>
-          <button type="button" role="menuitem" data-admin-qmenu="settings" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Settings</button>
+          <span class="brand-leyeco">REQUISITION SYSTEM</span>
         </div>
       </div>
     </div>
@@ -59,17 +46,7 @@
 
 
 
-              <button type="button" class="menu-option-card req-top-tab active" data-view="approvals">
-                <div class="menu-option-top">
-                  <span class="top-tab-label">
-                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><polyline points="17 11 19 13 23 9"></polyline></svg>
-                    <strong>Approvals</strong>
-                  </span>
-                  <span class="pill-count" id="menuPendingUsersCount">0</span>
-                </div>
-              </button>
-
-              <button type="button" class="menu-option-card req-top-tab" data-view="active-users">
+              <button type="button" class="menu-option-card req-top-tab active" data-view="active-users">
                 <div class="menu-option-top">
                   <span class="top-tab-label">
                     <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
@@ -79,27 +56,9 @@
                 </div>
               </button>
 
-              <button type="button" class="menu-option-card req-top-tab" data-view="requisitions">
-                <div class="menu-option-top">
-                  <span class="top-tab-label">
-                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-                    <strong>Requisitions</strong>
-                  </span>
-                  <span class="pill-count" id="menuPipelineCount">0</span>
-                </div>
-              </button>
 
-              <button type="button" class="menu-option-card req-top-tab" data-view="history">
-                <div class="menu-option-top">
-                  <span class="top-tab-label">
-                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
-                    <strong>History</strong>
-                  </span>
-                  <span class="pill-count" id="menuHistoryTotalCount">0</span>
-                </div>
-              </button>
 
-              <button type="button" class="menu-option-card req-top-tab hidden" data-view="sig-requests">
+              <button type="button" class="menu-option-card req-top-tab" data-view="sig-requests">
                 <div class="menu-option-top">
                   <span class="top-tab-label">
                     <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
@@ -119,32 +78,15 @@
                 </div>
               </button>
 
-              <button type="button" class="menu-option-card req-top-tab" data-view="signatories-config">
-                <div class="menu-option-top">
-                  <span class="top-tab-label">
-                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
-                    <strong>Signatories</strong>
-                  </span>
-                </div>
-              </button>
-
-              <button type="button" class="menu-option-card req-top-tab" data-view="approval-audit">
-                <div class="menu-option-top">
-                  <span class="top-tab-label">
-                    <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
-                    <strong>Audit Logs</strong>
-                  </span>
-                </div>
-              </button>
       </div>
 
       <div id="adminMessage" class="alert-banner hidden"></div>
 
-      <!-- VIEW 1 (DEFAULT): ACCOUNT APPROVALS -->
-      <section id="pendingUsersView" class="panel-card tab-section">
+      <!-- VIEW 1 (LEGACY / HIDDEN): ACCOUNT APPROVALS -->
+      <section id="pendingUsersView" class="panel-card tab-section hidden">
         <div class="panel-head">
           <div>
-            <h2>Pending Staff Registrations</h2>
+            <h2>Staff Registered</h2>
             <span class="panel-hint hidden"></span>
           </div>
           <div class="panel-head-controls">
@@ -180,26 +122,11 @@
         </div>
       </section>
 
-      <!-- VIEW 2: ACTIVE USERS & ROLES -->
-      <section id="activeUsersView" class="panel-card tab-section hidden">
+      <!-- VIEW 2 (DEFAULT): ACTIVE USERS & ROLES -->
+      <section id="activeUsersView" class="panel-card tab-section">
         <div class="panel-head">
           <div class="history-pane-title-row">
             <h2>Users Directory</h2>
-            <button
-              type="button"
-              id="toggleAdminUserVisibilityBtn"
-              class="history-eye-toggle-btn"
-              title="Show Admin account"
-              aria-label="Show Admin account"
-              aria-pressed="false"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
-                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
-                <line x1="1" y1="1" x2="23" y2="23"></line>
-              </svg>
-            </button>
           </div>
           <div class="panel-head-controls">
             <input
@@ -233,37 +160,6 @@
         </div>
       </section>
 
-      <!-- VIEW 3: REQUISITION PIPELINE -->
-      <section id="requisitionPipelineSection" class="panel-card tab-section hidden">
-        <div class="panel-head">
-          <div>
-            <h2>All System Requisitions</h2>
-
-          </div>
-          <input
-            type="text"
-            id="pipelineSearch"
-            class="mini-search"
-            placeholder="Search control no., requestor, stage..."
-          />
-        </div>
-        <div class="org-filter-bar" data-org-filter="pipeline" aria-label="Filter Requisitions by Department and Role"></div>
-        <div id="reqBulkBar" class="bulk-select-bar hidden" role="region" aria-label="Requisition Bulk Actions"></div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>RF Control No.</th>
-                <th>Requestor &amp; Dept</th>
-                <th>Purpose</th>
-                <th>Current Stage</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody id="adminPipelineBody"></tbody>
-          </table>
-        </div>
-      </section>
 
       <!-- VIEW 4: PENDING CHANGE REQUESTS (Shown Alone) -->
       <section id="sigRequestsView" class="panel-card tab-section hidden">
@@ -291,14 +187,12 @@
               class="mini-search"
               placeholder="Search name, email, role, or status..."
             />
-            <button type="button" id="refreshRoleRequestsBtn" class="btn-secondary-inline" title="Refresh Role Requests" aria-label="Refresh Role Requests">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-            </button>
           </div>
         </div>
+        <div class="org-filter-bar" data-org-filter="roleRequests" aria-label="Filter Role Requests by Department and Role"></div>
         <div class="table-wrap">
           <table class="data-table">
-            <thead>
+            <thead id="roleRequestsHead" class="hidden">
               <tr>
                 <th>Staff Member</th>
                 <th>Department</th>
@@ -319,63 +213,17 @@
         </div>
       </section>
 
-      <section id="adminSignatoriesSection" class="panel-card tab-section hidden">
-        <div class="panel-head">
-          <div>
-            <h2>Signatories Config (<code>config/signatories</code>)</h2>
-            <span class="panel-hint">Official default names and titles used across PR, AOC, and PO documents.</span>
-          </div>
-          <button type="button" id="cfgSigResetBtn" class="ghost-3d-btn">Reset to Default</button>
-        </div>
-        <form id="adminSignatoriesForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0.85rem;">
-          <div class="field-group"><label for="cfgSigBudgetName">Budget / Funds Availability (Name)</label><input type="text" id="cfgSigBudgetName" required /><input type="text" id="cfgSigBudgetTitle" placeholder="Title" style="margin-top:4px;" required /></div>
-          <div class="field-group"><label for="cfgSigAuditName">Internal Audit / Pre-Audited by (Name)</label><input type="text" id="cfgSigAuditName" required /><input type="text" id="cfgSigAuditTitle" placeholder="Title" style="margin-top:4px;" required /></div>
-          <div class="field-group"><label for="cfgSigGmName">General Manager / Approved by (Name)</label><input type="text" id="cfgSigGmName" required /><input type="text" id="cfgSigGmTitle" placeholder="Title" style="margin-top:4px;" required /></div>
-          <div class="field-group"><label for="cfgSigBacName">BAC Secretary / Prepared by (Name)</label><input type="text" id="cfgSigBacName" required /><input type="text" id="cfgSigBacTitle" placeholder="Title" style="margin-top:4px;" required /></div>
-          <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:0.6rem;">
-            <button type="submit" class="primary-3d-btn">Save Signatories</button>
-          </div>
-        </form>
-      </section>
 
-      <section id="adminApprovalAuditSection" class="panel-card tab-section hidden">
-        <div class="panel-head">
-          <div>
-            <h2>Immutable Approval History (Read-Only)</h2>
-            <span class="panel-hint">Combined audit log across PR, AOC, PO, and RR transitions. No edit or delete controls.</span>
-          </div>
-          <button type="button" id="adminRefreshAuditBtn" class="ghost-3d-btn">Refresh</button>
-        </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Doc</th><th>Reference</th><th>Role / Actor</th><th>Action</th><th>Timestamp</th></tr></thead>
-            <tbody id="adminApprovalAuditBody"><tr><td colspan="5" class="empty-cell">Click Audit Logs to load immutable entries.</td></tr></tbody>
-          </table>
-        </div>
-      </section>
 
       <!-- VIEW 5: UNIFIED HISTORY (Left Tab: Login, Right Tab: Signatures) -->
       <section id="historyView" class="panel-card tab-section hidden">
-        <div class="history-card-tabs" role="tablist" aria-label="History Sections">
+        <div class="history-card-tabs hidden" role="tablist" aria-label="History Sections">
           <button
             type="button"
             class="history-card-tab active"
-            id="historyTabLoginBtn"
-            role="tab"
-            aria-selected="true"
-            aria-controls="historyLoginPane"
-            data-history-tab="login"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
-            <span>Login</span>
-            <span class="pill-count" id="menuLoginHistoryCount">0</span>
-          </button>
-          <button
-            type="button"
-            class="history-card-tab"
             id="historyTabSigBtn"
             role="tab"
-            aria-selected="false"
+            aria-selected="true"
             aria-controls="historySignaturePane"
             data-history-tab="signature"
           >
@@ -385,58 +233,8 @@
           </button>
         </div>
 
-        <!-- LEFT TAB PANE: LOGIN -->
-        <div id="historyLoginPane" class="history-tab-pane" role="tabpanel" aria-labelledby="historyTabLoginBtn">
-          <div class="panel-head">
-            <div class="history-pane-title-row">
-              <h2>Login</h2>
-              <button
-                type="button"
-                id="toggleAdminLoginVisibilityBtn"
-                class="history-eye-toggle-btn"
-                title="Show my Admin login history"
-                aria-label="Show my Admin login history"
-                aria-pressed="false"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>
-                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                  <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>
-                  <line x1="1" y1="1" x2="23" y2="23"></line>
-                </svg>
-              </button>
-            </div>
-            <input
-              type="text"
-              id="loginHistorySearch"
-              class="mini-search"
-              placeholder="Search name, email, role, or method..."
-            />
-          </div>
-          <div class="org-filter-bar" data-org-filter="loginHistory" aria-label="Filter Login History by Department and Role"></div>
-          <div id="lhBulkBar" class="bulk-select-bar hidden" role="region" aria-label="Login History Bulk Actions"></div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Date &amp; Time</th>
-                  <th>User</th>
-                  <th>Role &amp; Department</th>
-                  <th>Method</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody id="loginHistoryBody">
-                <tr>
-                  <td colspan="5" class="empty-cell">No login records yet.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
         <!-- RIGHT TAB PANE: SIGNATURES (Unified Active & Archived Signatures) -->
-        <div id="historySignaturePane" class="history-tab-pane hidden" role="tabpanel" aria-labelledby="historyTabSigBtn">
+        <div id="historySignaturePane" class="history-tab-pane" role="tabpanel" aria-labelledby="historyTabSigBtn">
           <div class="panel-head">
             <div>
               <h2>Signatures</h2>

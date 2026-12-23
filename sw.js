@@ -1,6 +1,6 @@
-/* LEYECO III — Installable PWA & Notification Service Worker */
+/* Requisition System — Installable PWA & Notification Service Worker */
 
-const CACHE_NAME = 'leyeco-pwa-shell-v113';
+const CACHE_NAME = 'leyeco-pwa-shell-v167';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -12,8 +12,8 @@ const SHELL_ASSETS = [
   '/css/auth/index.css',
   '/js/shared/pwa_install.js',
   '/js/shared/doc_exporter.js',
-  '/assets/leyeco-logo.webp',
-  '/assets/leyeco-bolt3.svg',
+  '/assets/requisition-logo.webp',
+  '/assets/requisition-logo.png',
   '/assets/pwa-192x192.png',
   '/assets/pwa-512x512.png',
   '/assets/pwa-maskable-192x192.png',

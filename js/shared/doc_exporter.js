@@ -1,4 +1,4 @@
-/* LEYECO III — Client-Side Word (.docx) & Excel (.xlsx) Exporter
+/* Requisition System — Client-Side Word (.docx) & Excel (.xlsx) Exporter
  * Uses local browser bundles of `exceljs` and `docx` served from /js/vendor/.
  * Supports:
  *   1. Requisition Form (FM-PUR-05)
@@ -426,9 +426,9 @@
     const sigs = reqObj.signatories || {};
 
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'LEYECO III Requisition System';
+    wb.creator = 'Requisition System';
     wb.created = new Date();
-    const ws = wb.addWorksheet('FM-PUR-05', {
+    const ws = wb.addWorksheet('Requisition Form', {
       pageSetup: { paperSize: 1, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     });
 
@@ -447,7 +447,7 @@
     // Official merged header
     ws.mergeCells('A1:I1');
     const h1 = ws.getCell('A1');
-    h1.value = 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III)';
+    h1.value = 'REQUISITION SYSTEM';
     h1.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
     h1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
     h1.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -455,7 +455,7 @@
 
     ws.mergeCells('A2:I2');
     const h2 = ws.getCell('A2');
-    h2.value = 'REQUISITION FORM (FM-PUR-05)';
+    h2.value = 'REQUISITION FORM';
     h2.font = { bold: true, size: 11, color: { argb: 'FF0F172A' } };
     h2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE68A' } };
     h2.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -628,7 +628,7 @@
     const blob = new Blob([buffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
-    const filename = `FM-PUR-05_${sanitizeFilename(rfNo, 'RF')}.xlsx`;
+    const filename = `Requisition-Form_${sanitizeFilename(rfNo, 'RF')}.xlsx`;
     downloadBlob(blob, filename);
     notifyExportStatus('Excel Exported', `${filename} downloaded with live SUM formulas and embedded signatures.`);
   }
@@ -728,12 +728,12 @@
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
               spacing: { after: 40 },
-              children: [new docx.TextRun({ text: 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III)', bold: true, size: 26, color: '0F172A' })],
+              children: [new docx.TextRun({ text: 'REQUISITION SYSTEM', bold: true, size: 26, color: '0F172A' })],
             }),
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
               spacing: { after: 140 },
-              children: [new docx.TextRun({ text: 'REQUISITION FORM (FM-PUR-05)', bold: true, size: 22, color: '1E3A8A' })],
+              children: [new docx.TextRun({ text: 'REQUISITION FORM', bold: true, size: 22, color: '1E3A8A' })],
             }),
             new docx.Table({
               width: { size: 100, type: docx.WidthType.PERCENTAGE },
@@ -798,7 +798,7 @@
     });
 
     const blob = await docx.Packer.toBlob(doc);
-    const filename = `FM-PUR-05_${sanitizeFilename(rfNo, 'RF')}.docx`;
+    const filename = `Requisition-Form_${sanitizeFilename(rfNo, 'RF')}.docx`;
     downloadBlob(blob, filename);
     notifyExportStatus('Word Exported', `${filename} downloaded with editable layout and embedded signatures.`);
   }
@@ -837,7 +837,7 @@
     const rfNo = abstractObj.reqNo || abstractObj.abstractNo || 'Abstract';
 
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'LEYECO III Requisition System';
+    wb.creator = 'Requisition System';
     const ws = wb.addWorksheet('BAC Abstract', {
       pageSetup: { paperSize: 5, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     });
@@ -848,7 +848,7 @@
 
     ws.mergeCells(`A1:${lastColLetter}1`);
     const t1 = ws.getCell('A1');
-    t1.value = 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III) — BIDS AND AWARDS COMMITTEE';
+    t1.value = 'REQUISITION SYSTEM — BIDS AND AWARDS COMMITTEE';
     t1.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
     t1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF064E3B' } };
     t1.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -871,7 +871,7 @@
     ws.mergeCells(4, 1, 4, midCol);
     ws.getCell(4, 1).value = `Fund Source: ${abstractObj.fundSource || '-'}   |   Department: ${abstractObj.department || '-'}`;
     ws.mergeCells(4, midCol + 1, 4, totalCols);
-    ws.getCell(4, midCol + 1).value = `Venue: ${abstractObj.venue || 'LEYECO III MAIN OFFICE'}`;
+    ws.getCell(4, midCol + 1).value = `Venue: ${abstractObj.venue || 'MAIN OFFICE'}`;
     styleRangeBorder(ws, 3, 1, 4, totalCols);
 
     // 3-row supplier matrix header (rows 6, 7, 8)
@@ -1184,7 +1184,7 @@
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
               spacing: { after: 30 },
-              children: [new docx.TextRun({ text: 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III) — BIDS AND AWARDS COMMITTEE', bold: true, size: 22, color: '064E3B' })],
+              children: [new docx.TextRun({ text: 'REQUISITION SYSTEM — BIDS AND AWARDS COMMITTEE', bold: true, size: 22, color: '064E3B' })],
             }),
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
@@ -1203,7 +1203,7 @@
                 new docx.TableRow({
                   children: [
                     docxCell(docx, `Fund Source: ${abstractObj.fundSource || '-'}  |  Department: ${abstractObj.department || '-'}`, { size: 14, widthPct: 52 }),
-                    docxCell(docx, `Venue: ${abstractObj.venue || 'LEYECO III MAIN OFFICE'}`, { size: 14, widthPct: 48 }),
+                    docxCell(docx, `Venue: ${abstractObj.venue || 'MAIN OFFICE'}`, { size: 14, widthPct: 48 }),
                   ],
                 }),
               ],
@@ -1276,7 +1276,7 @@
     const sigs = poObj.poSignatories || {};
 
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'LEYECO III Requisition System';
+    wb.creator = 'Requisition System';
     const ws = wb.addWorksheet('Purchase Order', {
       pageSetup: { paperSize: 1, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
     });
@@ -1294,7 +1294,7 @@
 
     ws.mergeCells('A1:H1');
     const h1 = ws.getCell('A1');
-    h1.value = 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III)';
+    h1.value = 'REQUISITION SYSTEM';
     h1.font = { bold: true, size: 13, color: { argb: 'FFFFFFFF' } };
     h1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
     h1.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1320,7 +1320,7 @@
     ws.getCell('F4').value = `Source of Fund: ${poObj.sourceOfFund || '-'}`;
 
     ws.mergeCells('A5:H5');
-    ws.getCell('A5').value = `Deliver To: ${poObj.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte'}`;
+    ws.getCell('A5').value = `Deliver To: ${poObj.deliveryPlace || 'Main Office'}`;
     ws.getCell('A5').font = { size: 9.5, italic: true };
     styleRangeBorder(ws, 3, 1, 5, 8);
 
@@ -1540,7 +1540,7 @@
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
               spacing: { after: 30 },
-              children: [new docx.TextRun({ text: 'LEYTE III ELECTRIC COOPERATIVE, INC. (LEYECO III)', bold: true, size: 25, color: '0F172A' })],
+              children: [new docx.TextRun({ text: 'REQUISITION SYSTEM', bold: true, size: 25, color: '0F172A' })],
             }),
             new docx.Paragraph({
               alignment: docx.AlignmentType.CENTER,
@@ -1568,7 +1568,7 @@
               spacing: { before: 80, after: 80 },
               children: [
                 new docx.TextRun({
-                  text: `Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered and DELIVER to ${poObj.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte'}.`,
+                  text: `Immediately upon your receipt of this ORDER, please furnish the following materials/items/services at prices quoted/offered and DELIVER to ${poObj.deliveryPlace || 'Main Office'}.`,
                   italics: true,
                   size: 16,
                   color: '334155',

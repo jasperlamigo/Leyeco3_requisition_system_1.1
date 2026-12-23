@@ -1431,6 +1431,145 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserBgmTrack": {
+      "title": "UserBgmTrack",
+      "description": "Per-user cloud-synced background music or video link (YouTube, YouTube Music, or direct stream URL).",
+      "type": "object",
+      "properties": {
+        "trackId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Unique track identifier matching the document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user who owns this saved music link."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["music", "video"],
+          "description": "BGM tab category where the track appears."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Display title of the track."
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["audio", "video"],
+          "description": "Media playback kind."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["youtube", "stream"],
+          "description": "Cloud-synced link source type."
+        },
+        "externalUrl": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Original YouTube or external audio stream URL."
+        },
+        "ytVideoId": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Parsed YouTube video ID if applicable."
+        },
+        "ytPlaylistId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Parsed YouTube playlist ID if applicable."
+        },
+        "addedAt": {
+          "type": "number",
+          "description": "Client epoch timestamp (ms) when the track was added."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "trackId",
+        "ownerUid",
+        "category",
+        "name",
+        "sourceKind",
+        "sourceType",
+        "externalUrl",
+        "ytVideoId",
+        "ytPlaylistId",
+        "addedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBgmPrefs": {
+      "title": "UserBgmPrefs",
+      "description": "Per-user cloud-synced background music player preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether background music playback is enabled."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["normal", "christmas", "music", "video"],
+          "description": "Active BGM category tab."
+        },
+        "volume": {
+          "type": "number",
+          "description": "Playback volume between 0 and 1."
+        },
+        "loopMode": {
+          "type": "string",
+          "enum": ["all", "one"],
+          "description": "Playlist repeat mode."
+        },
+        "shuffle": {
+          "type": "boolean",
+          "description": "Whether shuffle playback is active."
+        },
+        "selectedTrackIds": {
+          "type": "object",
+          "description": "Selected track ID per category tab (normal, christmas, music, video)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "enabled",
+        "mode",
+        "volume",
+        "loopMode",
+        "shuffle",
+        "selectedTrackIds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1497,6 +1636,14 @@
     "/role_requests/{requestId}": {
       "schema": { "$ref": "#/entities/RoleRequest" },
       "description": "Staff requests for additional non-Admin roles awaiting Administrator approval."
+    },
+    "/user_bgm_tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/UserBgmTrack" },
+      "description": "Owner-scoped cloud-synced background music and video links."
+    },
+    "/user_bgm_prefs/{uid}": {
+      "schema": { "$ref": "#/entities/UserBgmPrefs" },
+      "description": "Owner-scoped cloud-synced background music player preferences."
     }
   }
 }

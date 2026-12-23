@@ -1,5 +1,5 @@
 /* ==========================================================================
- * LEYECO III Admin — Signatories Config (`config/signatories`) &
+ * Requisition System Admin — Signatories Config (`config/signatories`) &
  * Read-Only Immutable `approvalHistory` Audit Viewer + Quick Menu
  * 100% Firebase Auth + Cloud Firestore (zero PHP/MySQL, zero quotes/chats)
  * ========================================================================== */
@@ -45,40 +45,10 @@ function notify(msg, isError = false) {
   }
 }
 
-// Compact "☰ Menu" dropdown & explicit Back modal buttons
-const qBtn = document.getElementById('adminQuickMenuBtn');
-const qDrop = document.getElementById('adminQuickMenuDropdown');
-const syncMenuActive = () => {
-  const activeView = document.querySelector('.req-top-tab.active')?.dataset?.view || 'approvals';
-  qDrop?.querySelectorAll('[data-admin-qmenu]').forEach((item) => {
-    const match = item.dataset.adminQmenu === activeView;
-    item.style.fontWeight = match ? '800' : '600';
-    item.style.color = match ? 'var(--primary)' : 'var(--text)';
-  });
-};
-qBtn?.addEventListener('click', (e) => {
-  e.stopPropagation();
-  qDrop?.classList.toggle('hidden');
-  syncMenuActive();
-});
-qDrop?.parentElement?.addEventListener('mouseenter', () => { qDrop?.classList.remove('hidden'); syncMenuActive(); });
-qDrop?.parentElement?.addEventListener('mouseleave', () => qDrop?.classList.add('hidden'));
+// Explicit Back modal buttons
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('#adminQuickMenuWrap')) qDrop?.classList.add('hidden');
   const back = e.target.closest('.admin-back-btn[data-close-modal]');
   if (back) document.getElementById(back.dataset.closeModal)?.classList.add('hidden');
-});
-qDrop?.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-admin-qmenu]');
-  if (!btn) return;
-  const act = btn.dataset.adminQmenu;
-  if (act === 'profile' || act === 'settings') {
-    document.getElementById('userPillBtn')?.click();
-  } else {
-    document.querySelector(`.req-top-tab[data-view="${act}"]`)?.click();
-  }
-  qDrop?.classList.add('hidden');
-  syncMenuActive();
 });
 
 // Tab switching for Signatories Config & Read-Only Approval History

@@ -443,6 +443,84 @@ body::before {
   flex-wrap: wrap;
 }
 
+.managed-action-group {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+}
+
+.managed-action-group button.btn-save,
+.managed-action-group button.btn-approve,
+.managed-action-group button.btn-reject,
+[data-theme="dark"] .managed-action-group button.btn-save,
+[data-theme="dark"] .managed-action-group button.btn-approve,
+[data-theme="dark"] .managed-action-group button.btn-reject {
+  background: transparent !important;
+  border: none !important;
+  border-top: none !important;
+  border-bottom: none !important;
+  box-shadow: none !important;
+  padding: 0.22rem !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+}
+
+.managed-action-group button.btn-save::after,
+.managed-action-group button.btn-approve::after,
+.managed-action-group button.btn-reject::after {
+  display: none !important;
+  content: none !important;
+}
+
+.managed-action-group button.btn-save {
+  color: #1d4ed8 !important;
+}
+
+[data-theme="dark"] .managed-action-group button.btn-save {
+  color: #60a5fa !important;
+}
+
+.managed-action-group button.btn-approve {
+  color: #16a34a !important;
+}
+
+[data-theme="dark"] .managed-action-group button.btn-approve {
+  color: #22c55e !important;
+}
+
+.managed-action-group button.btn-reject {
+  color: #dc2626 !important;
+}
+
+[data-theme="dark"] .managed-action-group button.btn-reject {
+  color: #ef4444 !important;
+}
+
+.managed-action-group button:hover:not(:disabled) {
+  transform: scale(1.14) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.managed-action-group button:active:not(:disabled) {
+  transform: scale(0.95) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.dept-select {
+  min-width: 170px;
+  max-width: 225px;
+  width: 100%;
+}
+
 .alert-banner {
   padding: 0.8rem 1rem;
   border-radius: 14px;
@@ -1346,6 +1424,41 @@ body::before {
   display: block;
 }
 
+.user-sig-cell {
+  min-width: 116px;
+  vertical-align: middle;
+}
+
+.user-sig-thumb-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 108px;
+  height: 44px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.user-sig-thumb-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.user-sig-empty {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  opacity: 0.72;
+  white-space: nowrap;
+}
+
 .sig-info-pair {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -2058,6 +2171,164 @@ button.history-eye-toggle-btn.is-showing {
 [data-theme="dark"] .status-badge.status-rejected {
   background: rgba(239, 68, 68, 0.2);
   color: #fca5a5;
+}
+
+/* ==========================================================================
+ * Role Requests Button & Card Custom Theme (Distinct Purple Accent)
+ * ========================================================================== */
+.menu-option-card.req-top-tab[data-view="role-requests"] {
+  border-color: rgba(139, 92, 246, 0.45);
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.12), rgba(124, 58, 237, 0.05));
+  color: #6d28d9;
+  font-weight: 700;
+}
+
+.menu-option-card.req-top-tab[data-view="role-requests"] .top-tab-icon {
+  stroke: #7c3aed;
+}
+
+.menu-option-card.req-top-tab[data-view="role-requests"] .pill-count {
+  background: #7c3aed;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(124, 58, 237, 0.35);
+}
+
+.menu-option-card.req-top-tab[data-view="role-requests"]:hover,
+.menu-option-card.req-top-tab[data-view="role-requests"].active {
+  border-color: #7c3aed;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(124, 58, 237, 0.14));
+  box-shadow: 0 8px 20px -6px rgba(124, 58, 237, 0.38);
+  color: #5b21b6;
+}
+
+.menu-option-card.req-top-tab[data-view="role-requests"].active {
+  border-bottom: 3px solid #7c3aed;
+}
+
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="role-requests"] {
+  border-color: rgba(167, 139, 250, 0.4);
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(124, 58, 237, 0.1));
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="role-requests"] .top-tab-icon {
+  stroke: #c4b5fd;
+}
+
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="role-requests"] .pill-count {
+  background: #8b5cf6;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(139, 92, 246, 0.5);
+}
+
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="role-requests"]:hover,
+[data-theme="dark"] .menu-option-card.req-top-tab[data-view="role-requests"].active {
+  border-color: #a78bfa;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.32), rgba(124, 58, 237, 0.22));
+  box-shadow: 0 8px 22px -6px rgba(139, 92, 246, 0.45);
+  color: #ede9fe;
+}
+
+/* Distinct Card Accent for Role Requests View */
+#roleRequestsView.panel-card {
+  border: 1.5px solid rgba(139, 92, 246, 0.35);
+  border-top: 4px solid #7c3aed;
+  box-shadow: 0 12px 30px -8px rgba(124, 58, 237, 0.14), 0 4px 10px -2px rgba(124, 58, 237, 0.05);
+}
+
+#roleRequestsView .panel-head h2 {
+  color: #6d28d9;
+}
+
+#roleRequestsView .data-table thead th {
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.1), rgba(139, 92, 246, 0.04));
+  color: #5b21b6;
+  border-bottom: 2px solid rgba(139, 92, 246, 0.25);
+}
+
+#roleRequestsView .role-req-badge-target {
+  background: rgba(124, 58, 237, 0.12);
+  color: #6d28d9;
+  border-color: rgba(139, 92, 246, 0.35);
+  font-weight: 700;
+}
+
+#roleRequestsView .org-dept-btn:hover {
+  border-color: rgba(124, 58, 237, 0.45);
+}
+
+#roleRequestsView .org-dept-btn.active {
+  border-color: #7c3aed;
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(167, 139, 250, 0.08));
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.16);
+}
+
+#roleRequestsView .org-dept-btn.active .org-dept-code {
+  color: #6d28d9;
+}
+
+#roleRequestsView .org-dept-btn.active .org-count {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
+#roleRequestsView .org-role-btn:hover {
+  border-color: rgba(124, 58, 237, 0.45);
+  color: #6d28d9;
+}
+
+#roleRequestsView .org-role-btn.active {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
+  box-shadow: 0 3px 8px rgba(124, 58, 237, 0.24);
+}
+
+[data-theme="dark"] #roleRequestsView.panel-card {
+  border: 1.5px solid rgba(167, 139, 250, 0.3);
+  border-top: 4px solid #a78bfa;
+  box-shadow: 0 12px 30px -8px rgba(124, 58, 237, 0.32);
+}
+
+[data-theme="dark"] #roleRequestsView .panel-head h2 {
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] #roleRequestsView .data-table thead th {
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.2), rgba(124, 58, 237, 0.1));
+  color: #ddd6fe;
+  border-bottom: 2px solid rgba(167, 139, 250, 0.3);
+}
+
+[data-theme="dark"] #roleRequestsView .role-req-badge-target {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+  border-color: rgba(167, 139, 250, 0.38);
+}
+
+[data-theme="dark"] #roleRequestsView .org-dept-btn.active {
+  border-color: #a78bfa;
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.28), rgba(124, 58, 237, 0.18));
+}
+
+[data-theme="dark"] #roleRequestsView .org-dept-btn.active .org-dept-code {
+  color: #c4b5fd;
+}
+
+[data-theme="dark"] #roleRequestsView .org-dept-btn.active .org-count {
+  background: #8b5cf6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] #roleRequestsView .org-role-btn:hover {
+  border-color: rgba(167, 139, 250, 0.45);
+  color: #ede9fe;
+}
+
+[data-theme="dark"] #roleRequestsView .org-role-btn.active {
+  background: #7c3aed;
+  border-color: #a78bfa;
+  color: #ffffff;
 }
 
 @media print {

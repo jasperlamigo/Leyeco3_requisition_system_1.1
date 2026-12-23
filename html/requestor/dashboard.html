@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
-  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="icon" type="image/webp" href="../../assets/requisition-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <meta name="apple-mobile-web-app-title" content="Requisition System" />
   <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
-  <title>Requestor Dashboard — LEYECO III Requisition System</title>
+  <title>Requestor Dashboard — Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
   <link rel="stylesheet" href="../../css/requestor/dashboard.css" />
   <link rel="stylesheet" href="../../css/components/fm_pur_05.css" />
@@ -24,21 +24,10 @@
 
   <header class="topbar">
     <div class="brand">
-      <div class="brand-badge"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III" /></div>
-      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+      <div class="brand-badge"><img src="../../assets/requisition-logo.webp" alt="Requisition System" /></div>
+      <div class="brand-lockup" aria-label="Requisition System">
         <div class="brand-lockup-text">
-          <span class="brand-leyeco">LEYECO</span>
-          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-        </div>
-        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
-      </div>
-      <div id="reqQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
-        <button type="button" id="reqQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
-        <div id="reqQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:190px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
-          <button type="button" role="menuitem" data-qmenu-action="dashboard" data-qmenu-view="create" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Dashboard</button>
-          <button type="button" role="menuitem" data-qmenu-action="requests" data-qmenu-view="pending" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">My Requests</button>
-          <button type="button" role="menuitem" data-qmenu-action="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Profile &amp; Signature</button>
-          <button type="button" role="menuitem" data-qmenu-action="settings" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Settings</button>
+          <span class="brand-leyeco">REQUISITION SYSTEM</span>
         </div>
       </div>
     </div>
@@ -89,14 +78,6 @@
           <span class="pill-count warn" id="returnedReqBadge">0</span>
         </button>
 
-        <button type="button" class="menu-option-card req-top-tab" data-view="history">
-          <span class="top-tab-label">
-            <svg class="top-tab-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>
-            <strong>History</strong>
-          </span>
-          <span class="pill-count" id="historyReqBadge">0</span>
-        </button>
-
         <button type="button" id="openTopTrackerBtn" class="menu-option-card req-top-tab tracker-top-tab" data-view="live-tracker" title="Track My Requisitions">
           <span class="tracker-top-tab-label">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"></circle><path d="M12 2v3"></path><path d="M12 19v3"></path><path d="M4.93 4.93l2.12 2.12"></path><path d="M16.95 16.95l2.12 2.12"></path><path d="M2 12h3"></path><path d="M19 12h3"></path><path d="M4.93 19.07l2.12-2.12"></path><path d="M16.95 7.05l2.12-2.12"></path></svg>
@@ -112,7 +93,7 @@
       <section class="panel-card" id="createRequisitionSection">
         <div class="panel-head">
           <div>
-            <h2>+ New Purchase Request (FM-PUR-05)</h2>
+            <h2>+ New Purchase Request</h2>
           </div>
           <span class="req-rf-badge" id="reqRfNoPreview" title="Auto-generated unique RF No.">RF NO.: Auto-generated</span>
         </div>
@@ -126,7 +107,7 @@
         </div>
 
         <form id="requisitionForm" class="req-form">
-          <div class="form-grid-4">
+          <div class="form-grid-3">
             <div class="field-group">
               <label for="reqRequestorName">Name</label>
               <input
@@ -155,18 +136,6 @@
                 <option value="TSD (TECHNICAL SERVICES DEPARTMENT)">TSD (TECHNICAL SERVICES DEPARTMENT)</option>
                 <option value="ISD (INSTITUTIONAL SERVICES DEPARTMENT)">ISD (INSTITUTIONAL SERVICES DEPARTMENT)</option>
                 <option value="OGM (OFFICE OF THE GENERAL MANAGER)">OGM (OFFICE OF THE GENERAL MANAGER)</option>
-              </select>
-            </div>
-
-            <div class="field-group">
-              <label for="reqSourceOfFund">Source of Fund</label>
-              <select id="reqSourceOfFund" required>
-                <option value="General Fund">General Fund</option>
-                <option value="CAPEX">CAPEX</option>
-                <option value="OPEX">OPEX</option>
-                <option value="Revolving Fund">Revolving Fund</option>
-                <option value="Special Fund">Special Fund</option>
-                <option value="Other">Other</option>
               </select>
             </div>
           </div>
@@ -264,7 +233,7 @@
           </div>
 
           <div class="form-actions">
-            <button type="button" id="reqFormBackBtn" class="ghost-3d-btn" style="margin-right:auto;" title="Back to My Requests">&larr; Back</button>
+            <button type="button" id="reqFormBackBtn" class="ghost-3d-btn" style="margin-right:auto;" aria-label="Back to My Requests" title="Back to My Requests"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg></button>
             <button type="button" id="clearReqSigBtn" class="ghost-3d-btn hidden" aria-label="Clear Signature" title="Clear Signature"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l10-10c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20"></path><path d="M6 11l7 7"></path></svg></button>
             <button type="button" id="clearFormBtn" class="ghost-3d-btn" aria-label="Clear Form" title="Clear Form"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg></button>
             <button type="submit" class="primary-3d-btn" aria-label="Submit" title="Submit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg></button>
@@ -279,7 +248,7 @@
         <div class="panel-head no-print">
           <div>
             <span class="eyebrow">Submitted Requisition</span>
-            <h2 id="submittedFormTitle">FM-PUR-05</h2>
+            <h2 id="submittedFormTitle">Requisition Form</h2>
           </div>
           <div class="panel-head-actions" style="display:flex;gap:0.55rem;flex-wrap:wrap;">
             <button type="button" id="printSubmittedFormBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
@@ -310,9 +279,9 @@
                 <th>RF Control No.</th>
                 <th>Purpose &amp; Dept</th>
                 <th>Current Stage</th>
-                <th>Total Est.</th>
-                <th>Status &amp; Signatures</th>
-                <th>Official Form</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Form</th>
               </tr>
             </thead>
             <tbody id="requisitionsBody">
@@ -334,18 +303,22 @@
   <!-- LIVE OFFICIAL FM-PUR-05 + 8-STAGE TRACKER + READ-ONLY DOCS MODAL -->
   <div id="fmFormModal" class="fm-modal-backdrop hidden">
     <div class="fm-modal-dialog req-detail-dialog">
+      <button type="button" id="closeFmModalBtn" class="btn-modal-close-corner no-print" aria-label="Close" title="Close">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
       <div class="fm-modal-toolbar req-modal-doc-toolbar no-print">
         <div class="req-modal-doc-tabs" id="reqModalDocTabs" role="tablist" aria-label="Request Documents">
+          <button type="button" id="backToMyReqsModalBtn" class="btn-modal-back-icon" aria-label="Back to My Requests" title="Back to My Requests">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
           <button type="button" class="req-doc-tab active" data-doc-tab="tracker">8-Stage Status Tracker</button>
-          <button type="button" class="req-doc-tab" data-doc-tab="pr">PR / RF (FM-PUR-05)</button>
+          <button type="button" class="req-doc-tab" data-doc-tab="pr">Requisition Form</button>
           <button type="button" class="req-doc-tab hidden" id="reqDocTabRisBtn" data-doc-tab="ris">RIS (Issued from Stock)</button>
           <button type="button" class="req-doc-tab hidden" id="reqDocTabPoBtn" data-doc-tab="po">Final PO Summary</button>
         </div>
         <div class="fm-modal-actions">
           <span id="reqModalEditLockBadge" class="req-lock-badge hidden">Locked</span>
           <button type="button" id="printFmBtn" class="btn-print-icon" aria-label="Print" title="Print"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg></button>
-          <button type="button" id="backToMyReqsModalBtn" class="ghost-3d-btn" title="Back to My Requests" style="padding:0.25rem 0.65rem;font-size:0.78rem;font-weight:700;">&larr; Back to My Requests</button>
-          <button type="button" id="closeFmModalBtn" class="ghost-3d-btn" aria-label="Close" title="Close" style="min-width:34px;min-height:34px;padding:0.2rem 0.55rem;">&#10005;</button>
         </div>
       </div>
 

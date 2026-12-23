@@ -23,7 +23,7 @@ function ensureFpHeadsUpHelper() {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
 
-  const iconSvg = () => '<img src="../../assets/leyeco-logo.webp" alt="LEYECO III" />';
+  const iconSvg = () => '<img src="../../assets/requisition-logo.webp" alt="Requisition System" />';
 
   const getStack = () => {
     let stack = document.getElementById('leyecoHeadsUpStack');
@@ -51,7 +51,7 @@ function ensureFpHeadsUpHelper() {
         stack.lastElementChild?.remove();
       }
       const type = isError ? 'error' : 'success';
-      const resolvedTitle = title || (isError ? 'Action Required' : 'LEYECO III Notification');
+      const resolvedTitle = title || (isError ? 'Action Required' : 'Requisition System Notification');
       const card = document.createElement('div');
       card.className = `leyeco-headsup-toast type-${type}`;
       card.setAttribute('role', isError ? 'alert' : 'status');
@@ -59,7 +59,7 @@ function ensureFpHeadsUpHelper() {
         <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
         <div class="leyeco-headsup-body">
           <div class="leyeco-headsup-meta">
-            <span>LEYECO III</span>
+            <span>Requisition System</span>
             <span>now</span>
           </div>
           <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>

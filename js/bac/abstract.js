@@ -848,8 +848,8 @@
                   type="button"
                   class="decision-icon-btn btn-view-icon bac-icon-sky"
                   data-preview-fm-id="${req.id}"
-                  aria-label="Inspect FM-PUR-05"
-                  title="Inspect FM-PUR-05"
+                  aria-label="Inspect Requisition Form"
+                  title="Inspect Requisition Form"
                 >
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -858,7 +858,7 @@
                 </button>
                 ${
                   canResubmit
-                    ? `<button type="button" class="decision-icon-btn bac-icon-emerald" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
+                    ? `<button type="button" class="btn-edit-icon" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
                     : ''
                 }
                 ${
@@ -1332,7 +1332,7 @@
 
     const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
       ? await window.LeyecoUserPopover.obtainActionSignature({
-          actionLabel: 'submit FM-PUR-05',
+          actionLabel: 'submit Requisition Form',
           roleKey: u.role || 'BAC Secretary',
         })
       : Store.getCurrentUserSignatureState?.(u.role || 'BAC Secretary')?.specimenSignature || '';
@@ -1540,7 +1540,7 @@
     document.getElementById('bacCancelReqModal')?.classList.add('hidden');
   }
 
-  // Inspect FM-PUR-05 Modal
+  // Inspect Requisition Form Modal
   function closeFmModal() {
     fmPreviewModal?.classList.add('hidden');
     activeFmReqId = null;

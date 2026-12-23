@@ -893,7 +893,81 @@ body::before {
 
 /* Modal 8-Stage Tracker & Read-Only Doc Tabs */
 .req-detail-dialog {
+  position: relative;
   max-width: 980px;
+}
+
+.btn-modal-close-corner {
+  position: absolute !important;
+  top: 0.7rem !important;
+  right: 0.75rem !important;
+  z-index: 12 !important;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  min-height: 34px !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: var(--text-muted) !important;
+  cursor: pointer;
+  transition: transform 0.14s ease, color 0.15s ease, background 0.15s ease !important;
+}
+
+.btn-modal-close-corner::after {
+  display: none !important;
+}
+
+.btn-modal-close-corner:hover {
+  color: #dc2626 !important;
+  background: rgba(220, 38, 38, 0.1) !important;
+  transform: scale(1.08) !important;
+}
+
+[data-theme="dark"] .btn-modal-close-corner:hover {
+  color: #f87171 !important;
+  background: rgba(248, 113, 113, 0.14) !important;
+}
+
+.btn-modal-back-icon {
+  width: auto !important;
+  height: auto !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+  padding: 0.25rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: var(--text) !important;
+  cursor: pointer;
+  transition: transform 0.14s ease, color 0.15s ease !important;
+}
+
+.btn-modal-back-icon::after {
+  display: none !important;
+}
+
+.btn-modal-back-icon:hover {
+  color: var(--primary) !important;
+  background: transparent !important;
+  transform: translateX(-2px) !important;
+}
+
+.req-form-actions-col {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.28rem;
 }
 
 .req-modal-doc-toolbar {
@@ -902,10 +976,12 @@ body::before {
   justify-content: space-between;
   gap: 0.75rem;
   flex-wrap: wrap;
+  padding-right: 2.5rem;
 }
 
 .req-modal-doc-tabs {
   display: flex;
+  align-items: center;
   gap: 0.45rem;
   flex-wrap: wrap;
 }

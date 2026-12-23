@@ -676,11 +676,68 @@
     }
   }
 
-  function saveBgmPrefs(prefs) {
+  function getActiveBgmOwnerUid() {
+    try {
+      const sdk = global.LeyecoFirebaseSDK;
+      if (!sdk || typeof sdk.isSignedIn !== 'function' || !sdk.isSignedIn()) return '';
+      return String(sdk.getAuthUser?.()?.uid || '').trim();
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  function serializeBgmPrefsForCloud(prefs) {
+    const validModes = ['normal', 'christmas', 'music', 'video'];
+    const mode = validModes.includes(prefs?.mode) ? prefs.mode : 'normal';
+    const vol = Number(prefs?.volume);
+    const loopMode = prefs?.loopMode === 'one' ? 'one' : 'all';
+    const shuffle = loopMode === 'one' ? false : Boolean(prefs?.shuffle);
+    const sel = prefs?.selectedTrackIds && typeof prefs.selectedTrackIds === 'object' ? prefs.selectedTrackIds : {};
+    return JSON.stringify({
+      enabled: Boolean(prefs?.enabled),
+      mode,
+      volume: Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 0.45,
+      loopMode,
+      shuffle,
+      selectedTrackIds: {
+        normal: String(sel.normal || 'builtin_normal').slice(0, 128),
+        christmas: String(sel.christmas || 'builtin_christmas').slice(0, 128),
+        music: String(sel.music || '').slice(0, 128),
+        video: String(sel.video || '').slice(0, 128),
+      },
+    });
+  }
+
+  function scheduleBgmPrefsCloudSync(prefs) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || typeof sdk.saveUserBgmPrefs !== 'function' || !getActiveBgmOwnerUid()) return;
+    const serialized = serializeBgmPrefsForCloud(prefs);
+    if (serialized === bgmState.lastCloudPrefsJson) return;
+    if (bgmState.prefsSyncTimer) {
+      clearTimeout(bgmState.prefsSyncTimer);
+    }
+    bgmState.prefsSyncTimer = setTimeout(() => {
+      bgmState.prefsSyncTimer = null;
+      const activeSdk = global.LeyecoFirebaseSDK;
+      if (!activeSdk || typeof activeSdk.saveUserBgmPrefs !== 'function' || !getActiveBgmOwnerUid()) return;
+      const latestSerialized = serializeBgmPrefsForCloud(bgmState.prefs);
+      if (latestSerialized === bgmState.lastCloudPrefsJson) return;
+      activeSdk.saveUserBgmPrefs(bgmState.prefs).then((ok) => {
+        if (ok) {
+          bgmState.lastCloudPrefsJson = latestSerialized;
+        }
+      }).catch(() => {});
+    }, 1400);
+  }
+
+  function saveBgmPrefs(prefs, opts = {}) {
     try {
       localStorage.setItem(BGM_PREFS_KEY, JSON.stringify(prefs));
     } catch (e) {
       // ignore storage errors
+    }
+    if (!opts?.skipCloud) {
+      scheduleBgmPrefsCloudSync(prefs);
     }
   }
 
@@ -704,7 +761,7 @@
     filterNode: null,
     noiseBuffer: null,
     gestureBound: false,
-    customTracks: [], // [{ id, category, name, sourceKind, sourceType, blob, url, externalUrl, ytVideoId, ytPlaylistId, addedAt }]
+    customTracks: [], // [{ id, category, name, sourceKind, sourceType, blob, url, externalUrl, ytVideoId, ytPlaylistId, addedAt, ownerUid, syncedToCloud }]
     audioEl: null,
     ytPlayer: null,
     ytReady: false,
@@ -714,6 +771,10 @@
     loadedCustomId: null,
     idbLoaded: false,
     shuffleHistory: [],
+    cloudSyncedUid: '',
+    cloudSyncInFlight: false,
+    prefsSyncTimer: null,
+    lastCloudPrefsJson: '',
   };
   if (bgmState.prefs.volume > 0.02) {
     bgmState.lastNonZeroVolume = bgmState.prefs.volume;
@@ -750,11 +811,21 @@
           })
       )
       .then((records) => {
+        const activeUid = getActiveBgmOwnerUid();
         bgmState.customTracks.forEach((t) => {
-          if (t.url) URL.revokeObjectURL(t.url);
+          if (t.blob && t.url) URL.revokeObjectURL(t.url);
         });
         bgmState.customTracks = records
-          .filter((r) => r && r.id && (r.blob || r.externalUrl || r.ytVideoId || r.ytPlaylistId))
+          .filter((r) => {
+            if (!r || !r.id || !(r.blob || r.externalUrl || r.ytVideoId || r.ytPlaylistId)) return false;
+            const recSourceType =
+              r.sourceType ||
+              (r.ytVideoId || r.ytPlaylistId ? 'youtube' : r.externalUrl ? 'stream' : 'file');
+            if (recSourceType !== 'file' && activeUid && r.ownerUid && r.ownerUid !== activeUid) {
+              return false;
+            }
+            return true;
+          })
           .sort((a, b) => Number(a.addedAt || 0) - Number(b.addedAt || 0))
           .map((r) => {
             const sourceKind = r.sourceKind === 'video' ? 'video' : 'audio';
@@ -773,6 +844,8 @@
               ytVideoId: String(r.ytVideoId || ''),
               ytPlaylistId: String(r.ytPlaylistId || ''),
               addedAt: Number(r.addedAt || Date.now()),
+              ownerUid: String(r.ownerUid || ''),
+              syncedToCloud: Boolean(r.syncedToCloud),
             };
           });
         bgmState.idbLoaded = true;
@@ -784,6 +857,203 @@
         bgmState.idbLoaded = true;
         return [];
       });
+  }
+
+  async function syncBgmFromCloud(force = false) {
+    const sdk = global.LeyecoFirebaseSDK;
+    if (!sdk || typeof sdk.fetchUserBgmTracks !== 'function') return;
+    try {
+      await sdk.ready;
+    } catch (_e) {
+      return;
+    }
+    const uid = getActiveBgmOwnerUid();
+    if (!uid) return;
+    if (bgmState.cloudSyncInFlight) return;
+    if (!force && bgmState.cloudSyncedUid === uid) return;
+
+    bgmState.cloudSyncInFlight = true;
+    try {
+      if (!bgmState.idbLoaded) {
+        await loadBgmCustomTracksFromDb();
+      }
+      const [cloudTracks, cloudPrefs] = await Promise.all([
+        sdk.fetchUserBgmTracks(uid),
+        typeof sdk.fetchUserBgmPrefs === 'function' ? sdk.fetchUserBgmPrefs(uid) : Promise.resolve(null),
+      ]);
+
+      // 1. Merge cloud-synced link tracks with local tracks
+      if (Array.isArray(cloudTracks)) {
+        const cloudById = new Map(cloudTracks.map((t) => [t.id, t]));
+        const mergedTracks = [];
+        const seenIds = new Set();
+
+        for (const localTrack of bgmState.customTracks) {
+          const isLinkTrack =
+            !localTrack.blob &&
+            (localTrack.sourceType === 'youtube' || localTrack.sourceType === 'stream');
+
+          if (!isLinkTrack) {
+            // Keep uploaded device file blobs locally as-is
+            mergedTracks.push(localTrack);
+            seenIds.add(localTrack.id);
+            continue;
+          }
+
+          if (localTrack.ownerUid && localTrack.ownerUid !== uid) {
+            // Cached link belonging to a different account on this browser — skip from active view
+            continue;
+          }
+
+          if (cloudById.has(localTrack.id)) {
+            const cTrack = cloudById.get(localTrack.id);
+            const merged = {
+              id: cTrack.id,
+              category: cTrack.category,
+              name: cTrack.name,
+              sourceKind: cTrack.sourceKind,
+              sourceType: cTrack.sourceType,
+              blob: null,
+              url: cTrack.externalUrl,
+              externalUrl: cTrack.externalUrl,
+              ytVideoId: cTrack.ytVideoId,
+              ytPlaylistId: cTrack.ytPlaylistId,
+              addedAt: cTrack.addedAt,
+              ownerUid: uid,
+              syncedToCloud: true,
+            };
+            mergedTracks.push(merged);
+            seenIds.add(merged.id);
+            if (!localTrack.syncedToCloud || localTrack.ownerUid !== uid) {
+              saveBgmTrackToDb({ ...merged, blob: undefined }).catch(() => {});
+            }
+          } else if (localTrack.syncedToCloud && localTrack.ownerUid === uid) {
+            // Previously synced for this user, but deleted on another device — remove local cache
+            deleteBgmTrackFromDb(localTrack.id).catch(() => {});
+          } else {
+            // Legacy/offline local link track — keep and backfill to Cloud Firestore
+            const backfilled = {
+              ...localTrack,
+              ownerUid: uid,
+              syncedToCloud: false,
+            };
+            mergedTracks.push(backfilled);
+            seenIds.add(backfilled.id);
+            if (typeof sdk.saveUserBgmTrack === 'function') {
+              sdk.saveUserBgmTrack(backfilled).then((ok) => {
+                if (ok) {
+                  backfilled.syncedToCloud = true;
+                  saveBgmTrackToDb({
+                    id: backfilled.id,
+                    category: backfilled.category,
+                    name: backfilled.name,
+                    sourceKind: backfilled.sourceKind,
+                    sourceType: backfilled.sourceType,
+                    externalUrl: backfilled.externalUrl,
+                    ytVideoId: backfilled.ytVideoId,
+                    ytPlaylistId: backfilled.ytPlaylistId,
+                    addedAt: backfilled.addedAt,
+                    ownerUid: uid,
+                    syncedToCloud: true,
+                  }).catch(() => {});
+                }
+              }).catch(() => {});
+            }
+          }
+        }
+
+        // Add any cloud tracks not yet present locally and cache them in IndexedDB
+        for (const cTrack of cloudTracks) {
+          if (seenIds.has(cTrack.id)) continue;
+          const hydrated = {
+            id: cTrack.id,
+            category: cTrack.category,
+            name: cTrack.name,
+            sourceKind: cTrack.sourceKind,
+            sourceType: cTrack.sourceType,
+            blob: null,
+            url: cTrack.externalUrl,
+            externalUrl: cTrack.externalUrl,
+            ytVideoId: cTrack.ytVideoId,
+            ytPlaylistId: cTrack.ytPlaylistId,
+            addedAt: cTrack.addedAt,
+            ownerUid: uid,
+            syncedToCloud: true,
+          };
+          mergedTracks.push(hydrated);
+          seenIds.add(hydrated.id);
+          saveBgmTrackToDb({
+            id: hydrated.id,
+            category: hydrated.category,
+            name: hydrated.name,
+            sourceKind: hydrated.sourceKind,
+            sourceType: hydrated.sourceType,
+            externalUrl: hydrated.externalUrl,
+            ytVideoId: hydrated.ytVideoId,
+            ytPlaylistId: hydrated.ytPlaylistId,
+            addedAt: hydrated.addedAt,
+            ownerUid: uid,
+            syncedToCloud: true,
+          }).catch(() => {});
+        }
+
+        bgmState.customTracks = mergedTracks.sort(
+          (a, b) => Number(a.addedAt || 0) - Number(b.addedAt || 0)
+        );
+      }
+
+      // 2. Apply cloud preferences if present (or backfill existing local preferences once)
+      if (cloudPrefs) {
+        const nextPrefs = {
+          enabled: Boolean(cloudPrefs.enabled),
+          mode: ['normal', 'christmas', 'music', 'video'].includes(cloudPrefs.mode)
+            ? cloudPrefs.mode
+            : 'normal',
+          volume: Number.isFinite(Number(cloudPrefs.volume))
+            ? Math.min(1, Math.max(0, Number(cloudPrefs.volume)))
+            : 0.45,
+          loopMode: cloudPrefs.loopMode === 'one' ? 'one' : 'all',
+          shuffle: cloudPrefs.loopMode === 'one' ? false : Boolean(cloudPrefs.shuffle),
+          selectedTrackIds: {
+            normal: cloudPrefs.selectedTrackIds?.normal || 'builtin_normal',
+            christmas: cloudPrefs.selectedTrackIds?.christmas || 'builtin_christmas',
+            music: cloudPrefs.selectedTrackIds?.music || '',
+            video: cloudPrefs.selectedTrackIds?.video || '',
+          },
+        };
+        bgmState.prefs = nextPrefs;
+        bgmState.activeCategory = resolveEffectiveBgmTrack(nextPrefs.mode);
+        if (nextPrefs.volume > 0.02) {
+          bgmState.lastNonZeroVolume = nextPrefs.volume;
+        }
+        bgmState.lastCloudPrefsJson = serializeBgmPrefsForCloud(nextPrefs);
+        saveBgmPrefs(nextPrefs, { skipCloud: true });
+
+        if (nextPrefs.enabled && !bgmState.isPlaying) {
+          startBgmPlayback(false);
+        } else if (!nextPrefs.enabled && bgmState.isPlaying) {
+          stopBgmPlayback(true);
+        } else if (bgmState.isPlaying) {
+          applyBgmGainNow(nextPrefs.volume);
+        }
+      } else {
+        try {
+          if (localStorage.getItem(BGM_PREFS_KEY)) {
+            scheduleBgmPrefsCloudSync(bgmState.prefs);
+          }
+        } catch (_e) {
+          // ignore
+        }
+      }
+
+      bgmState.cloudSyncedUid = uid;
+      renderBgmTrackList();
+      syncBgmPopoverUI();
+    } catch (_err) {
+      // keep local BGM state intact on transient sync error
+    } finally {
+      bgmState.cloudSyncInFlight = false;
+    }
   }
 
   function saveBgmTrackToDb(record) {
@@ -1681,7 +1951,7 @@
     const idx = bgmState.customTracks.findIndex((t) => t.id === trackId);
     if (idx === -1) return;
     const [removed] = bgmState.customTracks.splice(idx, 1);
-    if (removed?.url) {
+    if (removed?.blob && removed?.url) {
       try {
         URL.revokeObjectURL(removed.url);
       } catch (e) {
@@ -1692,6 +1962,15 @@
       await deleteBgmTrackFromDb(trackId);
     } catch (e) {
       // ignore
+    }
+    if (
+      removed &&
+      !removed.blob &&
+      (removed.sourceType === 'youtube' || removed.sourceType === 'stream') &&
+      typeof global.LeyecoFirebaseSDK?.deleteUserBgmTrack === 'function' &&
+      getActiveBgmOwnerUid()
+    ) {
+      global.LeyecoFirebaseSDK.deleteUserBgmTrack(trackId).catch(() => {});
     }
     const tab = removed.sourceKind === 'video' ? 'video' : 'music';
     const remaining = getPlaylistForCategory(tab);
@@ -1912,7 +2191,7 @@
           </div>
           <div>
             <h3 id="bgmLinkModalTitle">Connect YT Music / Link</h3>
-            <p class="leyeco-pwa-guide-sub">Paste any YouTube Music, YouTube, or direct MP3 link.</p>
+            <p class="leyeco-pwa-guide-sub">Paste any YouTube Music, YouTube, or direct MP3 link — saved to your cloud account.</p>
           </div>
           <button type="button" id="bgmLinkCloseBtn" class="leyeco-headsup-close" aria-label="Close" title="Close">&#10005;</button>
         </div>
@@ -2014,6 +2293,7 @@
 
       const targetTab = modal.dataset.targetTab === 'video' ? 'video' : 'music';
       const sourceKind = targetTab === 'video' ? 'video' : 'audio';
+      const ownerUid = getActiveBgmOwnerUid();
       const record = {
         id: `bgm_link_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         category: targetTab,
@@ -2024,7 +2304,20 @@
         ytVideoId: parsed.ytVideoId,
         ytPlaylistId: parsed.ytPlaylistId,
         addedAt: Date.now(),
+        ownerUid,
+        syncedToCloud: false,
       };
+
+      if (ownerUid && typeof global.LeyecoFirebaseSDK?.saveUserBgmTrack === 'function') {
+        try {
+          const cloudSaved = await global.LeyecoFirebaseSDK.saveUserBgmTrack(record);
+          if (cloudSaved) {
+            record.syncedToCloud = true;
+          }
+        } catch (_err) {
+          // Keep local copy even if cloud save fails
+        }
+      }
 
       try {
         await saveBgmTrackToDb(record);
@@ -2044,6 +2337,8 @@
         ytVideoId: parsed.ytVideoId,
         ytPlaylistId: parsed.ytPlaylistId,
         addedAt: record.addedAt,
+        ownerUid: record.ownerUid,
+        syncedToCloud: record.syncedToCloud,
       });
 
       bgmState.prefs.mode = targetTab;
@@ -2065,7 +2360,9 @@
       startBgmPlayback(true);
       showHeadsUpNotification({
         title: parsed.sourceType === 'youtube' ? 'YT Music Connected' : 'Music Link Added',
-        message: `Playing "${record.name}".`,
+        message: record.syncedToCloud
+          ? `Playing "${record.name}" (Saved to cloud).`
+          : `Playing "${record.name}".`,
         type: 'success',
         playSound: false,
         notifyDevice: false,
@@ -2661,6 +2958,11 @@
 
   function formatDisplayNotifText(val) {
     return String(val || '')
+      .replace(/\bLEYTE\s+III\s+ELECTRIC\s+COOPERATIVE,?\s*INC\.?\s*(?:\(\s*LEYECO\s*(?:III|3)\s*\))?/gi, 'Requisition System')
+      .replace(/\bLEYECO\s*(?:III|3)\s+Requisition\s+System\b/gi, 'Requisition System')
+      .replace(/\bLEYECO\s*(?:III|3)\b/gi, 'Requisition System')
+      .replace(/\s*\(\s*FM-PUR-05\s*\)/gi, '')
+      .replace(/\bFM-PUR-05\b/gi, 'Requisition Form')
       .replace(/\bWarehouse Section Head\b/gi, 'Warehouse Head')
       .replace(/\bspecimen\s+signature/gi, 'signature')
       .replace(/\bspecimen\s+e-signature/gi, 'e-signature')
@@ -2687,7 +2989,7 @@
     const approverRole = body.dataset.approverRole || '';
     const defaultName = body.dataset.userName || approverRole || 'Staff User';
     const defaultRole = approverRole || body.dataset.userRole || 'Staff';
-    const defaultDept = body.dataset.userDept || 'LEYECO III';
+    const defaultDept = body.dataset.userDept || 'Requisition System';
 
     let name = defaultName;
     let role = defaultRole;
@@ -2732,7 +3034,12 @@
         primaryRole = rawPrimary;
       }
       const primaryNorm = normalizeRoleAlias(primaryRole || defaultRole);
-      const isRedundantRequestor = secNorm === 'requestor' && primaryNorm && primaryNorm !== 'requestor';
+      const isRedundantRequestor =
+        secNorm === 'requestor' &&
+        primaryNorm &&
+        primaryNorm !== 'requestor' &&
+        primaryNorm !== 'admin' &&
+        primaryNorm !== 'super_admin';
       if (rawSecondary && secNorm && secNorm !== primaryNorm && !isRedundantRequestor) {
         secondaryRole = rawSecondary;
       }
@@ -2761,7 +3068,7 @@
       specimenSignature = sigState.specimenSignature || null;
       registeredAt = sigState.registeredAt || null;
       if (!email && sigState.email) email = sigState.email;
-      if ((!department || department === 'LEYECO III' || department === 'Administration') && sigState.department) {
+      if ((!department || department === 'LEYECO III' || department === 'Requisition System' || department === 'Administration') && sigState.department) {
         department = sigState.department;
       }
       if (sigState.fullName && (!cachedUser || sigState.email === String(cachedUser.email || '').toLowerCase())) {
@@ -2803,9 +3110,18 @@
       cachedUser.roles.forEach(pushIdentityRole);
     }
     const hasNonReqInList = rolesList.some((r) => normalizeRoleAlias(r) !== 'requestor');
-    const cleanRolesList = hasNonReqInList
-      ? rolesList.filter((r) => normalizeRoleAlias(r) !== 'requestor')
-      : rolesList;
+    const hasAdminInList = rolesList.some((r) => {
+      const a = normalizeRoleAlias(r);
+      return a === 'admin' || a === 'super_admin';
+    });
+    const cleanRolesList =
+      hasNonReqInList && !hasAdminInList
+        ? rolesList.filter((r) => normalizeRoleAlias(r) !== 'requestor')
+        : rolesList;
+    const hasAddedNonAdminRole = cleanRolesList.some((r) => {
+      const a = normalizeRoleAlias(r);
+      return a && a !== 'admin' && a !== 'super_admin';
+    });
 
     return {
       name,
@@ -2816,13 +3132,91 @@
       department,
       email,
       gender,
-      specimenSignature: isAdmin && !approverRole ? null : specimenSignature,
+      specimenSignature: isAdmin && !approverRole && !hasAddedNonAdminRole ? null : specimenSignature,
       registeredAt,
       isApprover: Boolean(approverRole),
       isAdmin,
       isSessionAdmin,
+      hasAddedNonAdminRole,
       roleKey: approverRole || role,
     };
+  }
+
+  function hasSignatureAccessForIdentity(identity) {
+    const id = identity || resolveUserIdentity();
+    const isAdminUser = Boolean(id.isSessionAdmin || id.isAdmin);
+    if (!isAdminUser) return true;
+    const roles = Array.isArray(id.roles) && id.roles.length
+      ? id.roles
+      : [id.primaryRole || id.role, id.secondaryRole].filter(Boolean);
+    return roles.some((r) => {
+      const norm = String(r || '').trim().toLowerCase();
+      return norm && norm !== 'admin' && norm !== 'super_admin';
+    });
+  }
+
+  function resolveCurrentUserOfficialSignature(identity) {
+    const id = identity || resolveUserIdentity();
+    const Store = global.LeyecoRequisitionStore || global.LeyecoSignatureStore || null;
+    const cur = readCachedSessionUser() || {};
+    const curUid = String(cur.uid || '').trim();
+    const curEmail = String(id.email || cur.email || '').trim().toLowerCase();
+    const curName = String(id.name || cur.full_name || '').trim().toLowerCase();
+    const isSafeUrl = (val) => {
+      const s = String(val || '').trim();
+      return (
+        s.startsWith('data:image/') ||
+        s.startsWith('https://') ||
+        s.startsWith('http://') ||
+        s.startsWith('/')
+      );
+    };
+    const matchesMe = (entry) => {
+      if (!entry) return false;
+      const eUid = String(entry.ownerUid || entry.uid || '').trim();
+      const eEmail = String(entry.ownerEmail || entry.email || '').trim().toLowerCase();
+      const eName = String(entry.approverName || entry.fullName || '').trim().toLowerCase();
+      return (
+        (curUid && eUid && eUid === curUid) ||
+        (curEmail && eEmail && eEmail === curEmail) ||
+        (curName && eName && eName === curName)
+      );
+    };
+
+    if (Store?.getCurrentUserSignatureState) {
+      const st = Store.getCurrentUserSignatureState(id.roleKey);
+      if (st?.specimenSignature && isSafeUrl(st.specimenSignature)) {
+        return { signatureUrl: String(st.specimenSignature).trim(), registeredAt: st.registeredAt || '' };
+      }
+    }
+    if (Store?.getUserSignatures && curEmail) {
+      const map = Store.getUserSignatures() || {};
+      const rec = map[curEmail];
+      if (rec?.specimenSignature && isSafeUrl(rec.specimenSignature)) {
+        return { signatureUrl: String(rec.specimenSignature).trim(), registeredAt: rec.updatedAt || rec.registeredAt || '' };
+      }
+    }
+    if (Store?.getSigHistory) {
+      const hist = Store.getSigHistory() || [];
+      const activeEntry = hist.find(
+        (h) => h && h.status === 'Active' && matchesMe(h) && (isSafeUrl(h.signatureImage) || isSafeUrl(h.signatureDataUrl))
+      );
+      const histImg = activeEntry?.signatureImage || activeEntry?.signatureDataUrl || '';
+      if (histImg && isSafeUrl(histImg)) {
+        return { signatureUrl: String(histImg).trim(), registeredAt: activeEntry.date || '' };
+      }
+    }
+    if (Store?.getAllRegisteredUserSignatures) {
+      const allSigs = Store.getAllRegisteredUserSignatures() || [];
+      const found = allSigs.find((s) => s && matchesMe(s) && isSafeUrl(s.specimenSignature));
+      if (found?.specimenSignature) {
+        return { signatureUrl: String(found.specimenSignature).trim(), registeredAt: found.registeredAt || '' };
+      }
+    }
+    if (id.specimenSignature && isSafeUrl(id.specimenSignature)) {
+      return { signatureUrl: String(id.specimenSignature).trim(), registeredAt: id.registeredAt || '' };
+    }
+    return { signatureUrl: '', registeredAt: '' };
   }
 
   function getSavedAvatarMap() {
@@ -3163,7 +3557,7 @@
       const isError = el.classList.contains('error');
       const isSuccess = el.classList.contains('success');
       showHeadsUpNotification({
-        title: isError ? 'Action Required' : 'LEYECO III Notification',
+        title: isError ? 'Action Required' : 'Requisition System Notification',
         message: msg,
         type: isError ? 'error' : isSuccess ? 'success' : 'info',
         durationMs: isError ? 5800 : 4500,
@@ -3230,6 +3624,20 @@
           <div id="globalSettingsFeedback" class="alert-banner hidden"></div>
 
           <div class="global-settings-icon-row">
+            <div class="settings-icon-item" id="showSigSettingsItem" data-label="Show Signature">
+              <button
+                type="button"
+                id="openShowSigModalBtn"
+                class="ghost-3d-btn settings-icon-btn"
+                aria-label="Show Signature"
+              >
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+              </button>
+            </div>
+
             <div class="settings-icon-item" id="sigChangeSettingsItem" data-label="Change Signature">
               <button
                 type="button"
@@ -3255,21 +3663,6 @@
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
                   <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
                   <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-                </svg>
-              </button>
-            </div>
-
-            <div class="settings-icon-item" data-label="Install App" id="installAppSettingsItem">
-              <button
-                type="button"
-                id="openInstallAppBtn"
-                class="ghost-3d-btn settings-icon-btn"
-                aria-label="Install App on Android or iPhone"
-              >
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                  <polyline points="7 10 12 15 17 10"></polyline>
-                  <line x1="12" y1="15" x2="12" y2="3"></line>
                 </svg>
               </button>
             </div>
@@ -3359,6 +3752,18 @@
               <button type="submit" class="primary-3d-btn" aria-label="Submit" title="Submit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg></button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- OFFICIAL SIGNATURE VIEWER MODAL -->
+      <div id="globalShowSigModal" class="global-settings-backdrop hidden">
+        <div class="global-settings-dialog show-sig-dialog" role="dialog" aria-modal="true" aria-labelledby="globalShowSigTitle">
+          <div class="global-settings-head">
+            <h3 id="globalShowSigTitle">Official Signature</h3>
+            <button type="button" id="closeShowSigModalBtn" class="ghost-3d-btn" aria-label="Close" title="Close">&#10005;</button>
+          </div>
+          <div id="globalShowSigMeta" class="show-sig-meta"></div>
+          <div id="globalShowSigPreviewBox" class="show-sig-preview-box"></div>
         </div>
       </div>
 
@@ -3788,6 +4193,50 @@
       sigChangeModal.__openWithOptions = openSigChangeModal;
     }
 
+    const showSigModal = document.getElementById('globalShowSigModal');
+    const closeShowSigModal = () => showSigModal?.classList.add('hidden');
+    function openShowSigModal() {
+      const identity = resolveUserIdentity();
+      if (!hasSignatureAccessForIdentity(identity)) return;
+      settingsModal?.classList.add('hidden');
+      const metaEl = document.getElementById('globalShowSigMeta');
+      const boxEl = document.getElementById('globalShowSigPreviewBox');
+      const { signatureUrl, registeredAt } = resolveCurrentUserOfficialSignature(identity);
+      const roleListText = (Array.isArray(identity.roles) && identity.roles.length
+        ? identity.roles
+        : [identity.role].filter(Boolean)
+      )
+        .map((r) => formatDisplayRole(r))
+        .join(' • ');
+      const deptText = formatDisplayDeptLabel(identity.department || '');
+      if (metaEl) {
+        metaEl.innerHTML = `
+          <strong>${escapeHtml(identity.name || 'Staff User')}</strong>
+          <span>${escapeHtml([roleListText, deptText].filter(Boolean).join(' • '))}</span>
+          ${registeredAt ? `<small>Registered: ${escapeHtml(registeredAt)}</small>` : ''}
+        `;
+      }
+      if (boxEl) {
+        boxEl.innerHTML = '';
+        if (signatureUrl) {
+          const img = document.createElement('img');
+          img.src = signatureUrl;
+          img.alt = `Official signature of ${identity.name || 'Staff User'}`;
+          boxEl.appendChild(img);
+        } else {
+          const empty = document.createElement('span');
+          empty.className = 'show-sig-empty';
+          empty.textContent = 'No official signature registered yet.';
+          boxEl.appendChild(empty);
+        }
+      }
+      showSigModal?.classList.remove('hidden');
+    }
+
+    document.getElementById('openShowSigModalBtn')?.addEventListener('click', openShowSigModal);
+    document.getElementById('closeShowSigModalBtn')?.addEventListener('click', closeShowSigModal);
+    bindBackdropDismiss(showSigModal, closeShowSigModal);
+
     document.getElementById('openSigChangeModalBtn')?.addEventListener('click', openSigChangeModal);
 
     const soundBtn = document.getElementById('toggleButtonSoundBtn');
@@ -3904,22 +4353,6 @@
       global.dispatchEvent(new CustomEvent('leyeco:sig-request-submitted'));
     });
 
-    // Install App (Android / iPhone / Desktop PWA)
-    document.getElementById('openInstallAppBtn')?.addEventListener('click', () => {
-      settingsModal?.classList.add('hidden');
-      closeUserPopoverImmediately(true);
-      if (global.LeyecoPWA && typeof global.LeyecoPWA.promptInstall === 'function') {
-        global.LeyecoPWA.promptInstall();
-      } else {
-        showHeadsUpNotification({
-          title: 'Install App',
-          message: 'Open your browser menu and tap Add to Home Screen or Install App.',
-          type: 'info',
-          notifyDevice: false,
-        });
-      }
-    });
-
     // Delete Account Confirmation
     document.getElementById('openDeleteAccountModalBtn')?.addEventListener('click', () => {
       settingsModal?.classList.add('hidden');
@@ -3941,6 +4374,8 @@
         // Mandatory security gate: cannot dismiss via Escape
         e.preventDefault();
         return;
+      } else if (showSigModal && !showSigModal.classList.contains('hidden')) {
+        closeShowSigModal();
       } else if (sigChangeModal && !sigChangeModal.classList.contains('hidden')) {
         closeSigChangeModal();
       } else if (deleteModal && !deleteModal.classList.contains('hidden')) {
@@ -4079,7 +4514,7 @@
       cancelBtn.classList.toggle('hidden', !allowCancel);
     }
     if (fallbackChangeBtn) {
-      fallbackChangeBtn.classList.toggle('hidden', Boolean(identity.isAdmin));
+      fallbackChangeBtn.classList.toggle('hidden', !hasSignatureAccessForIdentity(identity));
     }
 
     function syncSigSecurityStepUI() {
@@ -4576,7 +5011,7 @@
               if (attempts >= 2) {
                 fallbackBoxEl?.classList.remove('hidden');
                 if (fallbackChangeBtn) {
-                  fallbackChangeBtn.classList.toggle('hidden', Boolean(resolveUserIdentity().isAdmin));
+                  fallbackChangeBtn.classList.toggle('hidden', !hasSignatureAccessForIdentity());
                 }
               }
             },
@@ -4655,16 +5090,15 @@
   }
 
   function syncSettingsRoleVisibility() {
-    const isAdmin = resolveUserIdentity().isAdmin;
-    const isStandalone = Boolean(global.LeyecoPWA?.isStandalone?.());
+    const canUseSignature = hasSignatureAccessForIdentity();
+    const showSigItem = document.getElementById('showSigSettingsItem');
     const sigItem = document.getElementById('sigChangeSettingsItem');
-    const installItem = document.getElementById('installAppSettingsItem');
     const iconRow = document.querySelector('#globalSettingsModal .global-settings-icon-row');
-    if (sigItem) {
-      sigItem.classList.toggle('hidden', isAdmin);
+    if (showSigItem) {
+      showSigItem.classList.toggle('hidden', !canUseSignature);
     }
-    if (installItem) {
-      installItem.classList.toggle('hidden', isStandalone);
+    if (sigItem) {
+      sigItem.classList.toggle('hidden', !canUseSignature);
     }
     if (iconRow) {
       const visibleCount = Array.from(iconRow.querySelectorAll('.settings-icon-item')).filter(
@@ -4734,7 +5168,7 @@
   }
 
   function openSignatureChangeModal() {
-    if (resolveUserIdentity().isAdmin) return;
+    if (!hasSignatureAccessForIdentity()) return;
     ensureSettingsModals();
     syncSettingsRoleVisibility();
     document.getElementById('openSigChangeModalBtn')?.click();
@@ -4798,9 +5232,9 @@
           return `<span class="${cls}${extraCls}"${idAttr}${titleAttr}>${escapeHtml(formatDisplayRole(rName))}</span>`;
         })
         .join('');
-      const addRoleBtnHtml = !identity.isSessionAdmin
-        ? `<button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="Request additional role" aria-label="Request additional role">+</button>`
-        : '';
+      const isAdminActor = Boolean(identity.isSessionAdmin || identity.isAdmin);
+      const addBtnTitle = isAdminActor ? 'Add role' : 'Request additional role';
+      const addRoleBtnHtml = `<button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="${addBtnTitle}" aria-label="${addBtnTitle}">+</button>`;
       rolesStackEl.innerHTML = `${pillsHtml}${addRoleBtnHtml}`;
       rolesStackEl.querySelectorAll('.popover-role-badge[data-switch-role-url]').forEach((el) => {
         el.addEventListener('click', (ev) => {
@@ -4823,7 +5257,11 @@
       rolesStackEl.querySelector('#popoverAddRoleBtn')?.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        openRequestAdditionalRoleModal();
+        if (isAdminActor) {
+          openAdminAddRoleModal();
+        } else {
+          openRequestAdditionalRoleModal();
+        }
       });
       syncDualRoleSwitcher(identity, document.getElementById('popoverUserRole'), document.getElementById('popoverUserSecondaryRole'));
     } else {
@@ -4839,6 +5277,7 @@
       popDept.textContent = displayDept || 'Set Department';
       popDept.classList.remove('hidden');
     }
+    syncSettingsRoleVisibility();
   }
 
   const REQUESTABLE_NON_ADMIN_ROLES = [
@@ -4853,6 +5292,218 @@
     'BAC Chairperson',
     'BAC Secretary',
   ];
+
+  const ADMIN_ASSIGNABLE_ROLES = [
+    'Requestor',
+    'Department Head',
+    'Warehouse Head',
+    'Budget Officer',
+    'Internal Auditor',
+    'General Manager',
+    'BAC Member',
+    'BAC Vice-Chairperson',
+    'BAC Chairperson',
+    'BAC Secretary',
+  ];
+
+  async function openAdminAddRoleModal() {
+    document.getElementById('roleRequestModalBackdrop')?.remove();
+    const identity = resolveUserIdentity();
+    const cached = readCachedSessionUser() || {};
+
+    const canonRole = (r) => {
+      const s = String(r || '').trim().toLowerCase();
+      if (s === 'warehouse head' || s === 'warehouse section head') return 'warehouse head';
+      if (s === 'auditor' || s === 'internal auditor') return 'internal auditor';
+      if (s === 'bac vice -chairperson' || s === 'bac vice-chairperson') return 'bac vice-chairperson';
+      if (s === 'bac secretary' || s === 'bac_secretary') return 'bac_secretary';
+      if (s === 'requester' || s === 'requestor') return 'requestor';
+      return s;
+    };
+
+    const getCurrentRoles = () => {
+      const idNow = resolveUserIdentity();
+      const base = Array.isArray(idNow.roles) && idNow.roles.length
+        ? idNow.roles
+        : [idNow.primaryRole || idNow.role, idNow.secondaryRole].filter(Boolean);
+      const list = [];
+      const seen = new Set();
+      ['Admin', ...base].forEach((r) => {
+        const clean = String(r || '').trim();
+        const key = canonRole(clean);
+        if (!clean || !key || seen.has(key)) return;
+        seen.add(key);
+        list.push(clean);
+      });
+      return list;
+    };
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'roleRequestModalBackdrop';
+    backdrop.className = 'role-req-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="role-req-modal-card" role="dialog" aria-modal="true" aria-labelledby="adminAddRoleTitle">
+        <div class="role-req-modal-head">
+          <div>
+            <h3 id="adminAddRoleTitle">Add Role</h3>
+            <p class="role-req-modal-sub">Assign additional role(s) directly to your Admin account.</p>
+          </div>
+          <button type="button" class="role-req-modal-close" id="adminRoleCloseBtn" aria-label="Close">&#10005;</button>
+        </div>
+        <div class="role-req-section">
+          <span class="role-req-label">Your Current Role(s)</span>
+          <div class="role-req-pills" id="adminCurrentRolesPills"></div>
+        </div>
+        <form id="adminAddRoleForm" class="role-req-form">
+          <div class="role-req-field">
+            <label for="adminAddRoleSelect">Select Role to Add</label>
+            <select id="adminAddRoleSelect" required>
+              <option value="">Select role to add...</option>
+            </select>
+          </div>
+          <div id="adminAddRoleMsg" class="role-req-msg hidden"></div>
+          <div class="role-req-actions">
+            <button type="button" class="role-req-btn-cancel" id="adminRoleCancelBtn">Close</button>
+            <button type="submit" class="role-req-btn-submit" id="adminRoleSubmitBtn">Add Role</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    const pillsEl = backdrop.querySelector('#adminCurrentRolesPills');
+    const selectEl = backdrop.querySelector('#adminAddRoleSelect');
+    const msgEl = backdrop.querySelector('#adminAddRoleMsg');
+    const submitBtn = backdrop.querySelector('#adminRoleSubmitBtn');
+
+    const closeModal = () => backdrop.remove();
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+    backdrop.querySelector('#adminRoleCloseBtn')?.addEventListener('click', closeModal);
+    backdrop.querySelector('#adminRoleCancelBtn')?.addEventListener('click', closeModal);
+
+    const showMsg = (text, isErr = false) => {
+      if (!msgEl) return;
+      msgEl.textContent = text;
+      msgEl.className = `role-req-msg${isErr ? ' is-error' : ' is-success'}`;
+    };
+
+    const persistRoles = async (nextRoles, successText) => {
+      const cleaned = [];
+      const seen = new Set();
+      nextRoles.forEach((r) => {
+        const clean = String(r || '').trim();
+        const k = canonRole(clean);
+        if (!clean || !k || seen.has(k)) return;
+        seen.add(k);
+        cleaned.push(clean);
+      });
+      if (!cleaned.some((r) => canonRole(r) === 'admin')) {
+        cleaned.unshift('Admin');
+      }
+      const primary = cleaned[0] || 'Admin';
+      const secondary = cleaned[1] || '';
+
+      try {
+        const res = await global.LeyecoData.fetch('admin/update_role', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: cached.id,
+            uid: cached.uid || global.LeyecoFirebaseSDK?.getAuthUser?.()?.uid || '',
+            email: cached.email || identity.email || '',
+            role: primary,
+            secondary_role: secondary,
+            roles: cleaned,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          showMsg(data.error || 'Unable to update roles right now.', true);
+          return false;
+        }
+        if (sessionUserCache && typeof sessionUserCache === 'object') {
+          sessionUserCache = Object.assign({}, sessionUserCache, {
+            role: primary,
+            secondary_role: secondary,
+            secondaryRole: secondary,
+            roles: cleaned,
+          });
+        }
+        refreshTopbarIdentity();
+        renderModalState();
+        showMsg(successText, false);
+        try {
+          global.dispatchEvent(new CustomEvent('leyeco:users-live-changed', { detail: { source: 'admin-self-role' } }));
+        } catch (_e) {
+          // ignore
+        }
+        return true;
+      } catch (_err) {
+        showMsg('Connection error while saving role.', true);
+        return false;
+      }
+    };
+
+    const renderModalState = () => {
+      const currentRoles = getCurrentRoles();
+      const blocked = new Set(currentRoles.map(canonRole));
+      if (pillsEl) {
+        pillsEl.innerHTML = currentRoles
+          .map((r) => {
+            const isPrimaryAdmin = canonRole(r) === 'admin';
+            const removeBtn = isPrimaryAdmin
+              ? ''
+              : `<button type="button" class="role-req-pill-remove" data-admin-remove-role="${escapeHtml(r)}" title="Remove ${escapeHtml(formatDisplayRole(r))}" aria-label="Remove ${escapeHtml(formatDisplayRole(r))}">&times;</button>`;
+            return `<span class="popover-role-badge${isPrimaryAdmin ? '' : ' popover-role-badge-secondary popover-role-badge-removable'}">${escapeHtml(formatDisplayRole(r))}${removeBtn}</span>`;
+          })
+          .join('');
+        pillsEl.querySelectorAll('[data-admin-remove-role]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const targetRole = btn.getAttribute('data-admin-remove-role');
+            if (!targetRole) return;
+            btn.disabled = true;
+            const remaining = getCurrentRoles().filter((x) => canonRole(x) !== canonRole(targetRole));
+            const ok = await persistRoles(remaining, `Removed "${formatDisplayRole(targetRole)}".`);
+            if (!ok) btn.disabled = false;
+          });
+        });
+      }
+      if (selectEl) {
+        const available = ADMIN_ASSIGNABLE_ROLES.filter((r) => !blocked.has(canonRole(r)));
+        if (!available.length) {
+          selectEl.innerHTML = '<option value="">All roles are already assigned</option>';
+          if (submitBtn) submitBtn.disabled = true;
+        } else {
+          selectEl.innerHTML =
+            '<option value="">Select role to add...</option>' +
+            available.map((r) => `<option value="${escapeHtml(r)}">${escapeHtml(formatDisplayRole(r))}</option>`).join('');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      }
+    };
+
+    renderModalState();
+
+    backdrop.querySelector('#adminAddRoleForm')?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const pickedRole = String(selectEl?.value || '').trim();
+      if (!pickedRole) {
+        showMsg('Please select a role to add.', true);
+        return;
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Saving...';
+      }
+      const nextRoles = [...getCurrentRoles(), pickedRole];
+      await persistRoles(nextRoles, `Added "${formatDisplayRole(pickedRole)}" to your account.`);
+      if (submitBtn) {
+        submitBtn.textContent = 'Add Role';
+      }
+    });
+  }
 
   async function openRequestAdditionalRoleModal() {
     document.getElementById('roleRequestModalBackdrop')?.remove();
@@ -5286,7 +5937,7 @@
         return { pagePath: 'admin/dashboard.html', view: 'role-requests', ref };
       }
       if (title.includes('registration') || title.includes('account')) {
-        return { pagePath: 'admin/dashboard.html', view: 'approvals', ref };
+        return { pagePath: 'admin/dashboard.html', view: 'active-users', ref };
       }
       if (
         type === 'requisition' ||
@@ -5787,7 +6438,7 @@
         },
         body: JSON.stringify({
           to: recipients,
-          title: formatDisplayNotifText(title || 'LEYECO III Notification'),
+          title: formatDisplayNotifText(title || 'Requisition System Notification'),
           message: formatDisplayNotifText(message),
           ref: String(ref || ''),
           stage: formatDisplayNotifText(stage || ''),
@@ -5804,7 +6455,7 @@
 
   async function dispatchDeviceNotification({ title, message, tag = '' }) {
     if (!('Notification' in window) || Notification.permission !== 'granted') return false;
-    const cleanTitle = formatDisplayNotifText(title || 'LEYECO III');
+    const cleanTitle = formatDisplayNotifText(title || 'Requisition System');
     const cleanBody = formatDisplayNotifText(message || '');
     const notifOptions = {
       body: cleanBody,
@@ -5905,11 +6556,11 @@
   }
 
   function getHeadsUpIconSvg(_type) {
-    return '<img src="/assets/leyeco-logo.webp" alt="LEYECO III" />';
+    return '<img src="/assets/requisition-logo.webp" alt="Requisition System" />';
   }
 
   function showHeadsUpNotification({
-    title = 'LEYECO III Notification',
+    title = 'Requisition System Notification',
     message = '',
     type = 'info',
     ref = '',
@@ -5921,7 +6572,7 @@
   } = {}) {
     const cleanMsg = formatDisplayNotifText(message);
     if (!cleanMsg) return;
-    const cleanTitle = formatDisplayNotifText(title || 'LEYECO III');
+    const cleanTitle = formatDisplayNotifText(title || 'Requisition System');
 
     const now = Date.now();
     const contentKey = `${cleanTitle}|${cleanMsg}`;
@@ -5955,7 +6606,7 @@
       <div class="leyeco-headsup-icon">${getHeadsUpIconSvg(normalizedType)}</div>
       <div class="leyeco-headsup-body">
         <div class="leyeco-headsup-meta">
-          <span>LEYECO III${ref ? ` · ${escapeHtml(ref)}` : ''}</span>
+          <span>Requisition System${ref ? ` · ${escapeHtml(ref)}` : ''}</span>
           <span>now</span>
         </div>
         <div class="leyeco-headsup-title">${escapeHtml(cleanTitle)}</div>
@@ -6071,9 +6722,54 @@
       title.includes('your account & signature are activated') ||
       title.includes('welcome back — signature active again') ||
       title.includes('signature verified') ||
-      title.includes('account activated') ||
-      title.includes('welcome to leyeco')
+      title.includes('account activated')
     );
+  }
+
+  function isWelcomeLoginNotif(n) {
+    if (!n) return false;
+    const title = String(n.title || '').trim().toLowerCase();
+    return (
+      title.startsWith('welcome to requisition system') ||
+      title.startsWith('welcome to leyeco') ||
+      title.startsWith('welcome back,')
+    );
+  }
+
+  let lastWelcomeHeadsUpAt = 0;
+
+  function consumePendingWelcomeToast() {
+    let raw = '';
+    try {
+      raw = sessionStorage.getItem('leyeco_pending_welcome_toast_v1') || '';
+      if (raw) sessionStorage.removeItem('leyeco_pending_welcome_toast_v1');
+    } catch (_e) {
+      return;
+    }
+    if (!raw) return;
+    try {
+      const payload = JSON.parse(raw);
+      if (!payload || !payload.message) return;
+      if (payload.createdAt && Date.now() - Number(payload.createdAt) > 180000) return;
+      const identity = resolveUserIdentity();
+      const idEmail = String(identity?.email || '').trim().toLowerCase();
+      const payloadEmail = String(payload.email || '').trim().toLowerCase();
+      if (idEmail && payloadEmail && idEmail !== payloadEmail) return;
+      lastWelcomeHeadsUpAt = Date.now();
+      triggerNotifBellEffect('alert');
+      showHeadsUpNotification({
+        title: payload.title || 'Welcome to Requisition System!',
+        message: payload.message,
+        type: payload.type || 'info',
+        ref: payload.ref || payloadEmail,
+        dedupeKey: `welcome_login_${payloadEmail || payload.uid || 'user'}`,
+        durationMs: 8500,
+        playSound: false,
+        notifyDevice: true,
+      });
+    } catch (_e) {
+      // ignore invalid welcome toast payload
+    }
   }
 
   function renderTopbarNotifications() {
@@ -6092,10 +6788,23 @@
     const brandNewUnreadItems = [];
 
     if (!hasInitializedNotifTracking) {
-      // On initial page load / first non-empty cloud hydration, seed existing unread IDs silently (no bell spam)
-      currentUnreadIds.forEach((id) => {
-        knownUnreadNotifIds.add(id);
-        persistedSeenIds.add(id);
+      // On initial page load / first non-empty cloud hydration, seed existing unread IDs silently (no bell spam),
+      // EXCEPT a fresh first-login/welcome-back greeting that hasn't been displayed yet.
+      unreadItems.forEach((n) => {
+        const idKey = String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`);
+        if (
+          isWelcomeLoginNotif(n) &&
+          !persistedSeenIds.has(idKey) &&
+          Date.now() - lastWelcomeHeadsUpAt > 15000
+        ) {
+          const tsMs = Number(n.id) || Date.parse(n.timestamp || '') || 0;
+          if (!tsMs || Date.now() - tsMs < 180000) {
+            brandNewUnreadItems.push(n);
+            lastWelcomeHeadsUpAt = Date.now();
+          }
+        }
+        knownUnreadNotifIds.add(idKey);
+        persistedSeenIds.add(idKey);
       });
       if (allForRole.length > 0 || global.LeyecoRequisitionStore?.isServerHydrated?.()) {
         hasInitializedNotifTracking = true;
@@ -6105,8 +6814,13 @@
       unreadItems.forEach((n) => {
         const idKey = String(n.id ?? `${n.title || ''}|${n.timestamp || ''}`);
         if (!knownUnreadNotifIds.has(idKey) && !persistedSeenIds.has(idKey)) {
-          if (!isQuietSelfActivationNotif(n)) {
+          const alreadyPoppedWelcome =
+            isWelcomeLoginNotif(n) && Date.now() - lastWelcomeHeadsUpAt < 15000;
+          if (!isQuietSelfActivationNotif(n) && !alreadyPoppedWelcome) {
             brandNewUnreadItems.push(n);
+            if (isWelcomeLoginNotif(n)) {
+              lastWelcomeHeadsUpAt = Date.now();
+            }
           }
         }
         knownUnreadNotifIds.add(idKey);
@@ -6402,8 +7116,8 @@
               <div class="notif-settings-dropdown hidden" id="notifSettingsDropdown" role="menu">
                 <button type="button" id="notifDevicePushBtn" class="notif-menu-action-btn" role="menuitem" title="Enable Phone/Laptop Top Alerts" aria-label="Enable Phone/Laptop Top Alerts">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
                   </svg>
                 </button>
                 <button type="button" id="notifMarkAllBtn" class="notif-menu-action-btn" role="menuitem" title="Mark all read" aria-label="Mark all read">
@@ -6412,24 +7126,13 @@
                     <path d="M22 10l-7.5 7.5L13 16"></path>
                   </svg>
                 </button>
-                <button type="button" id="notifHistoryBtn" class="notif-menu-action-btn" role="menuitem" title="View Notification History" aria-label="View Notification History">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
-                  </svg>
-                </button>
+
               </div>
             </div>
           </div>
           <div id="notifPopoverList" class="notif-list"></div>
         </div>
       </div>
-
-      <span
-        id="topbarSigStatusBadge"
-        title="Digital Signature Status"
-        style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:0.72rem;font-weight:700;border:1px solid ${identity.specimenSignature ? 'rgba(5,150,105,0.45)' : 'rgba(217,119,6,0.45)'};background:${identity.specimenSignature ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)'};color:${identity.specimenSignature ? '#047857' : '#b45309'};white-space:nowrap;"
-      >${identity.specimenSignature ? '&#10003; Signed' : '&#9888; No Signature'}</span>
 
       <div class="user-menu-wrap" id="userMenuWrap">
         <button
@@ -6466,7 +7169,7 @@
             <div class="popover-roles-stack" id="popoverRolesStack">
               <span class="popover-role-badge" id="popoverUserRole">${escapeHtml(formatDisplayRole(identity.primaryRole || identity.role))}</span>
               <span class="popover-role-badge popover-role-badge-secondary${identity.secondaryRole ? '' : ' hidden'}" id="popoverUserSecondaryRole">${escapeHtml(identity.secondaryRole ? formatDisplayRole(identity.secondaryRole) : '')}</span>
-              ${identity.isSessionAdmin ? '' : '<button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="Request additional role" aria-label="Request additional role">+</button>'}
+              <button type="button" class="popover-add-role-btn" id="popoverAddRoleBtn" title="${identity.isSessionAdmin || identity.isAdmin ? 'Add role' : 'Request additional role'}" aria-label="${identity.isSessionAdmin || identity.isAdmin ? 'Add role' : 'Request additional role'}">+</button>
             </div>
             <div class="popover-dept-row" id="popoverDeptRow">
               <span class="popover-dept-text" id="popoverUserDept">${escapeHtml(formatDisplayDeptLabel(identity.department) || 'Set Department')}</span>
@@ -6978,6 +7681,7 @@
         { id: 'bgmLinkModal', closeSel: '#bgmLinkCloseBtn' },
         { id: 'globalAvatarViewerModal', closeSel: null },
         { id: 'globalDeleteAccModal', closeSel: '#cancelDeleteAccBtn' },
+        { id: 'globalShowSigModal', closeSel: '#closeShowSigModalBtn' },
         { id: 'globalSigChangeModal', closeSel: '#closeSigChangeModalBtn' },
         { id: 'globalSettingsModal', closeSel: null },
       ];
@@ -7115,7 +7819,12 @@
     document.getElementById('popoverAddRoleBtn')?.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      openRequestAdditionalRoleModal();
+      const curId = resolveUserIdentity();
+      if (curId.isSessionAdmin || curId.isAdmin) {
+        openAdminAddRoleModal();
+      } else {
+        openRequestAdditionalRoleModal();
+      }
     });
 
     const avatarCircleBtn = document.getElementById('popoverAvatarCircle');
@@ -7203,6 +7912,7 @@
       }
     });
 
+    consumePendingWelcomeToast();
     renderTopbarNotifications();
     applyTheme(getSavedTheme());
     syncBgmPopoverUI();
@@ -7210,6 +7920,7 @@
       if (bgmState.prefs.enabled) {
         startBgmPlayback(false);
       }
+      syncBgmFromCloud();
     });
 
     // Entry signature modal disabled — allow immediate access to portal
@@ -7263,7 +7974,21 @@
   window.addEventListener('leyeco:store-synced', refreshPopoverState);
   window.addEventListener('leyeco:user-updated', refreshPopoverState);
   window.addEventListener('leyeco:signature-updated', refreshPopoverState);
-  window.addEventListener('leyeco:firebase-auth-changed', refreshPopoverState);
+  window.addEventListener('leyeco:firebase-sdk-ready', () => {
+    syncBgmFromCloud();
+  });
+  window.addEventListener('leyeco:firebase-auth-changed', () => {
+    refreshPopoverState();
+    const uid = getActiveBgmOwnerUid();
+    if (!uid) {
+      bgmState.cloudSyncedUid = '';
+      bgmState.lastCloudPrefsJson = '';
+    } else if (uid !== bgmState.cloudSyncedUid) {
+      loadBgmCustomTracksFromDb().then(() => {
+        syncBgmFromCloud(true);
+      });
+    }
+  });
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initTopbarUserPopover);
@@ -7295,7 +8020,7 @@
     showHeadsUpNotification,
     notifyBanner: (msg, isError = false, opts = {}) =>
       showHeadsUpNotification({
-        title: opts.title || (isError ? 'Action Required' : 'LEYECO III Update'),
+        title: opts.title || (isError ? 'Action Required' : 'Requisition System Update'),
         message: msg,
         type: opts.type || (isError ? 'error' : 'success'),
         ref: opts.ref || '',

@@ -1,5 +1,5 @@
 /**
- * LEYECO III Requisition System — Firebase Web Modular SDK v11.4.0 Bridge
+ * Requisition System — Firebase Web Modular SDK v11.4.0 Bridge
  * ---------------------------------------------------------------------------
  * Zero-build CDN ESM bridge for Firebase Auth (Google Sign-In via Popup) and
  * Cloud Firestore Enterprise (explicitly targeting cfg.firestoreDatabaseId).
@@ -168,9 +168,14 @@ function normalizeUserRolesList({ role = '', secondaryRole = '', roles = null, a
   });
 
   const hasNonRequestor = deduped.some((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor');
-  const finalRoles = hasNonRequestor
-    ? deduped.filter((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor')
-    : deduped;
+  const hasAdminRole = deduped.some((r) => {
+    const a = canonicalizeRoleAliasForDedup(r);
+    return a === 'admin' || a === 'super_admin';
+  });
+  const finalRoles =
+    hasNonRequestor && !hasAdminRole
+      ? deduped.filter((r) => canonicalizeRoleAliasForDedup(r) !== 'requestor')
+      : deduped;
 
   return finalRoles.slice(0, 12);
 }
@@ -938,7 +943,7 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
       ok: false,
       notRegistered: true,
       email,
-      error: `No LEYECO account profile found in Firebase for ${email}. Please complete registration first.`,
+      error: `No account profile found in Firebase for ${email}. Please complete registration first.`,
     };
   }
 
@@ -1006,15 +1011,20 @@ async function signInWithEmailPassword(emailInput, passwordInput) {
     // Non-fatal: Firebase Auth + Firestore remain authoritative
   }
 
-  recordLoginEvent({
-    full_name: appUser.full_name,
-    email: appUser.email,
-    role: appUser.role,
-    department: appUser.department,
-    method: 'Email/Password (Firebase)',
-    status: 'Success',
-  }).catch(() => {});
-  recordLoginNotifications(appUser, 'Email/Password (Firebase)', greetingMode).catch(() => {});
+  await Promise.race([
+    Promise.allSettled([
+      recordLoginEvent({
+        full_name: appUser.full_name,
+        email: appUser.email,
+        role: appUser.role,
+        department: appUser.department,
+        method: 'Email/Password (Firebase)',
+        status: 'Success',
+      }),
+      recordLoginNotifications(appUser, 'Email/Password (Firebase)', greetingMode),
+    ]),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
+  ]);
 
   return {
     ok: true,
@@ -1382,15 +1392,20 @@ async function finalizeGoogleSignIn(fbUser) {
     } catch (_err) {
       // Non-fatal if server session mirror fails
     }
-    recordLoginEvent({
-      full_name: appUser.full_name,
-      email: appUser.email,
-      role: appUser.role,
-      department: appUser.department,
-      method: 'Google Sign-In',
-      status: 'Success',
-    }).catch(() => {});
-    recordLoginNotifications(appUser, 'Google Sign-In', greetingMode).catch(() => {});
+    await Promise.race([
+      Promise.allSettled([
+        recordLoginEvent({
+          full_name: appUser.full_name,
+          email: appUser.email,
+          role: appUser.role,
+          department: appUser.department,
+          method: 'Google Sign-In',
+          status: 'Success',
+        }),
+        recordLoginNotifications(appUser, 'Google Sign-In', greetingMode),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
     return {
       ok: true,
       user: appUser,
@@ -1537,15 +1552,20 @@ async function finalizeGoogleSignIn(fbUser) {
   } catch (_err) {
     // Non-fatal if server session mirror fails
   }
-  recordLoginEvent({
-    full_name: appUser.full_name,
-    email: appUser.email,
-    role: appUser.role,
-    department: appUser.department,
-    method: 'Google Sign-In',
-    status: 'Success',
-  }).catch(() => {});
-  recordLoginNotifications(appUser, 'Google Sign-In', greetingMode).catch(() => {});
+  await Promise.race([
+    Promise.allSettled([
+      recordLoginEvent({
+        full_name: appUser.full_name,
+        email: appUser.email,
+        role: appUser.role,
+        department: appUser.department,
+        method: 'Google Sign-In',
+        status: 'Success',
+      }),
+      recordLoginNotifications(appUser, 'Google Sign-In', greetingMode),
+    ]),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
+  ]);
   return {
     ok: true,
     user: appUser,
@@ -2124,15 +2144,20 @@ async function registerCloudPendingUser(profile = {}) {
   appUser.loginEventRecorded = true;
   appUser.loginGreetingMode = 'first_login';
 
-  recordLoginEvent({
-    full_name: fullName,
-    email: authEmail,
-    role: safeRole,
-    department,
-    method: 'Google Sign-Up',
-    status: 'Success',
-  }).catch(() => {});
-  recordLoginNotifications(appUser, 'Google Sign-Up', 'first_login').catch(() => {});
+  await Promise.race([
+    Promise.allSettled([
+      recordLoginEvent({
+        full_name: fullName,
+        email: authEmail,
+        role: safeRole,
+        department,
+        method: 'Google Sign-Up',
+        status: 'Success',
+      }),
+      recordLoginNotifications(appUser, 'Google Sign-Up', 'first_login'),
+    ]),
+    new Promise((resolve) => setTimeout(resolve, 2500)),
+  ]);
 
   return {
     ok: true,
@@ -2233,10 +2258,13 @@ async function adminUpdateUser(uid, patch) {
         : String(patch.role || '').trim();
     if (patch.secondary_role !== undefined || patch.secondaryRole !== undefined) {
       let sr = String(patch.secondary_role ?? patch.secondaryRole ?? '').trim();
+      const effPrimaryLower = effectivePrimaryRole.toLowerCase();
       if (
         sr.toLowerCase() === 'requestor' &&
         effectivePrimaryRole &&
-        effectivePrimaryRole.toLowerCase() !== 'requestor'
+        effPrimaryLower !== 'requestor' &&
+        effPrimaryLower !== 'admin' &&
+        effPrimaryLower !== 'super_admin'
       ) {
         sr = '';
       }
@@ -2366,6 +2394,16 @@ async function cascadeDeleteUserRecords(uid, opts = {}) {
   await deleteByQuery(() =>
     query(collection(db, 'drafts'), where('ownerUid', '==', uid), limit(100))
   );
+
+  // 1b. Per-user cloud BGM tracks & preferences
+  await deleteByQuery(() =>
+    query(collection(db, 'user_bgm_tracks'), where('ownerUid', '==', uid), limit(100))
+  );
+  try {
+    await deleteDoc(doc(db, 'user_bgm_prefs', uid));
+  } catch (_e) {
+    // Ignore if user_bgm_prefs/{uid} does not exist
+  }
 
   // 2. Direct & authored notifications
   await deleteByQuery(() =>
@@ -3376,12 +3414,12 @@ async function createSignatureHistory(entry) {
   }
   const rawSigUrl = String(entry.signatureDataUrl || '').trim();
   if (!rawSigUrl || rawSigUrl.length > 250000) {
-    console.warn('[LEYECO Signature History] Skipping invalid or oversized signatureDataUrl:', rawSigUrl.length);
+    console.warn('[Signature History] Skipping invalid or oversized signatureDataUrl:', rawSigUrl.length);
     return false;
   }
   const explicitOwnerUid = sanitizeOptionalUid(entry.ownerUid);
   if (!explicitOwnerUid && entry.skipAdminUidFallback) {
-    console.warn('[LEYECO Signature History] Skipping cloud history write without resolved ownerUid for:', entry.approverName || entry.roleKey);
+    console.warn('[Signature History] Skipping cloud history write without resolved ownerUid for:', entry.approverName || entry.roleKey);
     return false;
   }
   const resolvedOwnerUid = explicitOwnerUid || auth.currentUser.uid;
@@ -3409,6 +3447,8 @@ async function createSignatureHistory(entry) {
   return false;
 }
 
+const inFlightSignatureArchiveIds = new Set();
+
 async function archiveUserSignatureHistory({ ownerUid = '', roleKey = '', keepNumericId = 0 } = {}) {
   await readyPromise;
   if (!isSignedInVerified()) return false;
@@ -3426,22 +3466,52 @@ async function archiveUserSignatureHistory({ ownerUid = '', roleKey = '', keepNu
       if (keepNumericId && Number(data.numericId) === Number(keepNumericId)) return;
       const matchesUid = Boolean(cleanUid && data.ownerUid && String(data.ownerUid) === cleanUid);
       const matchesRole = Boolean(!cleanUid && cleanRole && String(data.roleKey || '').trim().toLowerCase() === cleanRole);
-      if (matchesUid || matchesRole) {
-        updates.push(
-          updateDoc(d.ref, {
+      if (!matchesUid && !matchesRole) return;
+      if (inFlightSignatureArchiveIds.has(d.id)) return;
+      inFlightSignatureArchiveIds.add(d.id);
+      updates.push(
+        runTransaction(db, async (tx) => {
+          const freshSnap = await tx.get(d.ref);
+          if (!freshSnap.exists()) return false;
+          const freshData = freshSnap.data() || {};
+          if (freshData.status !== 'Active') return false;
+          if (keepNumericId && Number(freshData.numericId) === Number(keepNumericId)) return false;
+          tx.update(d.ref, {
             status: 'Archived',
             updatedAt: serverTimestamp(),
-          }).catch((err) => {
+          });
+          return true;
+        })
+          .catch(async (err) => {
+            const errCode = String(err?.code || '').toLowerCase();
+            if (errCode === 'not-found') return false;
+            if (errCode === 'permission-denied') {
+              try {
+                const verifySnap = await getDocFromServer(d.ref);
+                if (!verifySnap.exists() || verifySnap.data()?.status === 'Archived') {
+                  return false;
+                }
+              } catch (_verifyErr) {
+                // Fall through to structured error logger below
+              }
+            }
             handleFirestoreError(err, OperationType.UPDATE, `signature_history/${d.id}`);
           })
-        );
-      }
+          .finally(() => {
+            inFlightSignatureArchiveIds.delete(d.id);
+          })
+      );
     });
     if (updates.length) {
       await Promise.allSettled(updates);
     }
     return true;
   } catch (err) {
+    const errCode = String(err?.code || '').toLowerCase();
+    if (errCode === 'permission-denied') {
+      console.warn('[Signature History] Skipping archive list: admin permission required.');
+      return false;
+    }
     handleFirestoreError(err, OperationType.LIST, 'signature_history');
   }
   return false;
@@ -4002,11 +4072,11 @@ async function recordLoginNotifications(appUser, method = 'Google Sign-In', gree
   const email = safeStr(appUser.email || auth.currentUser.email || '', 120).toLowerCase();
   const isFirst = greetingMode === 'first_login';
   const title = isFirst
-    ? 'Welcome to LEYECO III Requisition System!'
+    ? 'Welcome to Requisition System!'
     : `Welcome back, ${displayName}!`;
   const message = isFirst
-    ? `Welcome to the LEYECO III Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`
-    : `Welcome back to the LEYECO III Requisition System, ${displayName} (${displayRole})! It has been over a month since your last sign-in.`;
+    ? `Welcome to the Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`
+    : `Welcome back to the Requisition System, ${displayName} (${displayRole})! It has been over a month since your last sign-in.`;
 
   await createNotification({
     targetRole: 'User',
@@ -4240,7 +4310,7 @@ function mapPurchaseOrderDocToApp(d) {
     date: d.date || '',
     sourceOfFund: d.sourceOfFund || '',
     conforme: String(d.conforme || '').toUpperCase(),
-    deliveryPlace: d.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+    deliveryPlace: d.deliveryPlace || 'Main Office',
     department: d.department || '',
     purpose: d.purpose || '',
     status: d.status || 'Canvassing Draft',
@@ -4289,7 +4359,7 @@ async function savePurchaseOrder(po) {
     date: safeStr(po.date || '', 40),
     sourceOfFund: safeStr(po.sourceOfFund || '', 120),
     conforme: safeStr(po.conforme || '', 200).toUpperCase(),
-    deliveryPlace: safeStr(po.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte', 240),
+    deliveryPlace: safeStr(po.deliveryPlace || 'Main Office', 240),
     department: safeStr(po.department || '', 120),
     purpose: safeStr(po.purpose || '', 1000),
     status: normalizePoStatus(po.status),
@@ -4540,7 +4610,7 @@ function mapBacAbstractDocToApp(d) {
     abstractNo: d.abstractNo || '',
     canvassProposalNo: d.canvassProposalNo || '',
     rfDate: d.rfDate || '',
-    venue: d.venue || 'LEYECO III MAIN OFFICE',
+    venue: d.venue || 'MAIN OFFICE',
     dateOpening: d.dateOpening || '',
     fundSource: d.fundSource || '',
     department: d.department || '',
@@ -4584,7 +4654,7 @@ async function saveBacAbstract(aoc) {
     abstractNo: safeStr(aoc.abstractNo || '', 40),
     canvassProposalNo: safeStr(aoc.canvassProposalNo || '', 40),
     rfDate: safeStr(aoc.rfDate || '', 40),
-    venue: safeStr(aoc.venue || 'LEYECO III MAIN OFFICE', 200),
+    venue: safeStr(aoc.venue || 'MAIN OFFICE', 200),
     dateOpening: safeStr(aoc.dateOpening || '', 40),
     fundSource: safeStr(aoc.fundSource || '', 120),
     department: safeStr(aoc.department || '', 120),
@@ -4669,7 +4739,7 @@ async function saveUserSignature(sigRecord, { targetUid = null } = {}) {
   const rawEmail = String(sigRecord.email || auth.currentUser.email || '').trim().toLowerCase();
   const cleanFields = {
     email: capStr(rawEmail, 200, 'user@leyeco.com'),
-    fullName: capStr(sigRecord.fullName || sigRecord.approverName || 'LEYECO Staff', 120, 'LEYECO Staff'),
+    fullName: capStr(sigRecord.fullName || sigRecord.approverName || 'Staff', 120, 'Staff'),
     role: capStr(sigRecord.role || sigRecord.roleKey || 'Requestor', 60, 'Requestor'),
     roleKey: safeStr(sigRecord.roleKey || sigRecord.role || '', 60),
     department: safeStr(sigRecord.department || '', 120),
@@ -5550,6 +5620,213 @@ async function deleteRequisitionDraft(draftId) {
   }
 }
 
+function mapUserBgmTrackDoc(data, docId = '') {
+  if (!data || typeof data !== 'object') return null;
+  const trackId = String(data.trackId || docId || '').trim();
+  if (!trackId) return null;
+  const sourceKind = data.sourceKind === 'video' ? 'video' : 'audio';
+  const category = data.category === 'video' || sourceKind === 'video' ? 'video' : 'music';
+  const sourceType = data.sourceType === 'youtube' ? 'youtube' : 'stream';
+  const externalUrl = String(data.externalUrl || '').slice(0, 1000);
+  const ytVideoId = String(data.ytVideoId || '').slice(0, 32);
+  const ytPlaylistId = String(data.ytPlaylistId || '').slice(0, 128);
+  if (!externalUrl && !ytVideoId && !ytPlaylistId) return null;
+  const addedAtNum = Number(data.addedAt);
+  return {
+    id: trackId,
+    trackId,
+    ownerUid: String(data.ownerUid || '').trim(),
+    category,
+    name: String(data.name || 'Custom Music').trim().slice(0, 160) || 'Custom Music',
+    sourceKind,
+    sourceType,
+    externalUrl,
+    ytVideoId,
+    ytPlaylistId,
+    addedAt:
+      Number.isFinite(addedAtNum) && addedAtNum >= 0
+        ? addedAtNum
+        : data.createdAt?.toMillis?.() || Date.now(),
+    syncedToCloud: true,
+  };
+}
+
+async function fetchUserBgmTracks(uidOverride = '') {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified()) return null;
+    const uid = String(uidOverride || auth.currentUser?.uid || '').trim();
+    if (!uid) return null;
+    const snap = await getDocs(
+      query(collection(db, 'user_bgm_tracks'), where('ownerUid', '==', uid), limit(50))
+    );
+    return snap.docs
+      .map((d) => mapUserBgmTrackDoc(d.data(), d.id))
+      .filter(Boolean)
+      .sort((a, b) => Number(a.addedAt || 0) - Number(b.addedAt || 0));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'user_bgm_tracks');
+    return null;
+  }
+}
+
+async function saveUserBgmTrack(track) {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified() || !track) return false;
+    const uid = String(auth.currentUser?.uid || '').trim();
+    if (!uid) return false;
+    const sourceType = track.sourceType === 'youtube' ? 'youtube' : track.sourceType === 'stream' ? 'stream' : '';
+    if (!sourceType) return false;
+
+    const rawId = String(track.trackId || track.id || `bgm_link_${Date.now()}`)
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 128);
+    if (!rawId) return false;
+
+    const sourceKind = track.sourceKind === 'video' || track.category === 'video' ? 'video' : 'audio';
+    const category = track.category === 'video' || sourceKind === 'video' ? 'video' : 'music';
+    const name = String(track.name || 'Custom Music').trim().slice(0, 160) || 'Custom Music';
+    const externalUrl = String(track.externalUrl || '').trim().slice(0, 1000);
+    const ytVideoId = String(track.ytVideoId || '').trim().slice(0, 32);
+    const ytPlaylistId = String(track.ytPlaylistId || '').trim().slice(0, 128);
+    if (!externalUrl && !ytVideoId && !ytPlaylistId) return false;
+
+    const addedAtRaw = Number(track.addedAt);
+    const addedAt = Number.isFinite(addedAtRaw) && addedAtRaw >= 0 ? addedAtRaw : Date.now();
+
+    const ref = doc(db, 'user_bgm_tracks', rawId);
+    const existingSnap = await getDoc(ref).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      await updateDoc(ref, {
+        category,
+        name,
+        sourceKind,
+        sourceType,
+        externalUrl,
+        ytVideoId,
+        ytPlaylistId,
+        addedAt,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        trackId: rawId,
+        ownerUid: uid,
+        category,
+        name,
+        sourceKind,
+        sourceType,
+        externalUrl,
+        ytVideoId,
+        ytPlaylistId,
+        addedAt,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `user_bgm_tracks/${track?.trackId || track?.id || 'unknown'}`);
+    return false;
+  }
+}
+
+async function deleteUserBgmTrack(trackId) {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified() || !trackId) return false;
+    const safeId = String(trackId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+    if (!safeId) return false;
+    await deleteDoc(doc(db, 'user_bgm_tracks', safeId));
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `user_bgm_tracks/${trackId || 'unknown'}`);
+    return false;
+  }
+}
+
+function normalizeBgmPrefsPayload(prefs) {
+  const validModes = ['normal', 'christmas', 'music', 'video'];
+  const mode = validModes.includes(prefs?.mode) ? prefs.mode : 'normal';
+  const volNum = Number(prefs?.volume);
+  const volume = Number.isFinite(volNum) ? Math.min(1, Math.max(0, volNum)) : 0.45;
+  const loopMode = prefs?.loopMode === 'one' ? 'one' : 'all';
+  const shuffle = loopMode === 'one' ? false : Boolean(prefs?.shuffle);
+  const sel = prefs?.selectedTrackIds && typeof prefs.selectedTrackIds === 'object' ? prefs.selectedTrackIds : {};
+  return {
+    enabled: Boolean(prefs?.enabled),
+    mode,
+    volume,
+    loopMode,
+    shuffle,
+    selectedTrackIds: {
+      normal: String(sel.normal || 'builtin_normal').slice(0, 128),
+      christmas: String(sel.christmas || 'builtin_christmas').slice(0, 128),
+      music: String(sel.music || '').slice(0, 128),
+      video: String(sel.video || '').slice(0, 128),
+    },
+  };
+}
+
+async function fetchUserBgmPrefs(uidOverride = '') {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified()) return null;
+    const uid = String(uidOverride || auth.currentUser?.uid || '').trim();
+    if (!uid) return null;
+    const snap = await getDoc(doc(db, 'user_bgm_prefs', uid));
+    if (!snap.exists()) return null;
+    const data = snap.data() || {};
+    return {
+      ...normalizeBgmPrefsPayload(data),
+      updatedAtMs: data.updatedAt?.toMillis?.() || 0,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `user_bgm_prefs/${uidOverride || auth.currentUser?.uid || 'unknown'}`);
+    return null;
+  }
+}
+
+async function saveUserBgmPrefs(prefs) {
+  try {
+    await readyPromise;
+    if (!db || !isSignedInVerified() || !prefs) return false;
+    const uid = String(auth.currentUser?.uid || '').trim();
+    if (!uid) return false;
+    const normalized = normalizeBgmPrefsPayload(prefs);
+    const ref = doc(db, 'user_bgm_prefs', uid);
+    const existingSnap = await getDoc(ref).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      await updateDoc(ref, {
+        enabled: normalized.enabled,
+        mode: normalized.mode,
+        volume: normalized.volume,
+        loopMode: normalized.loopMode,
+        shuffle: normalized.shuffle,
+        selectedTrackIds: normalized.selectedTrackIds,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        uid,
+        enabled: normalized.enabled,
+        mode: normalized.mode,
+        volume: normalized.volume,
+        loopMode: normalized.loopMode,
+        shuffle: normalized.shuffle,
+        selectedTrackIds: normalized.selectedTrackIds,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `user_bgm_prefs/${auth.currentUser?.uid || 'unknown'}`);
+    return false;
+  }
+}
+
 const readyPromise = initFirebaseSdk().catch((err) => {
   console.error('Firebase SDK initialization error:', err);
   authReady = true;
@@ -5587,6 +5864,11 @@ window.LeyecoFirebaseSDK = {
   saveRequisitionDraft,
   deleteRequisitionDraft,
   fetchUserDrafts,
+  fetchUserBgmTracks,
+  saveUserBgmTrack,
+  deleteUserBgmTrack,
+  fetchUserBgmPrefs,
+  saveUserBgmPrefs,
   saveBacAbstract,
   savePurchaseOrder,
   updatePurchaseOrderStatus,

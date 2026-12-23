@@ -1,5 +1,5 @@
 /* ==========================================================================
- * LEYECO III Sequential PO Signing Queue Module
+ * Requisition System Sequential PO Signing Queue Module
  * Shared by: budget_officer, internal_auditor, general_manager
  * 100% Firebase Auth + Cloud Firestore (zero PHP/MySQL, zero localStorage)
  *

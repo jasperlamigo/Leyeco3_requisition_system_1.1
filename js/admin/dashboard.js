@@ -31,7 +31,8 @@ function sanitizeSecondaryRoleForPrimary(primaryRole, secondaryRole) {
   const s = String(secondaryRole || '').trim();
   if (!s) return '';
   if (p && s.toLowerCase() === p.toLowerCase()) return '';
-  if (s.toLowerCase() === 'requestor' && p && p.toLowerCase() !== 'requestor') return '';
+  const pLower = p.toLowerCase();
+  if (s.toLowerCase() === 'requestor' && p && pLower !== 'requestor' && pLower !== 'admin' && pLower !== 'super_admin') return '';
   return s;
 }
 
@@ -55,7 +56,11 @@ function getUserAllRoles(u) {
     deduped.push(clean);
   });
   const hasNonReq = deduped.some((r) => r.toLowerCase() !== 'requestor');
-  return (hasNonReq ? deduped.filter((r) => r.toLowerCase() !== 'requestor') : deduped).slice(0, 12);
+  const hasAdmin = deduped.some((r) => {
+    const k = r.toLowerCase();
+    return k === 'admin' || k === 'super_admin';
+  });
+  return (hasNonReq && !hasAdmin ? deduped.filter((r) => r.toLowerCase() !== 'requestor') : deduped).slice(0, 12);
 }
 
 const adminExtraRolesDraft = new Map();
@@ -91,7 +96,11 @@ function collectUserRolesFromRow(userId, fallbackUser = null, overrides = null) 
     combined.push(clean);
   });
   const hasNonReq = combined.some((r) => r.toLowerCase() !== 'requestor');
-  const finalRoles = (hasNonReq ? combined.filter((r) => r.toLowerCase() !== 'requestor') : combined).slice(0, 12);
+  const hasAdmin = combined.some((r) => {
+    const k = r.toLowerCase();
+    return k === 'admin' || k === 'super_admin';
+  });
+  const finalRoles = (hasNonReq && !hasAdmin ? combined.filter((r) => r.toLowerCase() !== 'requestor') : combined).slice(0, 12);
   return {
     role: finalRoles[0] || '',
     secondaryRole: finalRoles[1] || '',
@@ -178,6 +187,7 @@ const orgFilterState = {
   sigRequests: { dept: '', role: '' },
   loginHistory: { dept: '', role: '' },
   sigHistory: { dept: '', role: '' },
+  roleRequests: { dept: '', role: '' },
 };
 
 function resolveDepartmentCode(deptText) {
@@ -188,6 +198,34 @@ function resolveDepartmentCode(deptText) {
   if (raw.startsWith('ISD') || raw.includes('INSTITUTIONAL')) return 'ISD';
   if (raw.startsWith('OGM') || raw.includes('GENERAL MANAGER') || raw.includes('GENERAL SERVICES')) return 'OGM';
   return '';
+}
+
+function resolveCanonicalDepartmentValue(deptText) {
+  const raw = String(deptText || '').trim();
+  if (!raw) return '';
+  const code = resolveDepartmentCode(raw);
+  if (code) {
+    const matched = ADMIN_DEPARTMENTS.find((d) => d.code === code);
+    if (matched) return matched.full;
+  }
+  return raw;
+}
+
+function departmentOptionsHtml(currentDept) {
+  const raw = String(currentDept || '').trim();
+  const canonical = resolveCanonicalDepartmentValue(raw);
+  const standardValues = ADMIN_DEPARTMENTS.map((d) => d.full);
+  const isCustom = Boolean(canonical && !standardValues.includes(canonical));
+  let html = '';
+  if (!canonical) {
+    html += '<option value="" selected>-- Select Department --</option>';
+  } else if (isCustom) {
+    html += `<option value="${escapeHtml(canonical)}" selected>${escapeHtml(canonical)}</option>`;
+  }
+  html += ADMIN_DEPARTMENTS.map(
+    (d) => `<option value="${escapeHtml(d.full)}"${d.full === canonical ? ' selected' : ''}>${escapeHtml(d.full)}</option>`
+  ).join('');
+  return html;
 }
 
 function resolveCanonicalRoleBucket(roleText) {
@@ -306,6 +344,8 @@ function triggerOrgFilterRender(filterKey) {
     renderLoginHistory();
   } else if (filterKey === 'sigHistory' || filterKey === 'sigRequests') {
     renderSignatureRegistry();
+  } else if (filterKey === 'roleRequests') {
+    renderRoleRequests();
   }
 }
 
@@ -929,51 +969,279 @@ function updateSigHistBulkBar() {
   });
 }
 
+function getUserStatusMeta(rawStatus) {
+  const key = String(rawStatus || '').trim().toLowerCase();
+  if (key === 'active') {
+    return {
+      key: 'active',
+      label: 'Active',
+      eyebrow: 'Staff Registered',
+      badgeCls: 'status-active',
+      isActive: true,
+    };
+  }
+  if (key === 'inactive') {
+    return {
+      key: 'inactive',
+      label: 'Inactive',
+      eyebrow: 'Staff Account',
+      badgeCls: 'status-deactivated',
+      isActive: false,
+    };
+  }
+  if (key === 'deactivated') {
+    return {
+      key: 'deactivated',
+      label: 'Deactivated',
+      eyebrow: 'Staff Account',
+      badgeCls: 'status-deactivated',
+      isActive: false,
+    };
+  }
+  if (key === 'rejected') {
+    return {
+      key: 'rejected',
+      label: 'Rejected',
+      eyebrow: 'Rejected Registration',
+      badgeCls: 'status-rejected',
+      isActive: false,
+    };
+  }
+  if (key === 'pending' || !key) {
+    return {
+      key: 'pending',
+      label: 'Pending Approval',
+      eyebrow: 'Pending Staff Registration',
+      badgeCls: 'status-pending-warn',
+      isActive: false,
+    };
+  }
+  return {
+    key,
+    label: key.charAt(0).toUpperCase() + key.slice(1),
+    eyebrow: 'Staff Account',
+    badgeCls: 'status-deactivated',
+    isActive: false,
+  };
+}
+
+function findLiveUserFromDataset(el) {
+  if (!el) return null;
+  const uid = String(el.getAttribute('data-user-uid') || '').trim();
+  const email = String(el.getAttribute('data-user-email') || '').trim().toLowerCase();
+  const id = String(el.getAttribute('data-user-id') || '').trim();
+  return (
+    allUsers.find((u) => {
+      if (!u) return false;
+      if (uid && u.uid && String(u.uid) === uid) return true;
+      if (email && u.email && String(u.email).trim().toLowerCase() === email) return true;
+      if (id && u.id !== undefined && String(u.id) === id) return true;
+      return false;
+    }) || null
+  );
+}
+
+function getTogglePowerIconSvg() {
+  return '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>';
+}
+
+function findUserOfficialSignature(u) {
+  if (!u) return '';
+  const Store = window.LeyecoSignatureStore;
+  if (!Store) return '';
+  const uUid = String(u.uid || '').trim();
+  const uEmail = String(u.email || '').trim().toLowerCase();
+  const uName = String(u.full_name || '').trim().toLowerCase();
+  const matchesEntry = (entry) => {
+    if (!entry) return false;
+    const eUid = String(entry.ownerUid || entry.uid || '').trim();
+    const eEmail = String(entry.ownerEmail || entry.email || '').trim().toLowerCase();
+    const eName = String(entry.approverName || entry.fullName || '').trim().toLowerCase();
+    return (
+      (uUid && eUid && eUid === uUid) ||
+      (uEmail && eEmail && eEmail === uEmail) ||
+      (uName && eName && eName === uName)
+    );
+  };
+  const isSafeSigUrl = (val) => {
+    const s = String(val || '').trim();
+    return (
+      s.startsWith('data:image/') ||
+      s.startsWith('https://') ||
+      s.startsWith('http://') ||
+      s.startsWith('/')
+    );
+  };
+
+  const history = Store.getSigHistory ? Store.getSigHistory() : [];
+  const activeHist = history.find(
+    (h) => h && h.status === 'Active' && isSafeSigUrl(h.signatureImage) && matchesEntry(h)
+  );
+  if (activeHist?.signatureImage) return String(activeHist.signatureImage).trim();
+
+  const allSigs = Store.getAllRegisteredUserSignatures
+    ? Store.getAllRegisteredUserSignatures()
+    : Object.values(Store.getProfiles ? Store.getProfiles() : {});
+  const matchedProfile = allSigs.find((s) => s && isSafeSigUrl(s.specimenSignature) && matchesEntry(s));
+  return matchedProfile?.specimenSignature ? String(matchedProfile.specimenSignature).trim() : '';
+}
+
+function buildModalSignatureHtml(sigUrl, fullName) {
+  if (!sigUrl) {
+    return '<strong class="lh-detail-val">Not registered yet</strong>';
+  }
+  return `<div class="sig-info-preview-box"><img src="${escapeHtml(sigUrl)}" alt="Signature of ${escapeHtml(fullName)}" /></div>`;
+}
+
+function syncOpenUserInfoModals() {
+  const pendingBackdrop = document.getElementById('pendingInfoModalBackdrop');
+  if (pendingBackdrop) {
+    const liveUser = findLiveUserFromDataset(pendingBackdrop);
+    if (liveUser) {
+      const stMeta = getUserStatusMeta(liveUser.status);
+      const eyebrowEl = pendingBackdrop.querySelector('.lh-modal-eyebrow');
+      const badgeEl = pendingBackdrop.querySelector('.lh-modal-head .status-badge');
+      const toggleBtn = pendingBackdrop.querySelector('#pendingInfoToggleStatusBtn');
+      const saveBtn = pendingBackdrop.querySelector('#pendingInfoSaveBtn');
+      const approveBtn = pendingBackdrop.querySelector('#pendingInfoApproveBtn');
+      const rejectBtn = pendingBackdrop.querySelector('#pendingInfoRejectBtn');
+      const sigWrap = pendingBackdrop.querySelector('#pendingModalSignatureWrap');
+      const deptSel = pendingBackdrop.querySelector('#pendingModalDepartment');
+      if (eyebrowEl) eyebrowEl.textContent = stMeta.eyebrow;
+      if (badgeEl) {
+        badgeEl.className = `status-badge ${stMeta.badgeCls}`;
+        badgeEl.textContent = stMeta.label;
+      }
+      if (deptSel && document.activeElement !== deptSel && deptSel.dataset.dirty !== '1') {
+        const nextCanonicalDept = resolveCanonicalDepartmentValue(liveUser.department || '');
+        if (deptSel.value !== nextCanonicalDept) {
+          deptSel.innerHTML = departmentOptionsHtml(liveUser.department || '');
+        }
+      }
+      if (sigWrap) {
+        const sigUrl = findUserOfficialSignature(liveUser);
+        if (sigWrap.getAttribute('data-sig-hash') !== sigUrl) {
+          sigWrap.setAttribute('data-sig-hash', sigUrl);
+          sigWrap.innerHTML = buildModalSignatureHtml(sigUrl, liveUser.full_name || liveUser.email || 'Staff User');
+        }
+      }
+      const isRegisteredState = stMeta.key === 'active' || stMeta.key === 'inactive';
+      if (saveBtn) {
+        saveBtn.classList.toggle('hidden', !isRegisteredState);
+      }
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('hidden', !isRegisteredState);
+        toggleBtn.classList.toggle('tone-danger', stMeta.isActive);
+        toggleBtn.classList.toggle('tone-approve', !stMeta.isActive);
+        const toggleLabel = stMeta.isActive ? 'Deactivate Account' : 'Activate Account';
+        toggleBtn.setAttribute('aria-label', toggleLabel);
+        toggleBtn.setAttribute('title', toggleLabel);
+      }
+      if (approveBtn) approveBtn.classList.toggle('hidden', isRegisteredState);
+      if (rejectBtn) rejectBtn.classList.toggle('hidden', isRegisteredState);
+    }
+  }
+
+  const managedBackdrop = document.getElementById('managedInfoModalBackdrop');
+  if (managedBackdrop) {
+    const liveUser = findLiveUserFromDataset(managedBackdrop);
+    if (liveUser) {
+      const stMeta = getUserStatusMeta(liveUser.status);
+      const eyebrowEl = managedBackdrop.querySelector('.lh-modal-eyebrow');
+      const badgeEl = managedBackdrop.querySelector('.lh-modal-head .status-badge');
+      const toggleBtn = managedBackdrop.querySelector('#managedInfoToggleStatusBtn');
+      const sigWrap = managedBackdrop.querySelector('#managedModalSignatureWrap');
+      const deptSel = managedBackdrop.querySelector('#managedModalDepartment');
+      if (eyebrowEl) eyebrowEl.textContent = stMeta.eyebrow;
+      if (badgeEl) {
+        badgeEl.className = `status-badge ${stMeta.badgeCls}`;
+        badgeEl.textContent = stMeta.label;
+      }
+      if (deptSel && document.activeElement !== deptSel && deptSel.dataset.dirty !== '1') {
+        const nextCanonicalDept = resolveCanonicalDepartmentValue(liveUser.department || '');
+        if (deptSel.value !== nextCanonicalDept) {
+          deptSel.innerHTML = departmentOptionsHtml(liveUser.department || '');
+        }
+      }
+      if (sigWrap) {
+        const sigUrl = findUserOfficialSignature(liveUser);
+        if (sigWrap.getAttribute('data-sig-hash') !== sigUrl) {
+          sigWrap.setAttribute('data-sig-hash', sigUrl);
+          sigWrap.innerHTML = buildModalSignatureHtml(sigUrl, liveUser.full_name || liveUser.email || 'Staff User');
+        }
+      }
+      if (toggleBtn) {
+        toggleBtn.classList.toggle('tone-danger', stMeta.isActive);
+        toggleBtn.classList.toggle('tone-approve', !stMeta.isActive);
+        const toggleLabel = stMeta.isActive ? 'Deactivate Account' : 'Activate Account';
+        toggleBtn.setAttribute('aria-label', toggleLabel);
+        toggleBtn.setAttribute('title', toggleLabel);
+      }
+    }
+  }
+}
+
 function openPendingUserInfoModal(u) {
   if (!u) return;
   document.getElementById('pendingHoldModalBackdrop')?.remove();
   document.getElementById('pendingInfoModalBackdrop')?.remove();
 
-  const fullName = u.full_name || u.email || 'Staff User';
-  const email = u.email || '-';
-  const dept = formatAdminDisplayDepartment(u.department || '') || 'Not specified';
-  const regDate = u.created_at || '-';
-  const roleSel = document.querySelector(`[data-role-select="${u.id}"]`);
-  const secRoleSel = document.querySelector(`[data-secondary-role-select="${u.id}"]`);
-  const currentRole = String(roleSel?.value ?? u.role ?? '').trim();
+  const liveUser =
+    allUsers.find(
+      (item) =>
+        (u.uid && item.uid && String(item.uid) === String(u.uid)) ||
+        (u.email && item.email && String(item.email).trim().toLowerCase() === String(u.email).trim().toLowerCase()) ||
+        (u.id !== undefined && String(item.id) === String(u.id))
+    ) || u;
+
+  const fullName = liveUser.full_name || liveUser.email || 'Staff User';
+  const email = liveUser.email || '-';
+  const deptSel = document.querySelector(`[data-dept-select="${liveUser.id}"]`);
+  const currentDept = String(deptSel?.value ?? liveUser.department ?? '').trim();
+  const regDate = liveUser.created_at || '-';
+  const roleSel = document.querySelector(`[data-role-select="${liveUser.id}"]`);
+  const secRoleSel = document.querySelector(`[data-secondary-role-select="${liveUser.id}"]`);
+  const currentRole = String(roleSel?.value ?? liveUser.role ?? '').trim();
   const currentSecRole = sanitizeSecondaryRoleForPrimary(
     currentRole,
-    secRoleSel?.value ?? u.secondary_role ?? ''
+    secRoleSel?.value ?? liveUser.secondary_role ?? ''
   );
-  const statusLabel = u.status === 'deactivated' ? 'Deactivated' : 'Pending Approval';
+  const stMeta = getUserStatusMeta(liveUser.status);
+  const isRegisteredState = stMeta.key === 'active' || stMeta.key === 'inactive';
+  const protectedAccount = isProtectedAdminAccount(liveUser);
 
   const backdrop = document.createElement('div');
   backdrop.id = 'pendingInfoModalBackdrop';
   backdrop.className = 'admin-decision-backdrop';
+  backdrop.setAttribute('data-user-id', String(liveUser.id ?? ''));
+  backdrop.setAttribute('data-user-uid', String(liveUser.uid || ''));
+  backdrop.setAttribute('data-user-email', String(liveUser.email || ''));
 
   const card = document.createElement('div');
   card.setAttribute('role', 'dialog');
   card.setAttribute('aria-modal', 'true');
-  card.setAttribute('aria-label', 'Pending Registration Information');
+  card.setAttribute('aria-label', 'Staff Account Information');
   card.className = 'admin-decision-card tone-primary lh-info-modal-card';
 
   card.innerHTML = `
     <div class="lh-modal-head">
       <div class="lh-modal-title-wrap">
-        <span class="lh-modal-eyebrow">Pending Staff Registration</span>
+        <span class="lh-modal-eyebrow">${escapeHtml(stMeta.eyebrow)}</span>
         <h3>${escapeHtml(fullName)}</h3>
         <p>${escapeHtml(email)}</p>
       </div>
-      <span class="status-badge status-deactivated">${escapeHtml(statusLabel)}</span>
+      <span class="status-badge ${stMeta.badgeCls}">${escapeHtml(stMeta.label)}</span>
     </div>
     <div class="lh-detail-grid">
-      <div class="lh-detail-item">
+      <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Registered</span>
         <strong class="lh-detail-val">${escapeHtml(regDate)}</strong>
       </div>
-      <div class="lh-detail-item">
+      <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Department</span>
-        <strong class="lh-detail-val">${escapeHtml(dept)}</strong>
+        <select id="pendingModalDepartment" class="role-select pending-modal-role-select" title="Department">
+          ${departmentOptionsHtml(currentDept)}
+        </select>
       </div>
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Primary Role</span>
@@ -987,25 +1255,41 @@ function openPendingUserInfoModal(u) {
           ${roleOptionsHtml(currentSecRole, true)}
         </select>
       </div>
-      ${getUserExtraRolesDraft(u).length ? `
+      ${getUserExtraRolesDraft(liveUser).length ? `
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Additional Requested Roles</span>
         <div class="role-req-roles-cell">
-          ${getUserExtraRolesDraft(u).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
+          ${getUserExtraRolesDraft(liveUser).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
         </div>
       </div>` : ''}
+      <div class="lh-detail-item lh-detail-span-2">
+        <span class="lh-detail-label">Official Signature</span>
+        <div id="pendingModalSignatureWrap" data-sig-hash="${escapeHtml(findUserOfficialSignature(liveUser))}">
+          ${buildModalSignatureHtml(findUserOfficialSignature(liveUser), fullName)}
+        </div>
+      </div>
     </div>
     <div class="admin-decision-actions lh-info-actions">
       <div style="display:flex;align-items:center;gap:12px;">
-        <button type="button" id="pendingInfoApproveBtn" class="admin-modal-icon-btn tone-approve" aria-label="Approve & Activate" title="Approve & Activate">
+        <button type="button" id="pendingInfoApproveBtn" class="admin-modal-icon-btn tone-approve${isRegisteredState ? ' hidden' : ''}" aria-label="Approve & Activate" title="Approve & Activate">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
         </button>
-        <button type="button" id="pendingInfoRejectBtn" class="admin-modal-icon-btn tone-danger" aria-label="Reject Registration" title="Reject Registration">
+        <button type="button" id="pendingInfoRejectBtn" class="admin-modal-icon-btn tone-danger${isRegisteredState ? ' hidden' : ''}" aria-label="Reject Registration" title="Reject Registration">
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
         </button>
-        <button type="button" id="pendingInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Account" title="Delete Account">
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+        <button type="button" id="pendingInfoSaveBtn" class="admin-modal-icon-btn tone-primary${!isRegisteredState ? ' hidden' : ''}" aria-label="Save / Update Account" title="Save / Update Account">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
         </button>
+        <button type="button" id="pendingInfoToggleStatusBtn" class="admin-modal-icon-btn ${stMeta.isActive ? 'tone-danger' : 'tone-approve'}${!isRegisteredState ? ' hidden' : ''}" aria-label="${stMeta.isActive ? 'Deactivate Account' : 'Activate Account'}" title="${stMeta.isActive ? 'Deactivate Account' : 'Activate Account'}">
+          ${getTogglePowerIconSvg()}
+        </button>
+        ${
+          protectedAccount
+            ? ''
+            : `<button type="button" id="pendingInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Account" title="Delete Account">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+              </button>`
+        }
       </div>
       <button type="button" id="pendingInfoCloseBtn" class="admin-modal-icon-btn tone-neutral" aria-label="Cancel / Close" title="Cancel / Close">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -1016,8 +1300,14 @@ function openPendingUserInfoModal(u) {
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
 
+  const modalDeptEl = card.querySelector('#pendingModalDepartment');
   const modalRoleEl = card.querySelector('#pendingModalPrimaryRole');
   const modalSecRoleEl = card.querySelector('#pendingModalSecondaryRole');
+  modalDeptEl?.addEventListener('change', () => {
+    modalDeptEl.dataset.dirty = '1';
+    const nextDept = String(modalDeptEl.value || '').trim();
+    if (deptSel && nextDept) deptSel.value = nextDept;
+  });
   modalRoleEl?.addEventListener('change', () => {
     const nextPrimary = String(modalRoleEl.value || '').trim();
     if (roleSel) roleSel.value = nextPrimary;
@@ -1038,26 +1328,64 @@ function openPendingUserInfoModal(u) {
     if (e.target === backdrop) closeModal();
   });
   card.querySelector('#pendingInfoCloseBtn')?.addEventListener('click', closeModal);
+  const saveInfoBtn = card.querySelector('#pendingInfoSaveBtn');
+  saveInfoBtn?.addEventListener('click', async () => {
+    const chosenRole = String(modalRoleEl?.value || '').trim();
+    const chosenSec = sanitizeSecondaryRoleForPrimary(chosenRole, modalSecRoleEl?.value || '');
+    const chosenDept = String(modalDeptEl?.value || '').trim();
+    if (!chosenRole) {
+      showBanner('Please select a system role before saving.', true);
+      modalRoleEl?.focus();
+      return;
+    }
+    if (roleSel) roleSel.value = chosenRole;
+    if (secRoleSel) secRoleSel.value = chosenSec;
+    if (deptSel && chosenDept) deptSel.value = chosenDept;
+    const latest = findLiveUserFromDataset(backdrop) || liveUser;
+    saveInfoBtn.disabled = true;
+    saveInfoBtn.style.opacity = '0.5';
+    try {
+      const ok = await updateUserRole(latest.id, {
+        role: chosenRole,
+        secondaryRole: chosenSec,
+        department: chosenDept || undefined,
+      });
+      if (ok) {
+        if (modalDeptEl) modalDeptEl.dataset.dirty = '0';
+        closeModal();
+      }
+    } finally {
+      saveInfoBtn.disabled = false;
+      saveInfoBtn.style.opacity = '';
+    }
+  });
   card.querySelector('#pendingInfoApproveBtn')?.addEventListener('click', () => {
     const chosenRole = String(modalRoleEl?.value || '').trim();
     const chosenSec = sanitizeSecondaryRoleForPrimary(chosenRole, modalSecRoleEl?.value || '');
+    const chosenDept = String(modalDeptEl?.value || '').trim();
     if (roleSel) roleSel.value = chosenRole;
     if (secRoleSel) secRoleSel.value = chosenSec;
+    if (deptSel && chosenDept) deptSel.value = chosenDept;
     if (!chosenRole) {
       showBanner('Please select a system role before approving and activating this account.', true);
       modalRoleEl?.focus();
       return;
     }
     closeModal();
-    approveUser(u.id, { role: chosenRole, secondaryRole: chosenSec });
+    approveUser(liveUser.id, { role: chosenRole, secondaryRole: chosenSec, department: chosenDept || undefined });
+  });
+  card.querySelector('#pendingInfoToggleStatusBtn')?.addEventListener('click', () => {
+    const latest = findLiveUserFromDataset(backdrop) || liveUser;
+    const latestActive = getUserStatusMeta(latest.status).isActive;
+    toggleUserStatus(latest.id, latestActive ? 'inactive' : 'active');
   });
   card.querySelector('#pendingInfoRejectBtn')?.addEventListener('click', () => {
     closeModal();
-    rejectUser(u.id);
+    rejectUser(liveUser.id);
   });
   card.querySelector('#pendingInfoDeleteBtn')?.addEventListener('click', () => {
     closeModal();
-    deleteUserAccount(u.id);
+    deleteUserAccount(liveUser.id);
   });
 }
 
@@ -1097,32 +1425,33 @@ function openManagedUserInfoModal(u) {
   document.getElementById('managedHoldModalBackdrop')?.remove();
   document.getElementById('managedInfoModalBackdrop')?.remove();
 
-  const fullName = u.full_name || u.email || 'Staff User';
-  const email = u.email || '-';
-  const dept = formatAdminDisplayDepartment(u.department || '') || 'Not specified';
-  const roleText = formatAdminDisplayRole(u.role || 'Staff') || 'Staff';
-  const cleanSecRole = sanitizeSecondaryRoleForPrimary(u.role, u.secondary_role);
-  const secRoleText = cleanSecRole ? formatAdminDisplayRole(cleanSecRole) : 'None';
-  const isActive = String(u.status || '').toLowerCase() === 'active';
-  const badgeCls = isActive ? 'status-active' : 'status-deactivated';
-  const protectedAccount = isProtectedAdminAccount(u);
+  const liveUser =
+    allUsers.find(
+      (item) =>
+        (u.uid && item.uid && String(item.uid) === String(u.uid)) ||
+        (u.email && item.email && String(item.email).trim().toLowerCase() === String(u.email).trim().toLowerCase()) ||
+        (u.id !== undefined && String(item.id) === String(u.id))
+    ) || u;
 
-  const Store = window.LeyecoSignatureStore;
-  const allSigs = Store?.getAllRegisteredUserSignatures ? Store.getAllRegisteredUserSignatures() : [];
-  const uEmail = String(u.email || '').trim().toLowerCase();
-  const uName = String(u.full_name || '').trim().toLowerCase();
-  const matchedSig = allSigs.find(
-    (s) =>
-      s &&
-      s.specimenSignature &&
-      ((u.uid && s.uid && String(s.uid) === String(u.uid)) ||
-        (uEmail && String(s.email || '').trim().toLowerCase() === uEmail) ||
-        (uName && String(s.fullName || '').trim().toLowerCase() === uName))
-  );
+  const fullName = liveUser.full_name || liveUser.email || 'Staff User';
+  const email = liveUser.email || '-';
+  const deptSel = document.querySelector(`[data-dept-select="${liveUser.id}"]`);
+  const currentDept = String(deptSel?.value ?? liveUser.department ?? '').trim();
+  const roleText = formatAdminDisplayRole(liveUser.role || 'Staff') || 'Staff';
+  const cleanSecRole = sanitizeSecondaryRoleForPrimary(liveUser.role, liveUser.secondary_role);
+  const secRoleText = cleanSecRole ? formatAdminDisplayRole(cleanSecRole) : 'None';
+  const stMeta = getUserStatusMeta(liveUser.status);
+  const isActive = stMeta.isActive;
+  const protectedAccount = isProtectedAdminAccount(liveUser);
+
+  const sigUrl = findUserOfficialSignature(liveUser);
 
   const backdrop = document.createElement('div');
   backdrop.id = 'managedInfoModalBackdrop';
   backdrop.className = 'admin-decision-backdrop';
+  backdrop.setAttribute('data-user-id', String(liveUser.id ?? ''));
+  backdrop.setAttribute('data-user-uid', String(liveUser.uid || ''));
+  backdrop.setAttribute('data-user-email', String(liveUser.email || ''));
 
   const card = document.createElement('div');
   card.setAttribute('role', 'dialog');
@@ -1133,11 +1462,11 @@ function openManagedUserInfoModal(u) {
   card.innerHTML = `
     <div class="lh-modal-head">
       <div class="lh-modal-title-wrap">
-        <span class="lh-modal-eyebrow">Staff Account Directory</span>
+        <span class="lh-modal-eyebrow">${escapeHtml(stMeta.eyebrow)}</span>
         <h3>${escapeHtml(fullName)}</h3>
         <p>${escapeHtml(email)}</p>
       </div>
-      <span class="status-badge ${badgeCls}">${escapeHtml(u.status || 'active')}</span>
+      <span class="status-badge ${stMeta.badgeCls}">${escapeHtml(stMeta.label)}</span>
     </div>
     <div class="lh-detail-grid">
       <div class="lh-detail-item">
@@ -1148,30 +1477,33 @@ function openManagedUserInfoModal(u) {
         <span class="lh-detail-label">Secondary Role</span>
         <strong class="lh-detail-val">${escapeHtml(secRoleText)}</strong>
       </div>
-      ${getUserAllRoles(u).slice(2).length ? `
+      ${getUserAllRoles(liveUser).slice(2).length ? `
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Additional Assigned Roles</span>
         <div class="role-req-roles-cell">
-          ${getUserAllRoles(u).slice(2).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
+          ${getUserAllRoles(liveUser).slice(2).map((r) => `<span class="role-chip-mini">${escapeHtml(formatAdminDisplayRole(r))}</span>`).join('')}
         </div>
       </div>` : ''}
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Department</span>
-        <strong class="lh-detail-val">${escapeHtml(dept)}</strong>
+        <select id="managedModalDepartment" class="role-select pending-modal-role-select" title="Department">
+          ${departmentOptionsHtml(currentDept)}
+        </select>
       </div>
       <div class="lh-detail-item lh-detail-span-2">
         <span class="lh-detail-label">Official Signature</span>
-        ${
-          matchedSig?.specimenSignature
-            ? `<div class="sig-info-preview-box"><img src="${matchedSig.specimenSignature}" alt="Signature of ${escapeHtml(fullName)}" /></div>`
-            : `<strong class="lh-detail-val">Not registered yet</strong>`
-        }
+        <div id="managedModalSignatureWrap" data-sig-hash="${escapeHtml(sigUrl)}">
+          ${buildModalSignatureHtml(sigUrl, fullName)}
+        </div>
       </div>
     </div>
     <div class="admin-decision-actions lh-info-actions">
       <div style="display:flex;align-items:center;gap:12px;">
+        <button type="button" id="managedInfoSaveBtn" class="admin-modal-icon-btn tone-primary" aria-label="Save / Update Department" title="Save / Update Department">
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+        </button>
         <button type="button" id="managedInfoToggleStatusBtn" class="admin-modal-icon-btn ${isActive ? 'tone-danger' : 'tone-approve'}" aria-label="${isActive ? 'Deactivate Account' : 'Activate Account'}" title="${isActive ? 'Deactivate Account' : 'Activate Account'}">
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+          ${getTogglePowerIconSvg()}
         </button>
         ${
           protectedAccount
@@ -1190,18 +1522,49 @@ function openManagedUserInfoModal(u) {
   backdrop.appendChild(card);
   document.body.appendChild(backdrop);
 
+  const managedDeptEl = card.querySelector('#managedModalDepartment');
+  managedDeptEl?.addEventListener('change', () => {
+    managedDeptEl.dataset.dirty = '1';
+    const nextDept = String(managedDeptEl.value || '').trim();
+    if (deptSel && nextDept) deptSel.value = nextDept;
+  });
+
   const closeModal = () => backdrop.remove();
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) closeModal();
   });
   card.querySelector('#managedInfoCloseBtn')?.addEventListener('click', closeModal);
+  const managedSaveBtn = card.querySelector('#managedInfoSaveBtn');
+  managedSaveBtn?.addEventListener('click', async () => {
+    const nextDept = String(managedDeptEl?.value || '').trim();
+    if (!nextDept) {
+      showBanner('Please select a department before saving.', true);
+      managedDeptEl?.focus();
+      return;
+    }
+    if (deptSel) deptSel.value = nextDept;
+    const latest = findLiveUserFromDataset(backdrop) || liveUser;
+    managedSaveBtn.disabled = true;
+    managedSaveBtn.style.opacity = '0.5';
+    try {
+      const ok = await updateUserRole(latest.id, { department: nextDept });
+      if (ok) {
+        if (managedDeptEl) managedDeptEl.dataset.dirty = '0';
+        closeModal();
+      }
+    } finally {
+      managedSaveBtn.disabled = false;
+      managedSaveBtn.style.opacity = '';
+    }
+  });
   card.querySelector('#managedInfoToggleStatusBtn')?.addEventListener('click', () => {
-    closeModal();
-    toggleUserStatus(u.id, isActive ? 'inactive' : 'active');
+    const latest = findLiveUserFromDataset(backdrop) || liveUser;
+    const latestActive = getUserStatusMeta(latest.status).isActive;
+    toggleUserStatus(latest.id, latestActive ? 'inactive' : 'active');
   });
   card.querySelector('#managedInfoDeleteBtn')?.addEventListener('click', () => {
     closeModal();
-    deleteUserAccount(u.id);
+    deleteUserAccount(liveUser.id);
   });
 }
 
@@ -1478,6 +1841,7 @@ bindHoldAndSelectGestures(managedUsersBody, {
   isSelectMode: () => managedSelectMode,
   selectedKeys: selectedManagedKeys,
   onHoldTrigger: openManagedUserHoldModal,
+  onTap: (u) => openPendingUserInfoModal(u),
   onSelectionChange: updateManagedBulkBar,
   suppressClickRef: managedSuppressClick,
 });
@@ -1540,13 +1904,14 @@ function renderTables() {
         const firstCellHtml = pendingSelectMode
           ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${staffInner}</div>`
           : `<strong>${escapeHtml(u.full_name)}</strong><small>${escapeHtml(u.email)}</small>`;
+        const stMeta = getUserStatusMeta(u.status);
         return `
         <tr class="login-history-hold-row pending-tap-row${isSelected ? ' is-selected' : ''}" data-pending-row-index="${idx}" data-id="${u.id}" title="${pendingSelectMode ? 'Tap to select or unselect' : 'Tap to approve or reject • Hold for more options'}">
           <td class="user-meta">${firstCellHtml}</td>
           <td>${escapeHtml(u.department || 'N/A')}</td>
           <td>${escapeHtml(u.created_at || '-')}</td>
           <td>
-            <span class="status-badge status-deactivated">Pending Approval</span>
+            <span class="status-badge ${stMeta.badgeCls}">${escapeHtml(stMeta.label)}</span>
           </td>
           <td>
             <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:175px;">
@@ -1592,7 +1957,8 @@ function renderTables() {
     renderedManagedUsers = managed;
     managedUsersBody.innerHTML = managed
       .map((u, idx) => {
-        const isActive = u.status === 'active';
+        const stMeta = getUserStatusMeta(u.status);
+        const protectedAccount = isProtectedAdminAccount(u);
         const rowKey = getManagedUserRowKey(u);
         const isSelected = managedSelectMode && rowKey && selectedManagedKeys.has(rowKey);
         const staffInner = `<div><strong>${escapeHtml(u.full_name)}</strong><br><small>${escapeHtml(u.email)}</small></div>`;
@@ -1600,9 +1966,13 @@ function renderTables() {
           ? `<div class="row-select-wrap"><span class="row-select-check" aria-hidden="true">${isSelected ? CHECKMARK_MINI_SVG : ''}</span>${staffInner}</div>`
           : `<strong>${escapeHtml(u.full_name)}</strong><small>${escapeHtml(u.email)}</small>`;
         return `
-          <tr class="login-history-hold-row${isSelected ? ' is-selected' : ''}" data-managed-row-index="${idx}" data-id="${u.id}" title="${managedSelectMode ? 'Tap to select or unselect' : 'Hold to view details, select, or delete'}">
+          <tr class="login-history-hold-row${isSelected ? ' is-selected' : ''}" data-managed-row-index="${idx}" data-id="${u.id}" title="${managedSelectMode ? 'Tap to select or unselect' : 'Tap to view details, signature & department • Hold for more options'}">
             <td class="user-meta">${firstCellHtml}</td>
-            <td>${escapeHtml(u.department || 'N/A')}</td>
+            <td>
+              <select class="role-select dept-select" data-dept-select="${u.id}" title="Department">
+                ${departmentOptionsHtml(u.department)}
+              </select>
+            </td>
             <td>
               <div style="display:flex;flex-direction:column;gap:0.35rem;min-width:175px;">
                 <select class="role-select" data-role-select="${u.id}" title="Primary Role">
@@ -1615,15 +1985,25 @@ function renderTables() {
               </div>
             </td>
             <td>
-              <span class="status-badge ${isActive ? 'status-active' : 'status-deactivated'}">
-                ${escapeHtml(u.status)}
+              <span class="status-badge ${stMeta.badgeCls}">
+                ${escapeHtml(stMeta.label)}
               </span>
             </td>
             <td>
-              <div class="action-group">
-                <button type="button" class="btn-save" onclick="updateUserRole(${u.id})" aria-label="Save Role" title="Save Role"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg></button>
-                <button type="button" class="btn-reject" onclick="toggleUserStatus(${u.id}, '${isActive ? 'inactive' : 'active'}')" aria-label="${isActive ? 'Deactivate' : 'Activate'}" title="${isActive ? 'Deactivate' : 'Activate'}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg></button>
-                <button type="button" class="btn-reject btn-delete-user" onclick="deleteUserAccount(${u.id})" aria-label="Delete Account" title="Delete Account (${escapeHtml(formatAdminDisplayRole(u.role || 'Staff'))})"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg></button>
+              <div class="action-group managed-action-group">
+                <button type="button" class="btn-save" onclick="updateUserRole(${u.id})" aria-label="Save Role &amp; Department" title="Save Role &amp; Department">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+                </button>
+                <button type="button" class="${stMeta.isActive ? 'btn-reject' : 'btn-approve'}" onclick="toggleUserStatus(${u.id}, '${stMeta.isActive ? 'inactive' : 'active'}')" aria-label="${stMeta.isActive ? 'Deactivate Account' : 'Activate Account'}" title="${stMeta.isActive ? 'Deactivate Account' : 'Activate Account'}">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+                </button>
+                ${
+                  protectedAccount
+                    ? ''
+                    : `<button type="button" class="btn-reject" onclick="deleteUserAccount(${u.id})" aria-label="Delete Account" title="Delete Account">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>
+                      </button>`
+                }
               </div>
             </td>
           </tr>`;
@@ -1631,7 +2011,19 @@ function renderTables() {
       .join('');
     updateManagedBulkBar();
   }
+  syncOpenUserInfoModals();
 }
+
+managedUsersBody?.addEventListener('change', (e) => {
+  const roleSel = e.target.closest('select[data-role-select]');
+  if (!roleSel) return;
+  const userId = roleSel.getAttribute('data-role-select');
+  if (!userId) return;
+  const secSel = managedUsersBody.querySelector(`select[data-secondary-role-select="${userId}"]`);
+  if (secSel) {
+    secSel.value = sanitizeSecondaryRoleForPrimary(roleSel.value || '', secSel.value || '');
+  }
+});
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -1718,20 +2110,22 @@ async function postAccountAction(route, payload, _localPatch, successMessage, fa
       if (res.status === 401 || res.status === 403) {
         const nextParam = `&next=${encodeURIComponent(window.location.pathname + (window.location.search || ''))}`;
         window.location.replace(data.redirect || `../auth/index.html?auth=required${nextParam}`);
-        return;
+        return false;
       }
       if (!res.ok || !data.success) {
         showBanner(data.error || failMessage, true);
-        return;
+        return false;
       }
       showBanner(data.message || successMessage);
       await loadUsers();
       window.LeyecoRequisitionStore?.syncFromServer?.();
-      return;
+      return true;
     }
     showBanner(failMessage, true);
+    return false;
   } catch (err) {
     showBanner(failMessage, true);
+    return false;
   }
 }
 
@@ -1742,6 +2136,8 @@ function findManagedUserById(userId) {
 async function approveUser(userId, overrides = null) {
   const targetUser = findManagedUserById(userId);
   const { role, secondaryRole, roles } = collectUserRolesFromRow(userId, targetUser, overrides);
+  const deptSel = document.querySelector(`[data-dept-select="${userId}"]`);
+  const department = String(overrides?.department ?? deptSel?.value ?? targetUser?.department ?? '').trim();
   if (!role) {
     showBanner('Please select a system role before approving and activating this account.', true);
     return;
@@ -1755,9 +2151,10 @@ async function approveUser(userId, overrides = null) {
       role,
       secondary_role: secondaryRole,
       roles,
+      department: department || undefined,
       status: 'active',
     },
-    { role, secondary_role: secondaryRole, roles, status: 'active' },
+    { role, secondary_role: secondaryRole, roles, department, status: 'active' },
     `Account activated and assigned role: ${roles.join(' + ')}.`,
     'Unable to approve account.'
   );
@@ -1860,14 +2257,16 @@ async function rejectUser(userId) {
   );
 }
 
-async function updateUserRole(userId) {
+async function updateUserRole(userId, overrides = null) {
   const targetUser = findManagedUserById(userId);
-  const { role, secondaryRole, roles } = collectUserRolesFromRow(userId, targetUser);
+  const { role, secondaryRole, roles } = collectUserRolesFromRow(userId, targetUser, overrides);
+  const deptSel = document.querySelector(`[data-dept-select="${userId}"]`);
+  const department = String(overrides?.department ?? deptSel?.value ?? targetUser?.department ?? '').trim();
   if (!role) {
     showBanner('Please select a role before saving.', true);
-    return;
+    return false;
   }
-  await postAccountAction(
+  const ok = await postAccountAction(
     'admin/update_role',
     {
       user_id: userId,
@@ -1876,18 +2275,27 @@ async function updateUserRole(userId) {
       role,
       secondary_role: secondaryRole,
       roles,
+      department: department || undefined,
     },
-    { role, secondary_role: secondaryRole, roles },
-    `Updated assigned role to ${roles.join(' + ')}.`,
-    'Unable to save role update.'
+    { role, secondary_role: secondaryRole, roles, department },
+    `Updated ${targetUser?.full_name || 'user'} (${roles.join(' + ')}${department ? ` • ${department}` : ''}).`,
+    'Unable to save user update.'
   );
-  adminExtraRolesDraft.delete(String(userId));
-  openAddRolePickerUserIds.delete(String(userId));
+  if (ok) {
+    adminExtraRolesDraft.delete(String(userId));
+    openAddRolePickerUserIds.delete(String(userId));
+  }
+  return Boolean(ok);
 }
 
 async function toggleUserStatus(userId, nextStatus) {
   const targetUser = findManagedUserById(userId);
-  await postAccountAction(
+  const prevStatus = targetUser?.status;
+  if (targetUser) {
+    targetUser.status = nextStatus;
+    renderTables();
+  }
+  const ok = await postAccountAction(
     'admin/approve_user',
     {
       user_id: userId,
@@ -1896,9 +2304,13 @@ async function toggleUserStatus(userId, nextStatus) {
       status: nextStatus,
     },
     { status: nextStatus },
-    `Account status set to ${nextStatus}.`,
+    `Account status set to ${getUserStatusMeta(nextStatus).label}.`,
     'Unable to change account status.'
   );
+  if (!ok && targetUser && prevStatus !== undefined) {
+    targetUser.status = prevStatus;
+    renderTables();
+  }
 }
 
 async function deleteUserAccount(userId) {
@@ -2362,10 +2774,7 @@ function updateSignatureRegistryStats() {
   if (menuSigPendingCount) menuSigPendingCount.textContent = pendingReqs.length;
   const sigReqTabBtn = document.querySelector('.req-top-tab[data-view="sig-requests"]');
   if (sigReqTabBtn) {
-    sigReqTabBtn.classList.toggle('hidden', pendingReqs.length === 0);
-  }
-  if (pendingReqs.length === 0 && typeof currentAdminView !== 'undefined' && currentAdminView === 'sig-requests') {
-    switchAdminView('approvals');
+    sigReqTabBtn.classList.remove('hidden');
   }
   if (menuSigHistoryCount) menuSigHistoryCount.textContent = groups.length;
   updateHistoryTopBadgeCount();
@@ -3192,7 +3601,7 @@ const ADMIN_VIEW_META = {
   requisitions: {
     eyebrow: 'Administrator Access • Live Pipeline',
     title: 'Requisition',
-    sub: 'Monitor live FM-PUR-05 requisitions across every internal stage.',
+    sub: 'Monitor live requisitions across every internal stage.',
   },
   'sig-requests': {
     eyebrow: 'Administrator Access • E-Signature Governance',
@@ -3823,8 +4232,8 @@ loginHistorySearch?.addEventListener('input', () => {
   renderSignatureRegistry();
 });
 
-let currentAdminView = 'approvals';
-let lastAdminWorkspaceView = 'approvals';
+let currentAdminView = 'active-users';
+let lastAdminWorkspaceView = 'active-users';
 
 const adminFmFormModal = document.getElementById('adminFmFormModal');
 const adminFmModalFormContainer = document.getElementById('adminFmModalFormContainer');
@@ -4011,7 +4420,7 @@ function openPipelineInfoModal(reqItem) {
   const latestAction = historyList.length ? historyList[historyList.length - 1] : null;
   const latestTrailText = latestAction
     ? `${latestAction.action || 'Updated'} by ${latestAction.approverName || latestAction.role || 'Staff'}${latestAction.timestamp ? ` (${latestAction.timestamp})` : ''}${latestAction.remarks ? ` — ${latestAction.remarks}` : ''}`
-    : 'Submitted via FM-PUR-05';
+    : 'Submitted via Requisition Form';
 
   const badgeCls =
     statusText === 'Approved' || statusText === 'Completed'
@@ -4086,7 +4495,7 @@ function openPipelineInfoModal(reqItem) {
       </div>
     </div>
     <div class="admin-decision-actions lh-info-actions">
-      <button type="button" id="reqInfoFmBtn" class="admin-modal-icon-btn tone-primary" aria-label="View FM-PUR-05 Form" title="View FM-PUR-05 Form">
+      <button type="button" id="reqInfoFmBtn" class="admin-modal-icon-btn tone-primary" aria-label="View Requisition Form" title="View Requisition Form">
         <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
       </button>
       <button type="button" id="reqInfoDeleteBtn" class="admin-modal-icon-btn tone-danger" aria-label="Delete Requisition" title="Delete Requisition">
@@ -4380,7 +4789,7 @@ function renderAdminPipeline() {
           <td>
             <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:nowrap;">
               <span class="status-badge ${badgeClass}">${escapeHtml(r.status)}</span>
-              <button type="button" class="ghost-3d-btn btn-view-icon" data-admin-open-fm-id="${escapeHtml(r.id)}" title="View FM-PUR-05" aria-label="View FM-PUR-05"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+              <button type="button" class="ghost-3d-btn btn-view-icon" data-admin-open-fm-id="${escapeHtml(r.id)}" title="View Requisition Form" aria-label="View Requisition Form"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
             </div>
           </td>
         </tr>`;
@@ -4479,13 +4888,15 @@ function switchAdminView(viewKey) {
     targetHistoryTab = 'signature';
   } else if (viewKey === 'history') {
     targetHistoryTab = 'login';
+  } else if (viewKey === 'approvals') {
+    normalizedKey = 'active-users';
   }
 
-  const resolvedView = ADMIN_VIEWS[normalizedKey] ? normalizedKey : lastAdminWorkspaceView || 'approvals';
+  const resolvedView = ADMIN_VIEWS[normalizedKey] ? normalizedKey : lastAdminWorkspaceView || 'active-users';
   lastAdminWorkspaceView = resolvedView;
   currentAdminView = resolvedView;
 
-  const meta = ADMIN_VIEW_META[resolvedView] || ADMIN_VIEW_META.approvals;
+  const meta = ADMIN_VIEW_META[resolvedView] || ADMIN_VIEW_META['active-users'];
   if (adminHeaderEyebrow) adminHeaderEyebrow.textContent = meta.eyebrow;
   if (adminHeaderTitle) adminHeaderTitle.textContent = meta.title;
   if (adminHeaderSub) adminHeaderSub.textContent = meta.sub;
@@ -4553,12 +4964,26 @@ let allRoleRequests = [];
 
 function renderRoleRequests() {
   if (!roleRequestsBody) return;
-  const pendingCount = allRoleRequests.filter((r) => String(r.status || '').toLowerCase() === 'pending').length;
+  const pendingRoleRequests = allRoleRequests.filter(
+    (r) => String(r.status || '').toLowerCase() === 'pending'
+  );
+  const pendingCount = pendingRoleRequests.length;
   if (menuRoleReqPendingCount) {
     menuRoleReqPendingCount.textContent = String(pendingCount);
   }
+
+  renderOrgFilterBar(
+    'roleRequests',
+    pendingRoleRequests,
+    (r) => r.department,
+    (r) => [r.requestedRole, ...(Array.isArray(r.currentRoles) ? r.currentRoles : [])]
+  );
+
   const q = String(roleReqSearch?.value || '').trim().toLowerCase();
-  const filtered = allRoleRequests.filter((r) => {
+  const filtered = pendingRoleRequests.filter((r) => {
+    if (!itemMatchesDept(r.department, orgFilterState.roleRequests?.dept)) return false;
+    const allRolesForFilter = [r.requestedRole, ...(Array.isArray(r.currentRoles) ? r.currentRoles : [])];
+    if (!itemMatchesRole(allRolesForFilter, orgFilterState.roleRequests?.role)) return false;
     if (!q) return true;
     const rolesJoined = (Array.isArray(r.currentRoles) ? r.currentRoles : []).join(' ').toLowerCase();
     return (
@@ -4571,20 +4996,28 @@ function renderRoleRequests() {
     );
   });
 
+  const roleRequestsHead =
+    document.getElementById('roleRequestsHead') ||
+    roleRequestsBody.closest('table')?.querySelector('thead');
+
   const StoreHelper = window.LeyecoRequisitionStore;
   if (!filtered.length) {
+    if (roleRequestsHead) roleRequestsHead.classList.add('hidden');
+    const isFiltered = Boolean(q || orgFilterState.roleRequests?.dept || orgFilterState.roleRequests?.role);
     roleRequestsBody.innerHTML = StoreHelper?.buildFriendlyEmptyRowHtml
       ? StoreHelper.buildFriendlyEmptyRowHtml({
           colSpan: 8,
-          title: q ? 'No matching role requests' : 'No role requests yet',
-          subtitle: q
-            ? 'Try clearing your search query.'
-            : 'When active staff request an additional role from their profile (+ button), it will appear here for review.',
-          icon: q ? 'search' : 'check',
+          title: isFiltered ? 'No matching pending role requests' : 'No pending role requests',
+          subtitle: isFiltered
+            ? 'Try clearing your search query or department/role filters.'
+            : '',
+          icon: isFiltered ? 'search' : 'check',
         })
-      : '<tr><td colspan="8" class="empty-cell">No role requests found.</td></tr>';
+      : '<tr><td colspan="8" class="empty-cell">No pending role requests.</td></tr>';
     return;
   }
+
+  if (roleRequestsHead) roleRequestsHead.classList.remove('hidden');
 
   roleRequestsBody.innerHTML = filtered
     .map((req) => {
@@ -4719,6 +5152,9 @@ async function handleReviewRoleRequest(requestId, nextStatus) {
       ref: req.userEmail || req.requestId,
     }).catch(() => {});
   }
+
+  req.status = nextStatus;
+  renderRoleRequests();
 
   showBanner(
     nextStatus === 'approved'
@@ -4934,6 +5370,7 @@ window.addEventListener('leyeco:sse-workflow-changed', (ev) => {
 
 const syncedCloudSigKeys = new Set();
 const reconciledActiveHistKeys = new Set();
+const archivedDuplicateHistKeys = new Set();
 
 function syncPendingCloudSigReviews() {
   const sdk = window.LeyecoFirebaseSDK;
@@ -5000,7 +5437,7 @@ function syncPendingCloudSigReviews() {
           roleKey: cr.roleKey || matchedU?.role || 'Staff',
           approverName: nextName,
           role: cr.role || matchedU?.role || cr.roleKey || 'Staff',
-          department: cr.department || matchedU?.department || 'LEYECO III',
+          department: cr.department || matchedU?.department || 'Requisition System',
           previousSignature: cr.currentSignature || null,
           signatureDataUrl: cr.proposedSignature,
           status: 'Active',
@@ -5021,10 +5458,10 @@ function syncPendingCloudSigReviews() {
         const userRec = (resolvedEmail && userMap[resolvedEmail]) || {
           uid: targetUid,
           email: resolvedEmail,
-          fullName: cr.proposedName || cr.approverName || matchedU?.full_name || 'LEYECO Staff',
+          fullName: cr.proposedName || cr.approverName || matchedU?.full_name || 'Staff',
           role: cr.role || matchedU?.role || cr.roleKey || 'Staff',
           roleKey: cr.roleKey || cr.role || matchedU?.role || 'Staff',
-          department: cr.department || matchedU?.department || 'LEYECO III',
+          department: cr.department || matchedU?.department || 'Requisition System',
           specimenSignature: cr.proposedSignature,
           registeredAt: cr.reviewedAt || Store.formatNow?.() || '',
         };
@@ -5036,17 +5473,20 @@ function syncPendingCloudSigReviews() {
           tasks.push(sdk.upsertApproverProfile(cr.roleKey, Object.assign({ __actorRole: 'Admin' }, profiles[cr.roleKey])));
         }
         if (createdOrMatchedHist) {
-          if (typeof sdk.archiveUserSignatureHistory === 'function') {
-            tasks.push(
-              sdk.archiveUserSignatureHistory({
-                ownerUid: targetUid,
-                roleKey: cr.roleKey,
-                keepNumericId: createdOrMatchedHist.id,
-              })
-            );
-          }
+          const archiveTask =
+            typeof sdk.archiveUserSignatureHistory === 'function'
+              ? sdk
+                  .archiveUserSignatureHistory({
+                    ownerUid: targetUid,
+                    roleKey: cr.roleKey,
+                    keepNumericId: createdOrMatchedHist.id,
+                  })
+                  .catch(() => false)
+              : Promise.resolve();
           if (typeof sdk.createSignatureHistory === 'function') {
-            tasks.push(sdk.createSignatureHistory(createdOrMatchedHist));
+            tasks.push(archiveTask.then(() => sdk.createSignatureHistory(createdOrMatchedHist)));
+          } else {
+            tasks.push(archiveTask);
           }
         }
       }
@@ -5107,11 +5547,22 @@ function syncPendingCloudSigReviews() {
           }
         });
         if (isCloudReady && resolvedUid && typeof sdk.archiveUserSignatureHistory === 'function') {
-          sdk.archiveUserSignatureHistory({
-            ownerUid: resolvedUid,
-            roleKey,
-            keepNumericId: keepEntry.id,
-          }).catch(() => {});
+          const dupKey = `${resolvedUid}|${keepEntry.id}|${activeForUser
+            .filter((h) => h !== keepEntry)
+            .map((h) => h.id)
+            .join(',')}`;
+          if (!archivedDuplicateHistKeys.has(dupKey)) {
+            archivedDuplicateHistKeys.add(dupKey);
+            sdk
+              .archiveUserSignatureHistory({
+                ownerUid: resolvedUid,
+                roleKey,
+                keepNumericId: keepEntry.id,
+              })
+              .catch(() => {
+                archivedDuplicateHistKeys.delete(dupKey);
+              });
+          }
         }
       }
       return;
@@ -5140,7 +5591,7 @@ function syncPendingCloudSigReviews() {
       roleKey,
       approverName: p.fullName || matchedU?.full_name || roleKey,
       role: p.role || matchedU?.role || roleKey,
-      department: p.department || matchedU?.department || 'LEYECO III',
+      department: p.department || matchedU?.department || 'Requisition System',
       signatureDataUrl: sigUrl,
       status: 'Active',
       reason: 'Registered Official Signature',
@@ -5151,15 +5602,20 @@ function syncPendingCloudSigReviews() {
     localHistoryChanged = true;
 
     if (isCloudReady && resolvedUid) {
-      if (typeof sdk.archiveUserSignatureHistory === 'function') {
-        sdk.archiveUserSignatureHistory({
-          ownerUid: resolvedUid,
-          roleKey,
-          keepNumericId: syncedEntry.id,
-        }).catch(() => {});
-      }
+      const archiveTask =
+        typeof sdk.archiveUserSignatureHistory === 'function'
+          ? sdk
+              .archiveUserSignatureHistory({
+                ownerUid: resolvedUid,
+                roleKey,
+                keepNumericId: syncedEntry.id,
+              })
+              .catch(() => false)
+          : Promise.resolve();
       if (typeof sdk.createSignatureHistory === 'function') {
-        sdk.createSignatureHistory(syncedEntry).catch(() => {});
+        archiveTask
+          .then(() => sdk.createSignatureHistory(syncedEntry))
+          .catch(() => {});
       }
     }
   });
@@ -5211,7 +5667,26 @@ function connectAdminLiveEvents() {
   }
 }
 
-window.addEventListener('leyeco:users-live-changed', () => {
+window.addEventListener('leyeco:users-live-changed', (ev) => {
+  const incomingUsers = Array.isArray(ev?.detail?.users) ? ev.detail.users : null;
+  if (ev?.detail?.source === 'firestore' && incomingUsers) {
+    const snapshot = JSON.stringify(incomingUsers);
+    allUsers = incomingUsers;
+    lastUsersSnapshot = snapshot;
+    const active = document.activeElement;
+    const editingRow =
+      active &&
+      (active.tagName === 'SELECT' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+      active.closest('#activeUsersView, #pendingUsersView');
+    if (editingRow) {
+      renderStats(allUsers);
+      syncOpenUserInfoModals();
+    } else {
+      renderTables();
+    }
+    syncPendingCloudUsers(allUsers);
+    return;
+  }
   scheduleLiveUsersReload('');
 });
 
@@ -5286,7 +5761,7 @@ setInterval(() => {
   if (!adminSseConnected && !window.LeyecoRequisitionStore?.isLiveSseConnected?.()) {
     silentRefreshUsers();
   }
-}, 8000);
+}, 2500);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     silentRefreshUsers();
@@ -5298,7 +5773,7 @@ updateSignatureRegistryStats();
 loadLoginHistory();
 syncPendingCloudSigReviews();
 renderAdminPipeline();
-switchAdminView('approvals');
+switchAdminView('active-users');
 const pendingAdminNav = window.LeyecoUserPopover?.consumePendingNavigation?.();
 if (pendingAdminNav) applyAdminNotificationRoute(pendingAdminNav);
 
@@ -5307,6 +5782,20 @@ if (window.LeyecoRequisitionStore?.subscribeToStorage) {
     updateSignatureRegistryStats();
     renderAdminPipeline();
     syncPendingCloudSigReviews();
+    if (currentAdminView === 'active-users') {
+      const active = document.activeElement;
+      const editingRow =
+        active &&
+        (active.tagName === 'SELECT' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA') &&
+        active.closest('#activeUsersView, #pendingUsersView');
+      if (editingRow) {
+        syncOpenUserInfoModals();
+      } else if (allUsers.length) {
+        renderTables();
+      }
+    } else {
+      syncOpenUserInfoModals();
+    }
     if (currentAdminView === 'sig-requests' || currentAdminView === 'history') {
       renderSignatureRegistry();
     }

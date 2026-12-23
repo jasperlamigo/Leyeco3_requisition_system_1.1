@@ -203,7 +203,7 @@
 
     const venueControl = editable
       ? wrapPrintableField(
-          `<input type="text" class="bac-inline-input bac-meta-input" data-bac-meta="venue" value="${escapeHtml(abstractObj.venue || '')}" placeholder="LEYECO III MAIN OFFICE" aria-label="Venue" />`,
+          `<input type="text" class="bac-inline-input bac-meta-input" data-bac-meta="venue" value="${escapeHtml(abstractObj.venue || '')}" placeholder="MAIN OFFICE" aria-label="Venue" />`,
           abstractObj.venue || ''
         )
       : `<span>${escapeHtml(abstractObj.venue || '')}</span>`;
@@ -254,7 +254,7 @@
     containerEl.innerHTML = `
       ${printGuardHtml}
       <div class="bac-form-scroll">
-        <article class="bac-form-sheet${compactCls}" style="--bac-sup-count: ${supCount};" aria-label="Official LEYECO III BAC Abstract of Quotations">
+        <article class="bac-form-sheet${compactCls}" style="--bac-sup-count: ${supCount};" aria-label="Official BAC Abstract of Quotations">
           <table class="bac-items-table">
             <colgroup>${colWidthsHtml}</colgroup>
             <thead>
@@ -262,11 +262,11 @@
                 <th colspan="${totalTableCols}" class="bac-repeat-header-cell">
                   <div class="bac-header">
                     <div class="bac-brand-left">
-                      <img class="bac-logo-img" src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
+                      <img class="bac-logo-img" src="../../assets/requisition-logo.webp" alt="Requisition System Logo" />
                       <div class="bac-brand-text">
-                        <span class="bac-coop-abbr">LEYECO III</span>
-                        <span class="bac-coop-full">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-                        <span class="bac-coop-tagline">Lighting Houses, Lighting Homes, Lighting Hopes</span>
+                        <span class="bac-coop-abbr">REQUISITION SYSTEM</span>
+                        <span class="bac-coop-full">PROCUREMENT &amp; PURCHASING MANAGEMENT</span>
+                        <span class="bac-coop-tagline">Official Abstract of Quotations</span>
                       </div>
                     </div>
                     <div class="bac-header-right">

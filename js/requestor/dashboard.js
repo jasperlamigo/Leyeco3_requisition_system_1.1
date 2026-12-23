@@ -73,7 +73,7 @@
 
   const VIEW_META = {
     create: {
-      heading: 'Create Requisition Form (FM-PUR-05)',
+      heading: 'Create Requisition Form',
       subheading: 'Submit material, equipment, or service requests with your live e-signature.',
     },
     menu: {
@@ -98,7 +98,7 @@
       heading: 'Completed / Issued',
       subheading: 'Completed requests issued from stock (RIS) or ready for payment.',
       title: 'Completed / Issued',
-      hint: 'Completed FM-PUR-05, RIS, and final released PO summaries',
+      hint: 'Completed Requisition Form, RIS, and final released PO summaries',
       empty: 'No completed or issued requisitions yet.',
     },
     returned: {
@@ -115,16 +115,9 @@
       hint: 'Live quotes remain hidden during open canvassing',
       empty: 'No requisitions currently in BAC or delivery.',
     },
-    history: {
-      heading: 'Requisition History',
-      subheading: 'Complete log of all submitted, ongoing, returned, and approved FM-PUR-05 requisitions.',
-      title: 'Requisition History',
-      hint: 'Search across all submitted requisitions and inspect official FM-PUR-05 signatures',
-      empty: 'No requisition history records found.',
-    },
     'live-tracker': {
       heading: 'Live Request Tracker',
-      subheading: 'Track your FM-PUR-05 requisition routing progress in real time across every approval stage.',
+      subheading: 'Track your requisition routing progress in real time across every approval stage.',
       title: 'Live Request Tracker',
       hint: 'Interactive 3D requisition progress timeline',
       empty: 'No requisitions to track yet.',
@@ -469,7 +462,8 @@
   });
 
   function setActiveView(view) {
-    activeView = VIEW_META[view] && view !== 'menu' ? view : lastNonMenuView || 'create';
+    const normalizedView = view === 'history' ? 'pending' : view;
+    activeView = VIEW_META[normalizedView] && normalizedView !== 'menu' ? normalizedView : lastNonMenuView || 'create';
     lastNonMenuView = activeView;
     window.LeyecoUserPopover?.closeNotificationHistoryView?.(true);
     submittedFormSection?.classList.add('hidden');
@@ -595,13 +589,17 @@
   function resetEditModeUI() {
     editingReqId = null;
     if (createFormTitleEl) {
-      createFormTitleEl.textContent = 'Create Requisition Form (FM-PUR-05)';
+      createFormTitleEl.textContent = 'Create Requisition Form';
     }
     if (submitReqBtn) {
       submitReqBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+      submitReqBtn.title = 'Submit Requisition';
+      submitReqBtn.setAttribute('aria-label', 'Submit Requisition');
     }
     if (clearFormBtn) {
       clearFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg>';
+      clearFormBtn.title = 'Reset Form';
+      clearFormBtn.setAttribute('aria-label', 'Reset Form');
     }
   }
 
@@ -649,10 +647,14 @@
       createFormTitleEl.textContent = `Revise & Resubmit Requisition (${req.rf_control_no})`;
     }
     if (submitReqBtn) {
-      submitReqBtn.textContent = `Re-Sign & Resubmit ${req.rf_control_no}`;
+      submitReqBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
+      submitReqBtn.title = `Re-Sign & Resubmit ${req.rf_control_no}`;
+      submitReqBtn.setAttribute('aria-label', `Re-Sign & Resubmit ${req.rf_control_no}`);
     }
     if (clearFormBtn) {
-      clearFormBtn.textContent = 'Cancel Edit';
+      clearFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+      clearFormBtn.title = 'Cancel Edit';
+      clearFormBtn.setAttribute('aria-label', 'Cancel Edit');
     }
 
     showBanner(
@@ -702,7 +704,6 @@
         requestorName: (reqRequestorNameInput?.value || '').trim(),
         requestorRole: (reqRequestorRoleInput?.value || '').trim(),
         department: document.getElementById('reqDepartment')?.value || '',
-        source_of_fund: reqSourceOfFundSelect?.value || 'General Fund',
         purpose: (document.getElementById('reqPurpose')?.value || '').trim(),
         items,
       };
@@ -714,7 +715,6 @@
       if (reqRequestorRoleInput && draft.requestorRole) reqRequestorRoleInput.value = draft.requestorRole;
       const deptEl = document.getElementById('reqDepartment');
       if (deptEl && draft.department) applyDepartmentSelectMatch(deptEl, draft.department, true);
-      if (reqSourceOfFundSelect && draft.source_of_fund) reqSourceOfFundSelect.value = draft.source_of_fund;
       const purpEl = document.getElementById('reqPurpose');
       if (purpEl) purpEl.value = draft.purpose || '';
       if (itemsTableBody) {
@@ -796,15 +796,13 @@
     if (activeView === 'create' || activeView === 'menu' || !requisitionsBody) return;
 
     const bucket =
-      activeView === 'history'
-        ? allReqs
-        : activeView === 'returned'
-          ? returnedReqs
-          : activeView === 'completed'
-            ? completedReqs
-            : activeView === 'in-bac' || activeView === 'approved'
-              ? inBacReqs
-              : pendingReqs;
+      activeView === 'returned'
+        ? returnedReqs
+        : activeView === 'completed'
+          ? completedReqs
+          : activeView === 'in-bac' || activeView === 'approved'
+            ? inBacReqs
+            : pendingReqs;
 
     const q = (reqSearch?.value || '').trim().toLowerCase();
     const filtered = bucket.filter(
@@ -864,7 +862,7 @@
             </td>
             <td>
               <div>${escapeHtml(r.purpose)}</div>
-              <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(r.department))}${r.source_of_fund ? ` &bull; ${escapeHtml(r.source_of_fund)}` : ''}</small>
+              <small style="color: var(--text-muted);">${escapeHtml(formatDisplayDept(r.department))}</small>
             </td>
             <td>${escapeHtml(stageDisplay)}</td>
             <td><strong>${formatPeso(total)}</strong></td>
@@ -872,14 +870,14 @@
               <span class="status-pill ${pillClass}">${escapeHtml(r.status)}</span>
               <span class="sig-progress-text">${signedCount} / 6 signed${!canEdit ? ' · Locked' : ''}</span>
             </td>
-            <td>
-              <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
-                <button type="button" class="ghost-3d-btn btn-view-icon" data-open-fm-id="${r.id}" aria-label="Open Tracker & Documents" title="Open Tracker & Documents"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
+            <td style="text-align:center;">
+              <div class="req-form-actions-col">
                 ${
                   canEdit
-                    ? `<button type="button" class="primary-3d-btn" data-edit-req-id="${r.id}">${String(r.status || '').toLowerCase().includes('return') || String(r.status || '').toLowerCase().includes('disapproved') || String(r.status || '').toLowerCase().includes('reject') ? 'Revise &amp; Resubmit' : 'Edit'}</button>`
+                    ? `<button type="button" class="btn-edit-icon" data-edit-req-id="${r.id}" aria-label="${String(r.status || '').toLowerCase().includes('return') || String(r.status || '').toLowerCase().includes('disapproved') || String(r.status || '').toLowerCase().includes('reject') ? 'Revise &amp; Resubmit' : 'Edit'}" title="${String(r.status || '').toLowerCase().includes('return') || String(r.status || '').toLowerCase().includes('disapproved') || String(r.status || '').toLowerCase().includes('reject') ? 'Revise &amp; Resubmit' : 'Edit'}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
                     : ''
                 }
+                <button type="button" class="ghost-3d-btn btn-view-icon" data-open-fm-id="${r.id}" aria-label="Open Tracker & Documents" title="Open Tracker & Documents"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
                 ${
                   canEdit
                     ? `<button type="button" class="danger-3d-btn" data-cancel-req-id="${r.id}" aria-label="Cancel" title="Cancel"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg></button>`
@@ -1037,7 +1035,7 @@
       <div class="req-detail-header">
         <div>
           <h3>${escapeHtml(req.rf_control_no)} — ${escapeHtml(req.purpose || 'Purchase Request')}</h3>
-          <p>${escapeHtml(formatDisplayDept(req.department))} &bull; Source of Fund: <strong>${escapeHtml(req.source_of_fund || 'General Fund')}</strong> &bull; Status: <strong>${escapeHtml(req.status)}</strong></p>
+          <p>${escapeHtml(formatDisplayDept(req.department))} &bull; Status: <strong>${escapeHtml(req.status)}</strong></p>
         </div>
         ${canRequestorEditOrCancel(req) ? `<span class="req-edit-open-badge">Editable</span>` : `<span class="req-lock-badge">Locked (Past Dept Head)</span>`}
       </div>
@@ -1046,7 +1044,7 @@
           .map(
             (st) => `
           <div class="req-8stage-step state-${st.state}">
-            <div class="req-8stage-num">${st.state === 'done' ? '✓' : st.state === 'returned' ? '!' : st.num}</div>
+            <div class="req-8stage-num">${st.state === 'returned' ? '!' : st.num}</div>
             <div class="req-8stage-body">
               <strong>${st.num}. ${escapeHtml(st.title)}</strong>
               <span>${escapeHtml(st.detail)}</span>
@@ -1064,7 +1062,7 @@
     return `
       <div class="req-readonly-doc">
         <div class="req-readonly-doc-head">
-          <h3>LEYECO III — Requisition and Issue Slip (RIS)</h3>
+          <h3>Requisition System — Requisition and Issue Slip (RIS)</h3>
           <p>Ref: <strong>${escapeHtml(req.ris_no || req.risNo || req.rf_control_no)}</strong> &bull; Department: ${escapeHtml(formatDisplayDept(req.department))} &bull; Status: <strong>Completed (Issued from Stock)</strong></p>
         </div>
         <table class="data-table">
@@ -1090,7 +1088,7 @@
     return `
       <div class="req-readonly-doc">
         <div class="req-readonly-doc-head">
-          <h3>LEYECO III — Final Purchase Order Summary (Read-Only)</h3>
+          <h3>Requisition System — Final Purchase Order Summary (Read-Only)</h3>
           <p>PO No.: <strong>${escapeHtml(po.poNo || '—')}</strong> &bull; RF No.: <strong>${escapeHtml(req.rf_control_no)}</strong> &bull; Awarded Supplier: <strong>${escapeHtml(po.supplier || 'Released')}</strong> &bull; Date: ${escapeHtml(po.date || req.date || '—')}</p>
         </div>
         <table class="data-table">
@@ -1277,43 +1275,6 @@
     document.getElementById('menuHubSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // Compact header "☰ Menu" dropdown (hover/click) keeping existing horizontal tab pills intact
-  const qMenuBtn = document.getElementById('reqQuickMenuBtn');
-  const qMenuDrop = document.getElementById('reqQuickMenuDropdown');
-  const syncQuickMenuActive = () => {
-    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'create';
-    qMenuDrop?.querySelectorAll('[data-qmenu-view]').forEach((item) => {
-      const match = item.dataset.qmenuView === activeTab;
-      item.style.fontWeight = match ? '800' : '600';
-      item.style.color = match ? 'var(--primary)' : 'var(--text)';
-    });
-  };
-  qMenuBtn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    qMenuDrop?.classList.toggle('hidden');
-    syncQuickMenuActive();
-  });
-  qMenuDrop?.parentElement?.addEventListener('mouseenter', () => {
-    qMenuDrop?.classList.remove('hidden');
-    syncQuickMenuActive();
-  });
-  qMenuDrop?.parentElement?.addEventListener('mouseleave', () => {
-    qMenuDrop?.classList.add('hidden');
-  });
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#reqQuickMenuWrap')) qMenuDrop?.classList.add('hidden');
-  });
-  qMenuDrop?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-qmenu-action]');
-    if (!btn) return;
-    const act = btn.dataset.qmenuAction;
-    if (act === 'dashboard') document.querySelector('.req-top-tab[data-view="create"]')?.click();
-    else if (act === 'requests') document.querySelector('.req-top-tab[data-view="pending"]')?.click();
-    else if (act === 'profile' || act === 'settings') document.getElementById('userPillBtn')?.click();
-    qMenuDrop?.classList.add('hidden');
-    syncQuickMenuActive();
-  });
-
   let fmModalDownOnBackdrop = false;
   fmFormModal?.addEventListener('pointerdown', (e) => {
     fmModalDownOnBackdrop = e.target === fmFormModal;
@@ -1362,11 +1323,11 @@
     const requestorName = (reqRequestorNameInput?.value || '').trim();
     const requestorRole = (reqRequestorRoleInput?.value || '').trim();
     const department = document.getElementById('reqDepartment')?.value || '';
-    const source_of_fund = reqSourceOfFundSelect?.value || 'General Fund';
+    const source_of_fund = reqSourceOfFundSelect?.value || '';
     const purpose = (document.getElementById('reqPurpose')?.value || '').trim();
 
     if (!requestorName || !requestorRole || !department || !purpose) {
-      showBanner(reqBanner, 'Please complete Name, Role, Department, Source of Fund, and Purpose before submitting.', true);
+      showBanner(reqBanner, 'Please complete Name, Role, Department, and Purpose before submitting.', true);
       return;
     }
 
@@ -1392,7 +1353,7 @@
 
     const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
       ? await window.LeyecoUserPopover.obtainActionSignature({
-          actionLabel: 'submit FM-PUR-05',
+          actionLabel: 'submit Requisition Form',
           roleKey: 'Requestor',
         })
       : Store.getCurrentUserSignatureState?.('Requestor')?.specimenSignature || '';
@@ -1452,7 +1413,7 @@
 
       showSubmittedFormView(
         created,
-        `Requisition ${created.rf_control_no} submitted! Your e-signature is placed directly above your name on FM-PUR-05.`
+        `Requisition ${created.rf_control_no} submitted! Your e-signature is placed directly above your name on the Requisition Form.`
       );
     } catch (err) {
       showBanner(reqBanner, err?.message || 'Could not save to Cloud Firestore. Your form was preserved — please try again.', true);

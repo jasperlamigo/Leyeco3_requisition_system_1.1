@@ -91,9 +91,9 @@
     modal.innerHTML = `
       <div class="global-settings-dialog leyeco-pwa-guide-dialog" role="dialog" aria-modal="true" aria-labelledby="leyecoPwaGuideTitle">
         <div class="leyeco-pwa-guide-head">
-          <img src="/assets/pwa-192x192.png" alt="LEYECO III App Icon" class="leyeco-pwa-guide-icon" />
+          <img src="/assets/pwa-192x192.png" alt="Requisition System App Icon" class="leyeco-pwa-guide-icon" />
           <div>
-            <h3 id="leyecoPwaGuideTitle">Install LEYECO III App</h3>
+            <h3 id="leyecoPwaGuideTitle">Install Requisition System App</h3>
             <p class="leyeco-pwa-guide-sub">Add to Home Screen — opens fullscreen like Messenger.</p>
           </div>
           <button type="button" id="leyecoPwaGuideCloseBtn" class="leyeco-headsup-close" aria-label="Close" title="Close">&#10005;</button>
@@ -124,8 +124,8 @@
         const appUrl = `${global.location.origin}/`;
         try {
           await global.navigator.share({
-            title: 'LEYECO III Requisition System',
-            text: 'Open or install the LEYECO III Requisition System on your phone.',
+            title: 'Requisition System',
+            text: 'Open or install the Requisition System on your phone.',
             url: appUrl,
           });
         } catch (err) {
@@ -140,7 +140,7 @@
       const appUrl = `${global.location.origin}/`;
       try {
         await global.navigator.clipboard.writeText(appUrl);
-        notifyTop('App Link Copied', 'Paste this link in Chrome or Safari to install the LEYECO III app.');
+        notifyTop('App Link Copied', 'Paste this link in Chrome or Safari to install the Requisition System app.');
       } catch {
         notifyTop('App Link Ready', appUrl);
       }
@@ -185,13 +185,13 @@
         stepsEl.innerHTML = `
           <li>Tap the <strong>Share (↑)</strong> button in Safari's toolbar.</li>
           <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-          <li>Tap <strong>Add</strong> — LEYECO III will appear on your Home Screen like a native app.</li>
+          <li>Tap <strong>Add</strong> — Requisition System will appear on your Home Screen like a native app.</li>
         `;
       } else {
         stepsEl.innerHTML = `
           <li>Open your browser menu (<strong>⋮</strong> on Android/Chrome or <strong>Install icon</strong> in the address bar).</li>
           <li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
-          <li>Confirm <strong>Install</strong> to launch LEYECO III as a standalone app.</li>
+          <li>Confirm <strong>Install</strong> to launch Requisition System as a standalone app.</li>
         `;
       }
     }
@@ -211,7 +211,7 @@
         if (choice && choice.outcome === 'accepted') {
           deferredPrompt = null;
           removeInstallPopup();
-          notifyTop('Installing LEYECO III App', 'The app is being added to your Home Screen.');
+          notifyTop('Installing Requisition System App', 'The app is being added to your Home Screen.');
           return true;
         }
         return false;
@@ -256,7 +256,7 @@
     banner.setAttribute('role', 'region');
     banner.setAttribute('aria-label', 'Install on iPhone');
     banner.innerHTML = `
-      <img src="/assets/apple-touch-icon.png" alt="LEYECO III" class="leyeco-ios-banner-icon" />
+      <img src="/assets/apple-touch-icon.png" alt="Requisition System" class="leyeco-ios-banner-icon" />
       <div class="leyeco-ios-banner-body">
         <div class="leyeco-ios-banner-title">Install on iPhone</div>
         <div class="leyeco-ios-banner-sub">
@@ -318,7 +318,7 @@
     card.id = 'leyecoInstallHeadsUp';
     card.className = 'leyeco-headsup-toast leyeco-install-popup';
     card.setAttribute('role', 'region');
-    card.setAttribute('aria-label', 'Install LEYECO III App');
+    card.setAttribute('aria-label', 'Install Requisition System App');
 
     const subtitle = detectIOS()
       ? 'Open in Safari, then tap Share → Add to Home Screen'
@@ -328,14 +328,14 @@
 
     card.innerHTML = `
       <div class="leyeco-headsup-icon leyeco-install-popup-icon">
-        <img src="/assets/pwa-192x192.png" alt="LEYECO III" />
+        <img src="/assets/pwa-192x192.png" alt="Requisition System" />
       </div>
       <div class="leyeco-headsup-body">
         <div class="leyeco-headsup-meta">
-          <span>LEYECO III · APP</span>
+          <span>Requisition System · APP</span>
           <span>${deferredPrompt ? 'Ready' : 'Install'}</span>
         </div>
-        <div class="leyeco-headsup-title">Install LEYECO III App</div>
+        <div class="leyeco-headsup-title">Install Requisition System App</div>
         <div class="leyeco-headsup-msg">${subtitle}</div>
       </div>
       <button type="button" id="leyecoInstallActionBtn" class="leyeco-install-popup-pill">Install App</button>
@@ -455,7 +455,7 @@
     removeInstallPopup();
     removeIosBanner();
     syncInstallTriggers();
-    notifyTop('LEYECO III Installed', 'App added to your device! Open it anytime from your Home Screen.');
+    notifyTop('Requisition System Installed', 'App added to your device! Open it anytime from your Home Screen.');
   });
 
   global.addEventListener('online', () => syncOfflineIndicator(true));

@@ -221,7 +221,7 @@ function ensureAuthHeadsUpHelper() {
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
 
-  const iconSvg = () => '<img src="../../assets/leyeco-logo.webp" alt="LEYECO III" />';
+  const iconSvg = () => '<img src="../../assets/requisition-logo.webp" alt="Requisition System" />';
 
   const getStack = () => {
     let stack = document.getElementById("leyecoHeadsUpStack");
@@ -249,7 +249,7 @@ function ensureAuthHeadsUpHelper() {
         stack.lastElementChild?.remove();
       }
       const type = isError ? "error" : "success";
-      const resolvedTitle = title || (isError ? "Action Required" : "LEYECO III Notification");
+      const resolvedTitle = title || (isError ? "Action Required" : "Requisition System Notification");
       const card = document.createElement("div");
       card.className = `leyeco-headsup-toast type-${type}`;
       card.setAttribute("role", isError ? "alert" : "status");
@@ -257,7 +257,7 @@ function ensureAuthHeadsUpHelper() {
         <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
         <div class="leyeco-headsup-body">
           <div class="leyeco-headsup-meta">
-            <span>LEYECO III</span>
+            <span>Requisition System</span>
             <span>now</span>
           </div>
           <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>
@@ -428,49 +428,71 @@ function completeLogin(user) {
     : `/html/${String(targetRedirect || "").replace(/^\.\.\//, "")}`;
   hideAuthMessage();
 
-  if (
-    (greetingMode === "first_login" || greetingMode === "welcome_back") &&
-    sessionUser.email &&
-    typeof fetch === "function"
-  ) {
+  let welcomeEmailPromise = Promise.resolve();
+  if (greetingMode === "first_login" || greetingMode === "welcome_back") {
     const isFirstLogin = greetingMode === "first_login";
     const emailTitle = isFirstLogin
-      ? "Welcome to LEYECO III Requisition System!"
+      ? "Welcome to Requisition System!"
       : `Welcome back, ${displayName}!`;
     const emailMessage = isFirstLogin
-      ? `Welcome to the LEYECO III Requisition System, ${displayName} (${sessionUser.role})! Your account is ready to use.`
-      : `Welcome back to the LEYECO III Requisition System, ${displayName} (${sessionUser.role})! It has been over a month since your last sign-in.`;
+      ? `Welcome to the Requisition System, ${displayName} (${sessionUser.role})! Your account is ready to use.`
+      : `Welcome back to the Requisition System, ${displayName} (${sessionUser.role})! It has been over a month since your last sign-in.`;
+
     try {
-      fetch("/api/notifications/email", {
-        method: "POST",
-        keepalive: true,
-        headers: {
-          "Content-Type": "application/json",
-          "X-Requested-With": "LeyecoApp",
-        },
-        body: JSON.stringify({
-          to: [sessionUser.email],
+      sessionStorage.setItem(
+        "leyeco_pending_welcome_toast_v1",
+        JSON.stringify({
           title: emailTitle,
           message: emailMessage,
-          ref: sessionUser.email,
-          stage: `${sessionUser.role} Portal`,
-          actions: [
-            {
-              label: "Open Portal",
-              url: emailPortalUrl,
-              variant: "primary",
-            },
-          ],
-        }),
-      }).catch(() => {});
-    } catch (e) {
-      // ignore offline email dispatch errors
+          type: "info",
+          ref: String(sessionUser.email || "").trim().toLowerCase(),
+          uid: String(sessionUser.uid || "").trim(),
+          email: String(sessionUser.email || "").trim().toLowerCase(),
+          greetingMode,
+          createdAt: Date.now(),
+        })
+      );
+    } catch (_e) {
+      // ignore storage errors
+    }
+
+    if (sessionUser.email && typeof fetch === "function") {
+      try {
+        welcomeEmailPromise = fetch("/api/notifications/email", {
+          method: "POST",
+          credentials: "same-origin",
+          keepalive: true,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "LeyecoApp",
+          },
+          body: JSON.stringify({
+            to: [sessionUser.email],
+            title: emailTitle,
+            message: emailMessage,
+            ref: sessionUser.email,
+            stage: `${sessionUser.role} Portal`,
+            actions: [
+              {
+                label: "Open Portal",
+                url: emailPortalUrl,
+                variant: "primary",
+              },
+            ],
+          }),
+        }).catch(() => {});
+      } catch (e) {
+        // ignore offline email dispatch errors
+      }
     }
   }
 
-  setTimeout(() => {
+  Promise.race([
+    welcomeEmailPromise,
+    new Promise((resolve) => setTimeout(resolve, greetingMode === "first_login" || greetingMode === "welcome_back" ? 1200 : 150)),
+  ]).finally(() => {
     window.location.href = targetRedirect;
-  }, 150);
+  });
 }
 
 // Show redirect prompt if redirected by Session Guard
@@ -524,6 +546,7 @@ if (loginForm) {
             Object.assign({}, data.user, {
               authSource: "server",
               redirect: data.redirect,
+              loginGreetingMode: data.user.loginGreetingMode || data.loginGreetingMode || "none",
             })
           );
           return;

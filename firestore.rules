@@ -1314,6 +1314,58 @@ service cloud.firestore {
         (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
+    function isValidUserBgmTrack(data, trackId) {
+      return isValidId(trackId) &&
+        data.keys().hasAll([
+          'trackId', 'ownerUid', 'category', 'name', 'sourceKind', 'sourceType',
+          'externalUrl', 'ytVideoId', 'ytPlaylistId', 'addedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trackId', 'ownerUid', 'category', 'name', 'sourceKind', 'sourceType',
+          'externalUrl', 'ytVideoId', 'ytPlaylistId', 'addedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.trackId is string && data.trackId == trackId && isValidId(data.trackId) &&
+        data.ownerUid is string && isValidId(data.ownerUid) &&
+        data.category is string && data.category in ['music', 'video'] &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.sourceKind is string && data.sourceKind in ['audio', 'video'] &&
+        data.sourceType is string && data.sourceType in ['youtube', 'stream'] &&
+        data.externalUrl is string && data.externalUrl.size() <= 1000 &&
+        data.ytVideoId is string && data.ytVideoId.size() <= 32 &&
+        data.ytPlaylistId is string && data.ytPlaylistId.size() <= 128 &&
+        (data.externalUrl.size() > 0 || data.ytVideoId.size() > 0 || data.ytPlaylistId.size() > 0) &&
+        data.addedAt is number && data.addedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserBgmPrefs(data, uid) {
+      return isValidId(uid) &&
+        data.keys().hasAll([
+          'uid', 'enabled', 'mode', 'volume', 'loopMode', 'shuffle',
+          'selectedTrackIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'enabled', 'mode', 'volume', 'loopMode', 'shuffle',
+          'selectedTrackIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == uid && isValidId(data.uid) &&
+        data.enabled is bool &&
+        data.mode is string && data.mode in ['normal', 'christmas', 'music', 'video'] &&
+        data.volume is number && data.volume >= 0 && data.volume <= 1 &&
+        data.loopMode is string && data.loopMode in ['all', 'one'] &&
+        data.shuffle is bool &&
+        data.selectedTrackIds is map &&
+        data.selectedTrackIds.keys().hasAll(['normal', 'christmas', 'music', 'video']) &&
+        data.selectedTrackIds.keys().hasOnly(['normal', 'christmas', 'music', 'video']) &&
+        data.selectedTrackIds.normal is string && data.selectedTrackIds.normal.size() <= 128 &&
+        data.selectedTrackIds.christmas is string && data.selectedTrackIds.christmas.size() <= 128 &&
+        data.selectedTrackIds.music is string && data.selectedTrackIds.music.size() <= 128 &&
+        data.selectedTrackIds.video is string && data.selectedTrackIds.video.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Match Blocks (Exhaustive for all Blueprint Collections)
     // -------------------------------------------------------------------------
@@ -2428,6 +2480,65 @@ service cloud.firestore {
         (!('updatedByUid' in incoming()) || incoming().updatedByUid == request.auth.uid) &&
         (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
       allow delete: if isVerifiedUser() && isValidId(itemId) && isAdmin();
+    }
+
+    // -------------------------------------------------------------------------
+    // Per-User Cloud BGM Library & Preferences
+    // -------------------------------------------------------------------------
+
+    // 22. Per-User Cloud-Synced Music / Video Links (Owner-Only + Admin Cleanup)
+    match /user_bgm_tracks/{trackId} {
+      allow get: if isVerifiedUser() && isValidId(trackId) && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isAdmin() || resource.data.ownerUid == request.auth.uid
+      );
+      allow create: if isVerifiedUser() && isValidId(trackId) &&
+        isValidUserBgmTrack(incoming(), trackId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(trackId) &&
+        existing().ownerUid == request.auth.uid &&
+        isValidUserBgmTrack(incoming(), trackId) &&
+        incoming().trackId == existing().trackId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'name', 'sourceKind', 'sourceType',
+          'externalUrl', 'ytVideoId', 'ytPlaylistId', 'addedAt', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(trackId) && (
+        isAdmin() || existing().ownerUid == request.auth.uid
+      );
+    }
+
+    // 23. Per-User Cloud-Synced BGM Player Preferences (Owner-Only + Admin Cleanup)
+    match /user_bgm_prefs/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (
+        isOwner(uid) || isAdmin()
+      );
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUserBgmPrefs(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(uid) &&
+        isOwner(uid) &&
+        isValidUserBgmPrefs(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled', 'mode', 'volume', 'loopMode', 'shuffle',
+          'selectedTrackIds', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(uid) && (
+        isOwner(uid) || isAdmin()
+      );
     }
   }
 }

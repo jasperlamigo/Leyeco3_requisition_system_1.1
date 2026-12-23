@@ -4,15 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#d97706" />
-  <link rel="icon" type="image/webp" href="../../assets/leyeco-logo.webp" />
+  <link rel="icon" type="image/webp" href="../../assets/requisition-logo.webp" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="LEYECO III" />
+  <meta name="apple-mobile-web-app-title" content="Requisition System" />
   <link rel="icon" type="image/png" sizes="192x192" href="../../assets/pwa-192x192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="../../assets/apple-touch-icon.png" />
   <link rel="manifest" href="../../manifest.webmanifest" />
-  <title>Canvasing &amp; Purchase Order — LEYECO III Requisition System</title>
+  <title>Canvasing &amp; Purchase Order — Requisition System</title>
   <link rel="stylesheet" href="../../css/theme.css" />
   <link rel="stylesheet" href="../../css/approvals/queue.css" />
   <link rel="stylesheet" href="../../css/approvals/approver_portal.css" />
@@ -29,22 +29,10 @@
   <!-- Top Bar -->
   <header class="topbar no-print">
     <div class="brand">
-      <div class="brand-badge"><img src="../../assets/leyeco-logo.webp" alt="LEYECO III" /></div>
-      <div class="brand-lockup" aria-label="LEYECO 3 — Leyte III Electric Cooperative, Inc.">
+      <div class="brand-badge"><img src="../../assets/requisition-logo.webp" alt="Requisition System" /></div>
+      <div class="brand-lockup" aria-label="Requisition System">
         <div class="brand-lockup-text">
-          <span class="brand-leyeco">LEYECO</span>
-          <span class="brand-coop-bar">LEYTE III ELECTRIC COOPERATIVE, INC.</span>
-        </div>
-        <img class="brand-bolt-3" src="../../assets/leyeco-bolt3.svg" alt="3" />
-      </div>
-      <div id="bacQuickMenuWrap" class="no-print" style="position:relative;margin-left:0.5rem;">
-        <button type="button" id="bacQuickMenuBtn" class="ghost-3d-btn" aria-haspopup="menu" aria-label="Menu" title="Quick Menu" style="padding:0.35rem 0.65rem;font-size:0.84rem;font-weight:700;">&#9776; Menu</button>
-        <div id="bacQuickMenuDropdown" class="hidden" role="menu" style="position:absolute;top:100%;left:0;margin-top:4px;min-width:205px;padding:0.35rem;border-radius:12px;border:1px solid var(--border);background:var(--surface-solid, #fff);z-index:50;">
-          <button type="button" role="menuitem" data-bac-qmenu="form" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Canvasing / PO</button>
-          <button type="button" role="menuitem" data-bac-qmenu="rfq-canvass" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">RFQ &amp; Chat</button>
-          <button type="button" role="menuitem" data-bac-qmenu="aoc-matrix" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">AOC Matrix</button>
-          <button type="button" role="menuitem" data-bac-qmenu="canvass-history" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;margin-bottom:2px;">Canvassing History</button>
-          <button type="button" role="menuitem" data-bac-qmenu="profile" class="ghost-3d-btn" style="width:100%;justify-content:flex-start;border:none;padding:0.45rem 0.65rem;font-size:0.82rem;">Profile &amp; Signature</button>
+          <span class="brand-leyeco">REQUISITION SYSTEM</span>
         </div>
       </div>
     </div>
@@ -213,8 +201,8 @@
                 type="button"
                 id="viewFmPur05Btn"
                 class="decision-icon-btn btn-view-icon canvass-icon-sky"
-                aria-label="Inspect FM-PUR-05 Form"
-                title="Inspect FM-PUR-05 Form"
+                aria-label="Inspect Requisition Form"
+                title="Inspect Requisition Form"
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -339,7 +327,7 @@
               <div class="field-group"><label for="bacRfqNo">RF NO.</label><input type="text" id="bacRfqNo" placeholder="RF-2026-001" required /></div>
               <div class="field-group"><label for="bacRfqProposalNo">Canvass Proposal #</label><input type="text" id="bacRfqProposalNo" placeholder="CP-2026-001" /></div>
               <div class="field-group"><label for="bacRfqFundSource">Fund Source</label><input type="text" id="bacRfqFundSource" value="General Fund" /></div>
-              <div class="field-group"><label for="bacRfqVenue">Venue</label><input type="text" id="bacRfqVenue" value="LEYECO III Main Office" /></div>
+              <div class="field-group"><label for="bacRfqVenue">Venue</label><input type="text" id="bacRfqVenue" value="Requisition System Main Office" /></div>
               <div class="field-group"><label for="bacRfqOpeningDate">Opening Date</label><input type="date" id="bacRfqOpeningDate" required /></div>
               <div class="field-group"><label for="bacRfqDeadline">Deadline</label><input type="date" id="bacRfqDeadline" required /></div>
             </div>
@@ -355,7 +343,7 @@
 
           <form id="bacQuickAddSupplierForm" class="rfq-box">
             <h3>Register Accredited Supplier</h3>
-            <div class="field-group"><label for="bacSupName">Business Name</label><input type="text" id="bacSupName" placeholder="e.g., Leyte Electrical Center" required /></div>
+            <div class="field-group"><label for="bacSupName">Business Name</label><input type="text" id="bacSupName" placeholder="e.g., Metro Electrical Supply" required /></div>
             <div class="field-group"><label for="bacSupEmail">Contact Email</label><input type="email" id="bacSupEmail" placeholder="supplier@company.com" /></div>
             <div class="field-group"><label for="bacSupAddress">Address</label><input type="text" id="bacSupAddress" placeholder="Street, City / Municipality" /></div>
             <div class="field-group"><label for="bacSupUid">Linked Firebase Auth UID</label><input type="text" id="bacSupUid" placeholder="Optional supplier UID" /></div>

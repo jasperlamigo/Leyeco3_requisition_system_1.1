@@ -128,7 +128,7 @@ function ensureRegHeadsUpHelper() {
       .replaceAll(">", "&gt;")
       .replaceAll('"', "&quot;");
 
-  const iconSvg = () => '<img src="../../assets/leyeco-logo.webp" alt="LEYECO III" />';
+  const iconSvg = () => '<img src="../../assets/requisition-logo.webp" alt="Requisition System" />';
 
   const getStack = () => {
     let stack = document.getElementById("leyecoHeadsUpStack");
@@ -156,7 +156,7 @@ function ensureRegHeadsUpHelper() {
         stack.lastElementChild?.remove();
       }
       const type = isError ? "error" : "success";
-      const resolvedTitle = title || (isError ? "Action Required" : "LEYECO III Notification");
+      const resolvedTitle = title || (isError ? "Action Required" : "Requisition System Notification");
       const card = document.createElement("div");
       card.className = `leyeco-headsup-toast type-${type}`;
       card.setAttribute("role", isError ? "alert" : "status");
@@ -164,7 +164,7 @@ function ensureRegHeadsUpHelper() {
         <div class="leyeco-headsup-icon">${iconSvg(isError)}</div>
         <div class="leyeco-headsup-body">
           <div class="leyeco-headsup-meta">
-            <span>LEYECO III</span>
+            <span>Requisition System</span>
             <span>now</span>
           </div>
           <div class="leyeco-headsup-title">${esc(resolvedTitle)}</div>
@@ -1013,6 +1013,25 @@ function enterPortalAfterSignup(userObj, fallbackRedirect = "") {
   });
   if ((primaryRoleNorm === "requestor" || primaryRoleNorm === "requester") && firstNonReqRole) {
     targetRedirect = window.LeyecoData?.roleRedirect?.(firstNonReqRole) || targetRedirect;
+  }
+  try {
+    const displayName = sessionUser.full_name || sessionUser.name || sessionUser.email || "Staff User";
+    const displayRole = sessionUser.role || "Staff";
+    sessionStorage.setItem(
+      "leyeco_pending_welcome_toast_v1",
+      JSON.stringify({
+        title: "Welcome to Requisition System!",
+        message: `Welcome to the Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`,
+        type: "info",
+        ref: String(sessionUser.email || "").trim().toLowerCase(),
+        uid: String(sessionUser.uid || "").trim(),
+        email: String(sessionUser.email || "").trim().toLowerCase(),
+        greetingMode: "first_login",
+        createdAt: Date.now(),
+      })
+    );
+  } catch (_e) {
+    // ignore storage errors
   }
   setTimeout(() => {
     window.location.href = targetRedirect;

@@ -412,11 +412,9 @@
       .map((s) => {
         const isSelected = s.idx === spotIdx;
         const orbIcon =
-          s.state === 'done'
-            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
-            : s.state === 'returned'
-              ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
-              : s.icon;
+          s.state === 'returned'
+            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+            : s.icon;
         const pinHtml = s.pinText
           ? `<span class="tracker-3d-pin">${escapeHtml(s.pinText)}</span>`
           : '';
@@ -470,7 +468,7 @@
           <div class="tracker-top-actions">
             ${
               canInspect
-                ? `<button type="button" class="tracker-inspect-btn" data-tracker-inspect-id="${escapeHtml(req.id)}" title="Inspect Official FM-PUR-05">
+                ? `<button type="button" class="tracker-inspect-btn" data-tracker-inspect-id="${escapeHtml(req.id)}" title="Inspect Official Requisition Form">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                     <span>View Form</span>
                   </button>`

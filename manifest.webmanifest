@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "LEYECO III Requisition System",
-  "short_name": "LEYECO III",
-  "description": "LEYECO III Digital Requisition, Approval, BAC Canvassing, Procurement, and Warehouse System",
+  "name": "Requisition System",
+  "short_name": "Requisition System",
+  "description": "Digital Requisition, Approval, BAC Canvassing, Procurement, and Warehouse System",
   "start_url": "/html/auth/index.html?source=pwa",
   "scope": "/",
   "display": "standalone",

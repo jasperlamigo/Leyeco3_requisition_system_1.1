@@ -131,7 +131,7 @@
   }
 
   /**
-   * Renders the official LEYTE III ELECTRIC COOPERATIVE INC. — REQUISITION FORM (FM-PUR-05)
+   * Renders the official REQUISITION SYSTEM — REQUISITION FORM
    * with live floating signatures positioned neatly right above each printed uppercase name.
    */
   function computeFmTotal(requisitionObj) {
@@ -162,7 +162,7 @@
       const emptyHtml = global.LeyecoRequisitionStore?.buildFriendlyEmptyCardHtml
         ? global.LeyecoRequisitionStore.buildFriendlyEmptyCardHtml({
             title: 'No requisition selected',
-            subtitle: 'Select a requisition from the list to inspect or print FM-PUR-05.',
+            subtitle: 'Select a requisition from the list to inspect or print the Requisition Form.',
             icon: 'document',
           })
         : `<div class="empty-cell">No requisition selected.</div>`;
@@ -260,14 +260,14 @@
     const printGuardHtml = global.LeyecoRequisitionStore?.buildPrintGuardBarHtml
       ? global.LeyecoRequisitionStore.buildPrintGuardBarHtml({
           orientation: 'portrait',
-          label: 'FM-PUR-05 Print Guard',
+          label: 'Requisition Form Print Guard',
         })
       : '';
 
     containerEl.innerHTML = `
       ${printGuardHtml}
       <div class="fm-pur-05-scroll">
-        <article class="fm-pur-05-sheet${fmDensityClass}" aria-label="Official Requisition Form FM-PUR-05">
+        <article class="fm-pur-05-sheet${fmDensityClass}" aria-label="Official Requisition Form">
           <table class="fm-items-table">
             <colgroup>
               <col style="width: 7%;" />
@@ -282,11 +282,11 @@
                 <th colspan="6" class="fm-repeat-header-cell">
                   <div class="fm-header">
                     <div class="fm-logo-badge" aria-hidden="true">
-                      <img src="../../assets/leyeco-logo.webp" alt="LEYECO III Logo" />
+                      <img src="../../assets/requisition-logo.webp" alt="Requisition System Logo" />
                     </div>
 
                     <div class="fm-title-block">
-                      <h2 class="fm-coop-name">LEYTE III ELECTRIC COOPERATIVE INC.</h2>
+                      <h2 class="fm-coop-name">REQUISITION SYSTEM</h2>
                       <div class="fm-doc-title">REQUISITION FORM</div>
                     </div>
 

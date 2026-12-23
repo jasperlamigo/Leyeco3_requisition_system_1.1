@@ -1,5 +1,5 @@
 /**
- * LEYECO III Requisition System — Unified Data Service Adapter
+ * Requisition System — Unified Data Service Adapter
  * ---------------------------------------------------------------------------
  * Every UI script talks to the backend ONLY through this file:
  *

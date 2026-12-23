@@ -125,7 +125,7 @@ function renderWinningPos() {
       return `<tr>
         <td><strong>${escapeHtml(po.poNo || po.id)}</strong></td>
         <td>${escapeHtml(po.reqNo || po.rfNo || '—')}</td>
-        <td><small>LEYECO III Office, Real St., Balire, Tunga, Leyte</small></td>
+        <td><small>Main Office</small></td>
         <td><span class="status-pill">${escapeHtml(po.status || '')}</span></td>
         <td>${canSign ? `<button type="button" class="primary-3d-btn" data-open-conforme="${escapeHtml(po.id)}">Sign Conforme</button>` : 'Confirmed'}</td>
       </tr>`;
@@ -162,23 +162,6 @@ if (conformeCanvas) {
   window.addEventListener('pointerup', () => { cDraw = false; });
   clearConformeSigBtn?.addEventListener('click', () => { cCtx.clearRect(0, 0, conformeCanvas.width, conformeCanvas.height); conformeSigDrawn = false; });
 }
-
-// Compact Supplier "☰ Menu" dropdown
-const supMenuBtn = document.getElementById('supQuickMenuBtn');
-const supMenuDrop = document.getElementById('supQuickMenuDropdown');
-supMenuBtn?.addEventListener('click', (e) => { e.stopPropagation(); supMenuDrop?.classList.toggle('hidden'); });
-supMenuDrop?.parentElement?.addEventListener('mouseenter', () => supMenuDrop?.classList.remove('hidden'));
-supMenuDrop?.parentElement?.addEventListener('mouseleave', () => supMenuDrop?.classList.add('hidden'));
-document.addEventListener('click', (e) => { if (!e.target.closest('#supQuickMenuWrap')) supMenuDrop?.classList.add('hidden'); });
-supMenuDrop?.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-sup-qmenu]');
-  if (!b) return;
-  const act = b.dataset.supQmenu;
-  if (act === 'rfqs') document.getElementById('supplierRfqListSection')?.scrollIntoView({ behavior: 'smooth' });
-  else if (act === 'pos') document.getElementById('supplierPoConformeSection')?.scrollIntoView({ behavior: 'smooth' });
-  else if (act === 'profile') document.getElementById('userPillBtn')?.click();
-  supMenuDrop?.classList.add('hidden');
-});
 
 conformeForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -279,7 +262,7 @@ function renderRfqList() {
       const myStatus = r.supplierStatuses?.[currentUser.uid] || 'Invited';
       return `<tr>
         <td><strong>${escapeHtml(r.canvassProposalNo || r.id)}</strong><div><small>${escapeHtml(r.rfNo || '')}</small></div></td>
-        <td>${escapeHtml(r.fundSource || 'General Fund')}<div><small>${escapeHtml(r.venue || 'LEYECO III Main Office')}</small></div></td>
+        <td>${escapeHtml(r.fundSource || 'General Fund')}<div><small>${escapeHtml(r.venue || 'Main Office')}</small></div></td>
         <td><small>Open: ${escapeHtml(r.openingDate || '—')}<br>Due: ${escapeHtml(r.deadline || '—')}</small></td>
         <td><span class="status-pill">${escapeHtml(r.status || 'Open')}</span></td>
         <td><span class="status-pill">${escapeHtml(myStatus)}</span></td>
@@ -313,7 +296,7 @@ async function openRfqWorkspace(rfq) {
   listSection.classList.add('hidden');
   detailSection.classList.remove('hidden');
   detailTitle.textContent = `${rfq.canvassProposalNo || rfq.id} — ${rfq.rfNo || ''}`;
-  detailMeta.textContent = `Fund: ${rfq.fundSource || 'General Fund'} • Venue: ${rfq.venue || 'LEYECO III Main Office'} • Deadline: ${rfq.deadline || '—'} • Status: ${rfq.status || 'Open'}`;
+  detailMeta.textContent = `Fund: ${rfq.fundSource || 'General Fund'} • Venue: ${rfq.venue || 'Main Office'} • Deadline: ${rfq.deadline || '—'} • Status: ${rfq.status || 'Open'}`;
 
   const quoteId = `${rfq.id}_${currentUser.uid}`;
   const quoteSnap = await getDoc(doc(db, 'rfq_quotes', quoteId)).catch(() => null);

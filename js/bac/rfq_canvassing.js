@@ -206,7 +206,7 @@ if (rootSection) {
       .map(
         (r) => `<tr>
           <td><strong>${escapeHtml(r.canvassProposalNo || r.id)}</strong><div><small>${escapeHtml(r.rfNo || '')}</small></div></td>
-          <td>${escapeHtml(r.fundSource || 'General Fund')}<div><small>${escapeHtml(r.venue || 'LEYECO III Main Office')}</small></div></td>
+          <td>${escapeHtml(r.fundSource || 'General Fund')}<div><small>${escapeHtml(r.venue || 'Main Office')}</small></div></td>
           <td><small>Open: ${escapeHtml(r.openingDate || '—')}<br>Due: ${escapeHtml(r.deadline || '—')}</small></td>
           <td><span class="status-pill">${escapeHtml(r.status || 'Open')}</span></td>
           <td><button type="button" class="primary-3d-btn" data-open-bac-rfq="${escapeHtml(r.id)}">Open Workspace</button></td>
@@ -221,7 +221,7 @@ if (rootSection) {
     const rfNo = document.getElementById('bacRfqNo')?.value.trim() || '';
     const proposalNo = document.getElementById('bacRfqProposalNo')?.value.trim() || '';
     const fundSource = document.getElementById('bacRfqFundSource')?.value.trim() || 'General Fund';
-    const venue = document.getElementById('bacRfqVenue')?.value.trim() || 'LEYECO III Main Office';
+    const venue = document.getElementById('bacRfqVenue')?.value.trim() || 'Main Office';
     const openingDate = document.getElementById('bacRfqOpeningDate')?.value || '';
     const deadline = document.getElementById('bacRfqDeadline')?.value || '';
     const selected = Array.from(publishForm.querySelectorAll('input[name="rfqSupplierUid"]:checked')).map((el) => el.value);
@@ -441,37 +441,14 @@ if (rootSection) {
     const w = window.open('', '_blank', 'width=820,height=680');
     if (!w) return;
     const rows = (rfq.itemSnapshot || []).map((it, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(it.qty)}</td><td>${escapeHtml(it.unit)}</td><td>${escapeHtml(it.description)}</td></tr>`).join('');
-    w.document.write(`<!doctype html><html><head><title>RFQ ${escapeHtml(rfq.canvassProposalNo || rfq.rfNo)}</title><style>body{font-family:sans-serif;max-width:740px;margin:24px auto;padding:16px;color:#0f172a}h2,p.meta{text-align:center;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #334155;padding:6px 8px;text-align:left}@media print{@page{margin:12mm}}</style></head><body><h2>LEYTE III ELECTRIC COOPERATIVE, INC.</h2><p class="meta"><strong>REQUEST FOR QUOTATION (RFQ)</strong></p><p class="meta">CP #: ${escapeHtml(rfq.canvassProposalNo || '—')} | RF No.: ${escapeHtml(rfq.rfNo || '—')} | Fund: ${escapeHtml(rfq.fundSource || 'General Fund')}</p><p class="meta">Venue: ${escapeHtml(rfq.venue || 'LEYECO III Main Office')} | Opening: ${escapeHtml(rfq.openingDate || '—')} | Deadline: ${escapeHtml(rfq.deadline || '—')}</p><table><thead><tr><th>#</th><th>Qty</th><th>Unit</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>window.print();<\/script></body></html>`);
+    w.document.write(`<!doctype html><html><head><title>RFQ ${escapeHtml(rfq.canvassProposalNo || rfq.rfNo)}</title><style>body{font-family:sans-serif;max-width:740px;margin:24px auto;padding:16px;color:#0f172a}h2,p.meta{text-align:center;margin:2px 0}table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}th,td{border:1px solid #334155;padding:6px 8px;text-align:left}@media print{@page{margin:12mm}}</style></head><body><h2>REQUISITION SYSTEM</h2><p class="meta"><strong>REQUEST FOR QUOTATION (RFQ)</strong></p><p class="meta">CP #: ${escapeHtml(rfq.canvassProposalNo || '—')} | RF No.: ${escapeHtml(rfq.rfNo || '—')} | Fund: ${escapeHtml(rfq.fundSource || 'General Fund')}</p><p class="meta">Venue: ${escapeHtml(rfq.venue || 'Main Office')} | Opening: ${escapeHtml(rfq.openingDate || '—')} | Deadline: ${escapeHtml(rfq.deadline || '—')}</p><table><thead><tr><th>#</th><th>Qty</th><th>Unit</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>window.print();<\/script></body></html>`);
     w.document.close();
   });
 
-  // Compact header "☰ Menu" dropdown + explicit Back modal buttons
-  const bmBtn = document.getElementById('bacQuickMenuBtn');
-  const bmDrop = document.getElementById('bacQuickMenuDropdown');
-  const syncBmActive = () => {
-    const activeTab = document.querySelector('.req-top-tab.active')?.dataset?.view || 'form';
-    bmDrop?.querySelectorAll('[data-bac-qmenu]').forEach((item) => {
-      const match = item.dataset.bacQmenu === activeTab;
-      item.style.fontWeight = match ? '800' : '600';
-      item.style.color = match ? 'var(--primary)' : 'var(--text)';
-    });
-  };
-  bmBtn?.addEventListener('click', (e) => { e.stopPropagation(); bmDrop?.classList.toggle('hidden'); syncBmActive(); });
-  bmDrop?.parentElement?.addEventListener('mouseenter', () => { bmDrop?.classList.remove('hidden'); syncBmActive(); });
-  bmDrop?.parentElement?.addEventListener('mouseleave', () => { bmDrop?.classList.add('hidden'); });
+  // Explicit Back modal buttons
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('#bacQuickMenuWrap')) bmDrop?.classList.add('hidden');
     const back = e.target.closest('.bac-back-btn[data-close-modal]');
     if (back) document.getElementById(back.dataset.closeModal)?.classList.add('hidden');
-  });
-  bmDrop?.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-bac-qmenu]');
-    if (!btn) return;
-    const act = btn.dataset.bacQmenu;
-    if (act === 'profile') document.getElementById('userPillBtn')?.click();
-    else document.querySelector(`.req-top-tab[data-view="${act}"]`)?.click();
-    bmDrop?.classList.add('hidden');
-    syncBmActive();
   });
 
   init().catch((err) => console.error('BAC RFQ init error:', err));

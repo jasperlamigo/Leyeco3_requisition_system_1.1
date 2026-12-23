@@ -268,7 +268,7 @@ if (rootSection) {
       canvassProposalNo: rfq.canvassProposalNo || '',
       date: today,
       fundSource: rfq.fundSource || 'General Fund',
-      venue: rfq.venue || 'LEYECO III Main Office',
+      venue: rfq.venue || 'Main Office',
       openingDate: rfq.openingDate || today,
       status: 'Draft AOC',
       suppliers: supplierCols,
@@ -326,7 +326,7 @@ if (rootSection) {
         return `<tr>
           <td><strong>${escapeHtml(a.abstractNo || a.id)}</strong><div><small>CP: ${escapeHtml(a.canvassProposalNo || '—')}</small></div></td>
           <td>${escapeHtml(a.rfNo || '—')}<div><small>${escapeHtml(a.fundSource || 'General Fund')}</small></div></td>
-          <td><small>${escapeHtml(a.venue || 'LEYECO III Main Office')}<br>Open: ${escapeHtml(a.openingDate || '—')}</small></td>
+          <td><small>${escapeHtml(a.venue || 'Main Office')}<br>Open: ${escapeHtml(a.openingDate || '—')}</small></td>
           <td><small>${awardsCount} awarded item(s) • ${uniqueWinners} supplier(s)</small></td>
           <td><span class="aoc-status-chip ${isApproved ? 'is-approved' : ''}">${escapeHtml(a.status || 'Draft AOC')}</span></td>
           <td><button type="button" class="primary-3d-btn" data-open-aoc="${escapeHtml(a.id)}">Open AOC</button></td>
@@ -370,7 +370,7 @@ if (rootSection) {
         <div class="aoc-meta-item"><label>RF NO.</label><strong>${escapeHtml(aoc.rfNo || '—')}</strong></div>
         <div class="aoc-meta-item"><label>Date</label><strong>${escapeHtml(aoc.date || '—')}</strong></div>
         <div class="aoc-meta-item"><label>Fund Source</label><strong>${escapeHtml(aoc.fundSource || 'General Fund')}</strong></div>
-        <div class="aoc-meta-item"><label>Venue</label><strong>${escapeHtml(aoc.venue || 'LEYECO III Main Office')}</strong></div>
+        <div class="aoc-meta-item"><label>Venue</label><strong>${escapeHtml(aoc.venue || 'Main Office')}</strong></div>
         <div class="aoc-meta-item"><label>Date Opening</label><strong>${escapeHtml(aoc.openingDate || '—')}</strong></div>
       `;
     }
@@ -671,7 +671,7 @@ if (rootSection) {
         aocId: aoc.id,
         abstractNo: aoc.abstractNo || '',
         fundSource: aoc.fundSource || 'General Fund',
-        deliveryAddress: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+        deliveryAddress: 'Main Office',
         supplierName: first.winningSupplierName || '',
         supplierAddress: first.winningSupplierAddress || '',
         supplierEmail: first.winningSupplierEmail || '',

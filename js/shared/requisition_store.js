@@ -972,7 +972,7 @@
       email,
       fullName: cur?.full_name || userRec?.fullName || roleProfile?.fullName || role || 'Staff User',
       role: cur?.role || userRec?.role || role || roleProfile?.role || 'Staff',
-      department: cur?.department || userRec?.department || roleProfile?.department || 'LEYECO III',
+      department: cur?.department || userRec?.department || roleProfile?.department || 'Requisition System',
       roleKey,
       specimenSignature,
       hasSignature: Boolean(specimenSignature),
@@ -993,7 +993,7 @@
     const resolvedRoleKey = roleKey || role || '';
     const resolvedName = fullName || resolvedRoleKey || 'Staff User';
     const resolvedRole = role || resolvedRoleKey || 'Staff';
-    const resolvedDept = department || 'LEYECO III';
+    const resolvedDept = department || 'Requisition System';
     const nowLabel = formatNow();
 
     const curSession = resolveSessionUserObj();
@@ -1153,7 +1153,7 @@
         role: uRec.role || 'Staff',
         roleLabel: uRec.role || 'Staff',
         roleKey: uRec.roleKey || uRec.role || 'Staff',
-        department: uRec.department || 'LEYECO III',
+        department: uRec.department || 'Requisition System',
         email: em,
         specimenSignature: uRec.specimenSignature || null,
         registeredAt: uRec.updatedAt || uRec.registeredAt || 'Registered',
@@ -1267,7 +1267,7 @@
 
     const resolvedName = curSession?.full_name || profile.fullName || roleKey;
     const resolvedRole = curSession?.role || profile.role || roleKey;
-    const resolvedDept = curSession?.department || profile.department || 'LEYECO III';
+    const resolvedDept = curSession?.department || profile.department || 'Requisition System';
 
     let userSigRecord = null;
     if (normEmail || curSession?.uid) {
@@ -1569,7 +1569,7 @@
           role: 'Requestor',
           slotKey: 'requested_by',
           action: 'Submitted & Signed',
-          remarks: 'Requisition submitted via FM-PUR-05.',
+          remarks: 'Requisition submitted via Requisition Form.',
           timestamp: nowText,
           signatureDataUrl,
         },
@@ -1624,7 +1624,7 @@
           {
             targetRole: nextStage,
             title: `New Requisition ${rfControlNo}`,
-            message: `${requestorName} (${department}) submitted FM-PUR-05 awaiting ${displayNextStage} signature.${autoSummary}`,
+            message: `${requestorName} (${department}) submitted a Requisition Form awaiting ${displayNextStage} signature.${autoSummary}`,
             type: 'requisition',
             ref: rfControlNo,
           },
@@ -1649,8 +1649,8 @@
         targetEmail: newReq.requestor_email || '',
         title: `${rfControlNo} Submitted`,
         message: isAutoFinal
-          ? `${rfControlNo} submitted on FM-PUR-05.${autoSummary} Ready for BAC Canvassing.`
-          : `${rfControlNo} submitted on FM-PUR-05.${autoSummary} Forwarded to ${displayNextStage} for approval.`,
+          ? `${rfControlNo} submitted on Requisition Form.${autoSummary} Ready for BAC Canvassing.`
+          : `${rfControlNo} submitted on Requisition Form.${autoSummary} Forwarded to ${displayNextStage} for approval.`,
         type: 'signature',
         ref: rfControlNo,
       },
@@ -2479,7 +2479,7 @@
       role: 'Requestor',
       slotKey: 'requested_by',
       action: 'Revised & Resubmitted',
-      remarks: `Updated items/purpose and re-signed FM-PUR-05 for Department Head review.${archiveNotice}`,
+      remarks: `Updated items/purpose and re-signed the Requisition Form for Department Head review.${archiveNotice}`,
       timestamp: nowText,
       signatureDataUrl,
     });
@@ -2978,16 +2978,17 @@
         );
       }
       if (newHistEntry) {
-        if (typeof sdk.archiveUserSignatureHistory === 'function') {
-          tasks.push(
-            sdk.archiveUserSignatureHistory({
-              ownerUid: req.ownerUid || updatedUserSigRecord?.uid || '',
-              roleKey: req.roleKey,
-              keepNumericId: newHistEntry.id,
-            })
-          );
-        }
-        tasks.push(sdk.createSignatureHistory(newHistEntry));
+        const archiveTask =
+          typeof sdk.archiveUserSignatureHistory === 'function'
+            ? sdk
+                .archiveUserSignatureHistory({
+                  ownerUid: req.ownerUid || updatedUserSigRecord?.uid || '',
+                  roleKey: req.roleKey,
+                  keepNumericId: newHistEntry.id,
+                })
+                .catch(() => false)
+            : Promise.resolve();
+        tasks.push(archiveTask.then(() => sdk.createSignatureHistory(newHistEntry)));
       }
       return Promise.all(tasks);
     });
@@ -3480,7 +3481,7 @@
         aoc.suppliers.push({
           id: 4100 + idx,
           name: sName,
-          contact: q.contact || 'Verified LEYECO Vendor',
+          contact: q.contact || 'Verified Vendor',
           terms: q.terms || 'Net 30',
         });
       }
@@ -3916,7 +3917,7 @@
         changed = true;
       }
       if (!existing.venue) {
-        existing.venue = 'LEYECO III MAIN OFFICE';
+        existing.venue = 'MAIN OFFICE';
         changed = true;
       }
       if (!existing.dateOpening) {
@@ -3946,7 +3947,7 @@
       .map((s, idx) => ({
         id: 4100 + idx,
         name: s.name.trim(),
-        contact: (s.address || '').trim() || 'Verified LEYECO Vendor',
+        contact: (s.address || '').trim() || 'Verified Vendor',
         address: (s.address || '').trim(),
         terms: '30 days validity • Net 30',
       }));
@@ -3998,7 +3999,7 @@
             abstractNo: suggestNextAbstractNo(list),
             canvassProposalNo: suggestNextCanvassProposalNo(list),
             rfDate: req?.date || formatDateOnly(),
-            venue: 'LEYECO III MAIN OFFICE',
+            venue: 'MAIN OFFICE',
             dateOpening: req?.date || formatDateOnly(),
             fundSource: 'General Fund',
             remarks: '',
@@ -4110,7 +4111,7 @@
             abstractNo: suggestNextAbstractNo(list),
             canvassProposalNo: suggestNextCanvassProposalNo(list),
             rfDate: req?.date || formatDateOnly(),
-            venue: 'LEYECO III MAIN OFFICE',
+            venue: 'MAIN OFFICE',
             dateOpening: req?.date || formatDateOnly(),
             fundSource: 'General Fund',
             remarks: '',
@@ -4441,7 +4442,7 @@
       rfDate: aoc?.rfDate || req.date || '',
       abstractNo: aoc?.abstractNo || '',
       canvassProposalNo: aoc?.canvassProposalNo || '',
-      venue: aoc?.venue || 'LEYECO III MAIN OFFICE',
+      venue: aoc?.venue || 'MAIN OFFICE',
       dateOpening: aoc?.dateOpening || req.date || formatDateOnly(),
       fundSource: aoc?.fundSource || poRec?.sourceOfFund || 'General Fund',
       department: req.department || '',
@@ -4564,7 +4565,7 @@
     if (!po) return po;
     const purchaserProf = getProfile('Purchaser');
     const gmProf = getProfile('General Manager');
-    if (!po.deliveryPlace) po.deliveryPlace = 'LEYECO III Office, Real St., Balire, Tunga, Leyte';
+    if (!po.deliveryPlace) po.deliveryPlace = 'Main Office';
     if (!po.supplierContact) {
       const aocs = readJson(STORAGE_KEYS.AOCS, defaultAocs);
       const hitAoc = aocs.find((a) => a.reqNo === po.reqNo);
@@ -4663,7 +4664,7 @@
             date: req?.date || formatDateOnly(),
             sourceOfFund: '',
             conforme: '',
-            deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+            deliveryPlace: 'Main Office',
             department: req?.department || '',
             purpose: req?.purpose || '',
             status: 'Canvassing Draft',
@@ -4791,7 +4792,7 @@
             date: req?.date || formatDateOnly(),
             sourceOfFund: '',
             conforme: '',
-            deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+            deliveryPlace: 'Main Office',
             department: req?.department || '',
             purpose: req?.purpose || '',
             status: 'Canvassing Draft',
@@ -4925,7 +4926,7 @@
           date: req.date || formatDateOnly(),
           sourceOfFund: '',
           conforme: '',
-          deliveryPlace: 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+          deliveryPlace: 'Main Office',
           department: req.department || '',
           purpose: req.purpose || '',
           status: 'Canvassing Draft',
@@ -5256,7 +5257,7 @@
       date: poRec?.date || req.date || '',
       sourceOfFund: globalFund,
       conforme: String(poRec?.conforme || '').toUpperCase(),
-      deliveryPlace: poRec?.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+      deliveryPlace: poRec?.deliveryPlace || 'Main Office',
       items: mergedItems,
       grandTotal,
       abstractSync,
@@ -6355,8 +6356,10 @@
       saveDraftBtn = document.createElement('button');
       saveDraftBtn.type = 'button';
       saveDraftBtn.className = 'btn-save-draft';
+      saveDraftBtn.setAttribute('aria-label', 'Save Draft');
+      saveDraftBtn.setAttribute('title', 'Save Draft');
       saveDraftBtn.innerHTML =
-        '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg><span>Save Draft</span>';
+        '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>';
       const submitBtn = actionsRow.querySelector('button[type="submit"]');
       if (submitBtn) {
         actionsRow.insertBefore(saveDraftBtn, submitBtn);
@@ -6760,7 +6763,7 @@
             const exporter = await ensureDocExporterLoaded();
             await activeHandler(exporter);
           } catch (err) {
-            console.error(`[LEYECO Export] ${activeLabel} export failed:`, err);
+            console.error(`[Document Export] ${activeLabel} export failed:`, err);
             if (global.LeyecoUserPopover?.showHeadsUpNotification) {
               global.LeyecoUserPopover.showHeadsUpNotification({
                 title: `${activeLabel} Export Failed`,

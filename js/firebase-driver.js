@@ -1,5 +1,5 @@
 /**
- * LEYECO III Requisition System — Firebase (Firestore) Driver
+ * Requisition System — Firebase (Firestore) Driver
  * ---------------------------------------------------------------------------
  * Used automatically by js/data-service.js when running in Google AI Studio or
  * any static preview host where PHP + MySQL is not available.
@@ -111,7 +111,7 @@
         },
         body: JSON.stringify({
           to: recipients,
-          title: String(title || 'LEYECO III Notification'),
+          title: String(title || 'Requisition System Notification'),
           message: String(message),
           ref: String(ref || ''),
           stage: String(stage || ''),
@@ -1820,6 +1820,10 @@
       const finalRole = mergedRoles[0] || nextRole;
       const finalSecRole = mergedRoles[1] || (nextSecRole && nextSecRole !== finalRole ? nextSecRole : '');
       const roleSummaryLabel = mergedRoles.length ? mergedRoles.join(' + ') : `${finalRole}${finalSecRole ? ' + ' + finalSecRole : ''}`;
+      const nextDept =
+        body.department !== undefined && String(body.department).trim() !== ''
+          ? String(body.department).trim().slice(0, 120)
+          : String(resolvedTarget?.department || '').trim();
 
       try {
         await sdk.adminUpdateUser(targetUid, {
@@ -1827,6 +1831,7 @@
           role: finalRole || undefined,
           secondary_role: finalSecRole,
           roles: mergedRoles.length ? mergedRoles : undefined,
+          department: body.department !== undefined && nextDept ? nextDept : undefined,
           email: targetEmail,
         });
       } catch (err) {
@@ -1870,6 +1875,7 @@
         uid: targetUid,
         email: targetEmail,
         full_name: targetName,
+        department: nextDept || resolvedTarget?.department || '',
         status: nextStatus,
         role: finalRole,
         secondary_role: finalSecRole,
@@ -1890,7 +1896,7 @@
             uid: targetUid,
             email: targetEmail,
             full_name: targetName,
-            department: resolvedTarget?.department || '',
+            department: nextDept || resolvedTarget?.department || '',
             gender: resolvedTarget?.gender || 'male',
             status: nextStatus,
             role: finalRole,
@@ -1907,7 +1913,7 @@
           dispatchNotificationEmail({
             to: [targetEmail],
             title: 'Account Approved & Activated',
-            message: `Hi ${targetName}, your LEYECO III Requisition System account has been approved and activated by the Administrator with the assigned role: ${roleLabel}. You may now sign in to your portal.`,
+            message: `Hi ${targetName}, your Requisition System account has been approved and activated by the Administrator with the assigned role: ${roleLabel}. You may now sign in to your portal.`,
             ref: targetEmail,
             stage: 'Account Active',
             actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'approve' }],
@@ -1916,7 +1922,7 @@
           dispatchNotificationEmail({
             to: [targetEmail],
             title: 'Account Registration Update',
-            message: `Hi ${targetName}, your LEYECO III account registration was not approved.${note ? ` Reason: ${note}` : ''} Please contact your Administrator if you need assistance.`,
+            message: `Hi ${targetName}, your account registration was not approved.${note ? ` Reason: ${note}` : ''} Please contact your Administrator if you need assistance.`,
             ref: targetEmail,
             stage: 'Registration Rejected',
             actions: [{ label: 'Open Login Page', url: '/html/auth/index.html', variant: 'neutral' }],
@@ -1925,7 +1931,7 @@
           dispatchNotificationEmail({
             to: [targetEmail],
             title: 'Account Status Changed to Deactivated',
-            message: `Hi ${targetName}, your LEYECO III Requisition System account has been deactivated by the Administrator. Please contact your Administrator if this was unexpected.`,
+            message: `Hi ${targetName}, your Requisition System account has been deactivated by the Administrator. Please contact your Administrator if this was unexpected.`,
             ref: targetEmail,
             stage: 'Account Deactivated',
             actions: [{ label: 'Open Login Page', url: '/html/auth/index.html', variant: 'neutral' }],
@@ -1988,29 +1994,48 @@
           });
       const finalRole = mergedRoles[0] || nextRole;
       const finalSecRole = mergedRoles[1] || (nextSecRole && nextSecRole !== finalRole ? nextSecRole : '');
+      const prevDept = String(resolvedTarget?.department || '').trim();
+      const nextDept =
+        body.department !== undefined && String(body.department).trim() !== ''
+          ? String(body.department).trim().slice(0, 120)
+          : prevDept;
+      const deptChanged = Boolean(nextDept && nextDept !== prevDept);
+      const prevRolesKey = (Array.isArray(resolvedTarget?.roles) && resolvedTarget.roles.length
+        ? resolvedTarget.roles
+        : [resolvedTarget?.role, resolvedTarget?.secondary_role].filter(Boolean)
+      ).join('|');
+      const roleChanged = mergedRoles.join('|') !== prevRolesKey;
 
       try {
         await sdk.adminUpdateUser(targetUid, {
           role: finalRole,
           secondary_role: finalSecRole,
           roles: mergedRoles,
+          department: body.department !== undefined && nextDept ? nextDept : undefined,
           email: targetEmail,
         });
       } catch (err) {
         console.error('Firestore update_role failed:', err);
         return jsonRes(500, {
           success: false,
-          error: `Failed to save role update in Cloud Firestore: ${err?.message || 'Permission or network error.'}`,
+          error: `Failed to save user update in Cloud Firestore: ${err?.message || 'Permission or network error.'}`,
         });
       }
 
       const roleLabel = mergedRoles.length ? mergedRoles.join(' + ') : `${finalRole}${finalSecRole ? ' + ' + finalSecRole : ''}`;
+      const notifTitle = deptChanged && !roleChanged ? 'Department Updated' : 'System Role Updated';
+      const notifMsg =
+        deptChanged && !roleChanged
+          ? `Administrator updated your department assignment to ${nextDept}.`
+          : deptChanged
+            ? `Administrator updated your assignment to ${roleLabel} (${nextDept}).`
+            : `Administrator updated your system role assignment to ${roleLabel}.`;
       sdk.createNotification({
         targetRole: 'User',
         targetUid,
         targetEmail,
-        title: 'System Role Updated',
-        message: `Administrator updated your LEYECO III system role assignment to ${roleLabel}.`,
+        title: notifTitle,
+        message: notifMsg,
         type: 'info',
         ref: targetEmail,
       }).catch(() => {});
@@ -2021,6 +2046,7 @@
           role: finalRole,
           secondary_role: finalSecRole,
           roles: mergedRoles,
+          department: nextDept || lastMergedAdminUsers[existingIdx].department || '',
         });
       }
 
@@ -2034,7 +2060,7 @@
             uid: targetUid,
             email: targetEmail,
             full_name: targetName,
-            department: resolvedTarget?.department || '',
+            department: nextDept || resolvedTarget?.department || '',
             status: resolvedTarget?.status || 'active',
             role: finalRole,
             secondary_role: finalSecRole,
@@ -2046,18 +2072,25 @@
       if (targetEmail) {
         dispatchNotificationEmail({
           to: [targetEmail],
-          title: 'System Role Updated',
-          message: `Hi ${targetName}, the Administrator updated your LEYECO III system role assignment to: ${roleLabel}.`,
+          title: notifTitle,
+          message: `Hi ${targetName}, ${notifMsg}`,
           ref: targetEmail,
-          stage: 'Role Assignment',
+          stage: deptChanged && !roleChanged ? 'Department Assignment' : 'Role Assignment',
           actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'primary' }],
         }).catch(() => {});
       }
 
+      const resultMessage =
+        deptChanged && !roleChanged
+          ? `Updated ${targetName} department to ${nextDept}.`
+          : deptChanged
+            ? `Updated ${targetName} (${roleLabel} • ${nextDept}).`
+            : `Updated ${targetName} role to ${roleLabel}.`;
+
       return jsonRes(200, {
         success: true,
         source: 'firestore',
-        message: `Updated ${targetName} role to ${roleLabel}.`,
+        message: resultMessage,
       });
     }
 

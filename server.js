@@ -346,23 +346,32 @@ function renderEmailActionsHtml(actions) {
   return `<div style="margin:16px 0 18px;padding-top:4px;">${buttons}</div>`;
 }
 
-const EMAIL_LOGO_CID = 'leyeco-logo@leyeco3';
+const EMAIL_LOGO_CID = 'requisition-logo@requisitionsystem';
 const EMAIL_LOGO_ASSET_PATH = path.join(__dirname, 'assets', 'pwa-192x192.png');
 
+function normalizeEmailBrandText(value) {
+  return String(value || '')
+    .replace(/\bLEYTE\s+III\s+ELECTRIC\s+COOPERATIVE,?\s*INC\.?\s*(?:\(\s*LEYECO\s*(?:III|3)\s*\))?/gi, 'Requisition System')
+    .replace(/\bLEYECO\s*(?:III|3)\s+Requisition\s+System\b/gi, 'Requisition System')
+    .replace(/\bLEYECO\s*(?:III|3)\b/gi, 'Requisition System')
+    .replace(/\s*\(\s*FM-PUR-05\s*\)/gi, '')
+    .replace(/\bFM-PUR-05\b/gi, 'Requisition Form');
+}
+
 function renderNotificationEmailHtml({ title, message, ref = '', stage = '', actions = [], hasLogo = false }) {
-  const safeTitle = sanitizeHeaderText(title || 'LEYECO III Notification', 160);
-  const safeMessage = String(message || '').trim().slice(0, 1200);
+  const safeTitle = sanitizeHeaderText(normalizeEmailBrandText(title || 'Requisition System Notification'), 160);
+  const safeMessage = normalizeEmailBrandText(message).trim().slice(0, 1200);
   const safeRef = sanitizeHeaderText(ref || '', 80);
-  const safeStage = sanitizeHeaderText(stage || '', 80);
+  const safeStage = sanitizeHeaderText(normalizeEmailBrandText(stage || ''), 80);
   const htmlBody = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:20px;background:#f8fafc;color:#0f172a;">
       <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:24px;box-shadow:0 8px 20px rgba(15,23,42,0.06);">
         <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-bottom:12px;">
           <tr>
-            ${hasLogo ? `<td style="width:44px;vertical-align:middle;padding-right:10px;"><img src="cid:${EMAIL_LOGO_CID}" alt="LEYECO III" width="38" height="38" style="display:block;width:38px;height:38px;object-fit:contain;border:0;outline:none;background:transparent;" /></td>` : ''}
+            ${hasLogo ? `<td style="width:44px;vertical-align:middle;padding-right:10px;"><img src="cid:${EMAIL_LOGO_CID}" alt="Requisition System" width="38" height="38" style="display:block;width:38px;height:38px;object-fit:contain;border:0;outline:none;background:transparent;" /></td>` : ''}
             <td style="vertical-align:middle;">
               <div style="font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;">
-                LEYECO III Requisition System
+                Requisition System
               </div>
             </td>
           </tr>
@@ -376,7 +385,7 @@ function renderNotificationEmailHtml({ title, message, ref = '', stage = '', act
         </div>` : ''}
         ${renderEmailActionsHtml(actions)}
         <div style="font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;">
-          This is an automated notification from LEYECO III Requisition System.
+          This is an automated notification from Requisition System.
         </div>
       </div>
     </div>
@@ -384,7 +393,7 @@ function renderNotificationEmailHtml({ title, message, ref = '', stage = '', act
   const actionTextLines = actions.length
     ? `\n\nActions:\n${actions.map((a) => `- ${a.label}: ${a.url}`).join('\n')}`
     : '';
-  const textBody = `${safeTitle}\n\n${safeMessage}${safeRef ? `\nReference: ${safeRef}` : ''}${safeStage ? `\nStage: ${safeStage}` : ''}${actionTextLines}\n\n— LEYECO III Requisition System`;
+  const textBody = `${safeTitle}\n\n${safeMessage}${safeRef ? `\nReference: ${safeRef}` : ''}${safeStage ? `\nStage: ${safeStage}` : ''}${actionTextLines}\n\n— Requisition System`;
   return { safeTitle, htmlBody, textBody };
 }
 
@@ -405,14 +414,16 @@ async function deliverEmailBatch(transporter, { recipients, title, message, ref 
   const isGmailSmtp = smtpHost.includes('gmail.com');
   const fromMismatchOnGmail = isGmailSmtp && rawFrom && (!rawFromEmail || rawFromEmail !== smtpUser.toLowerCase());
   const fromAddress = sanitizeHeaderText(
-    fromMismatchOnGmail || !rawFrom
-      ? `"LEYECO III Requisition System" <${smtpUser}>`
-      : rawFrom,
+    normalizeEmailBrandText(
+      fromMismatchOnGmail || !rawFrom
+        ? `"Requisition System" <${smtpUser}>`
+        : rawFrom
+    ),
     200
   );
   const hasLogo = fs.existsSync(EMAIL_LOGO_ASSET_PATH);
   const { safeTitle, htmlBody, textBody } = renderNotificationEmailHtml({ title, message, ref, stage, actions, hasLogo });
-  const subject = sanitizeHeaderText(customSubject || `[LEYECO III] ${safeTitle}`, 180);
+  const subject = sanitizeHeaderText(normalizeEmailBrandText(customSubject || `[Requisition System] ${safeTitle}`), 180);
   const mailOptions = {
     from: fromAddress,
     replyTo: smtpUser || undefined,
@@ -427,7 +438,7 @@ async function deliverEmailBatch(transporter, { recipients, title, message, ref 
   if (hasLogo) {
     mailOptions.attachments = [
       {
-        filename: 'leyeco-logo.png',
+        filename: 'requisition-logo.png',
         path: EMAIL_LOGO_ASSET_PATH,
         cid: EMAIL_LOGO_CID,
         contentDisposition: 'inline',
@@ -501,7 +512,7 @@ app.post('/api/notifications/email', async (req, res) => {
     )
   ).slice(0, 10);
 
-  const title = sanitizeHeaderText(body.title || 'LEYECO III Notification', 160);
+  const title = sanitizeHeaderText(body.title || 'Requisition System Notification', 160);
   const message = String(body.message || '').trim().slice(0, 1200);
   const ref = sanitizeHeaderText(body.ref || '', 80);
   const stage = sanitizeHeaderText(body.stage || '', 80);
@@ -547,7 +558,7 @@ app.post('/api/procurement/dispatch-po-email', async (req, res) => {
   const reqNo = sanitizeHeaderText(body.reqNo || '', 60);
   const supplier = sanitizeHeaderText(body.supplier || 'Valued Supplier', 180);
   const deliveryPlace = sanitizeHeaderText(
-    body.deliveryPlace || 'LEYECO III Office, Real St., Balire, Tunga, Leyte',
+    body.deliveryPlace || 'Main Office',
     240
   );
   const amountNum = Number(body.amount || 0);
@@ -557,7 +568,7 @@ app.post('/api/procurement/dispatch-po-email', async (req, res) => {
   const title = `Purchase Order Issued: ${poNo}${reqNo ? ` (${reqNo})` : ''}`;
   const messageLines = [
     `Dear ${supplier},`,
-    `LEYECO III has issued Purchase Order ${poNo}${reqNo ? ` for Requisition ${reqNo}` : ''}.`,
+    `Requisition System has issued Purchase Order ${poNo}${reqNo ? ` for Requisition ${reqNo}` : ''}.`,
     amountText ? `Total Amount: ${amountText}.` : '',
     `Delivery Location: ${deliveryPlace}.`,
     'Please acknowledge receipt and confirm your delivery schedule.',
@@ -1443,7 +1454,7 @@ app.post('/api/db/workflow/sync', dbWorkflowJsonParser, async (req, res) => {
       const mailRes = await sendServerNotificationEmail(req, {
         to: adminEmails,
         title: 'Signature Change Request',
-        customSubject: `[LEYECO III] Signature Change Request — ${cr.approverName || cr.ownerEmail || 'Staff'}`,
+        customSubject: `[Requisition System] Signature Change Request — ${cr.approverName || cr.ownerEmail || 'Staff'}`,
         message: `${cr.approverName || actor.full_name || 'Staff User'} (${cr.ownerEmail || actorEmail || '-'}) requested a signature update${cr.proposedName ? ` with proposed name "${cr.proposedName}"` : ''}. Role: ${roleDisp}${cr.department ? ` • ${cr.department}` : ''}. Reason: ${cr.reason || 'Signature update requested.'}`,
         ref: `SIG-${reqIdStr}`,
         stage: 'Admin Signature Review',
@@ -1967,8 +1978,8 @@ app.post('/api/db/auth/send-reg-code', async (req, res) => {
     const mailInfo = await deliverEmailBatch(transporter, {
       recipients: [email],
       title: 'Email Verification Code',
-      customSubject: 'Your LEYECO III Verification Code',
-      message: `Your LEYECO III Requisition System verification code is ${code}. Enter this 6-digit code on the Create Account form within 10 minutes to verify your email address. If you did not request this, you can safely ignore this email.`,
+      customSubject: 'Your Verification Code',
+      message: `Your Requisition System verification code is ${code}. Enter this 6-digit code on the Create Account form within 10 minutes to verify your email address. If you did not request this, you can safely ignore this email.`,
       ref: email,
       stage: 'Account Email Verification',
       actions: [],
@@ -2279,7 +2290,7 @@ app.post('/api/db/auth/register', async (req, res) => {
     await sendServerNotificationEmail(req, {
       to: [email],
       title: 'Administrator Account Created & Activated',
-      message: `Hi ${fullName}, your LEYECO III Administrator account is now active in the database. The Admin role is now hidden on the registration page for future users.`,
+      message: `Hi ${fullName}, your Administrator account is now active in the database. The Admin role is now hidden on the registration page for future users.`,
       ref: email,
       stage: 'Administrator Active',
       actions: [{ label: 'Open Admin Portal', url: '/html/admin/dashboard.html', variant: 'approve' }],
@@ -2324,8 +2335,8 @@ app.post('/api/db/auth/register', async (req, res) => {
       : Promise.resolve({ sent: false, configured: false }),
     sendServerNotificationEmail(req, {
       to: [email],
-      title: 'Welcome to LEYECO III Requisition System',
-      message: `Hi ${fullName}, your LEYECO III Requisition System account (${department} — ${safeRole}) is now active and ready to use.`,
+      title: 'Welcome to Requisition System',
+      message: `Hi ${fullName}, your Requisition System account (${department} — ${safeRole}) is now active and ready to use.`,
       ref: email,
       stage: 'Account Active',
       actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
@@ -2549,8 +2560,8 @@ app.post('/api/db/auth/google-pending-notify', async (req, res) => {
       : Promise.resolve({ sent: false, configured: false }),
     sendServerNotificationEmail(req, {
       to: [email],
-      title: 'Welcome to LEYECO III Requisition System',
-      message: `Hi ${fullName}, your LEYECO III Requisition System account (${department} — ${role}) is now active and ready to use.`,
+      title: 'Welcome to Requisition System',
+      message: `Hi ${fullName}, your Requisition System account (${department} — ${role}) is now active and ready to use.`,
       ref: email,
       stage: 'Account Active',
       actions: [{ label: 'Open Portal', url: '/html/auth/index.html', variant: 'primary' }],
@@ -2858,7 +2869,7 @@ app.post('/api/db/auth/forgot-password', async (req, res) => {
   const mailResult = await sendServerNotificationEmail(req, {
     to: [email],
     title: 'Password Reset Verification Code',
-    message: `Your LEYECO III password reset verification code is: ${code}. Enter this 6-digit code in the Forgot Password page within 15 minutes.`,
+    message: `Your password reset verification code is: ${code}. Enter this 6-digit code in the Forgot Password page within 15 minutes.`,
     ref: email,
     stage: 'Password Reset',
   });
@@ -3022,11 +3033,11 @@ function recordLoginNotificationsAndEmail(req, db, { uid = '', full_name, email,
       targetEmail: cleanEmail,
       targetRole: 'User',
       title: isFirst
-        ? 'Welcome to LEYECO III Requisition System!'
+        ? 'Welcome to Requisition System!'
         : `Welcome back, ${displayName}!`,
       message: isFirst
-        ? `Welcome to the LEYECO III Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`
-        : `Welcome back to the LEYECO III Requisition System, ${displayName} (${displayRole})! It has been over a month since your last sign-in.`,
+        ? `Welcome to the Requisition System, ${displayName} (${displayRole})! Your account is ready to use.`
+        : `Welcome back to the Requisition System, ${displayName} (${displayRole})! It has been over a month since your last sign-in.`,
       type: 'info',
       ref: cleanEmail,
     });
@@ -3043,7 +3054,7 @@ function notifyAdminsOnUserLogin(req, db, { full_name, email, role, department, 
   sendServerNotificationEmail(req, {
     to: adminEmails,
     title: `User Login: ${displayName} (${displayRole})`,
-    customSubject: `[LEYECO III] User Login — ${displayName}`,
+    customSubject: `[Requisition System] User Login — ${displayName}`,
     message: `${displayName} (${email})${displayDept ? ` from ${displayDept}` : ''} signed in as ${displayRole} using ${loginMethod}. Recorded in Admin Login History.`,
     ref: email,
     stage: 'Login Activity',
@@ -3757,8 +3768,8 @@ async function sendApplicantAccountStatusEmail(req, target, nextStatus, note = '
     return await sendServerNotificationEmail(req, {
       to: [target.email],
       title: 'Account Approved & Activated',
-      customSubject: 'Your LEYECO III Account Is Now Approved',
-      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account has been approved and activated with role: ${roleLabel}. You may now sign in.`,
+      customSubject: 'Your Account Is Now Approved',
+      message: `Hi ${target.full_name || 'User'}, your Requisition System account has been approved and activated with role: ${roleLabel}. You may now sign in.`,
       ref: target.email,
       stage: 'Account Active',
       actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'approve' }],
@@ -3768,8 +3779,8 @@ async function sendApplicantAccountStatusEmail(req, target, nextStatus, note = '
     return await sendServerNotificationEmail(req, {
       to: [target.email],
       title: 'Account Registration Update',
-      customSubject: 'LEYECO III Account Registration Update',
-      message: `Hi ${target.full_name || 'User'}, your LEYECO III account registration was not approved.${cleanNote ? ` Reason: ${cleanNote}` : ''} Please contact your Administrator if you need assistance.`,
+      customSubject: 'Requisition System Account Registration Update',
+      message: `Hi ${target.full_name || 'User'}, your account registration was not approved.${cleanNote ? ` Reason: ${cleanNote}` : ''} Please contact your Administrator if you need assistance.`,
       ref: target.email,
       stage: 'Registration Rejected',
       actions: [{ label: 'Open Login Portal', url: '/html/auth/index.html', variant: 'neutral' }],
@@ -3779,8 +3790,8 @@ async function sendApplicantAccountStatusEmail(req, target, nextStatus, note = '
     return await sendServerNotificationEmail(req, {
       to: [target.email],
       title: 'Account Status Updated',
-      customSubject: 'LEYECO III Account Status Update',
-      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account status is now ${nextStatus}.`,
+      customSubject: 'Requisition System Account Status Update',
+      message: `Hi ${target.full_name || 'User'}, your Requisition System account status is now ${nextStatus}.`,
       ref: target.email,
       stage: `Account ${nextStatus}`,
     });
@@ -3801,14 +3812,14 @@ function renderEmailDecisionHtml({ title, subtitle = '', bodyHtml = '', badgeTex
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(title)} — LEYECO III</title>
+  <title>${escapeHtml(title)} — Requisition System</title>
 </head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;">
   <main style="width:100%;max-width:480px;background:#ffffff;border:1px solid #e2e8f0;border-radius:18px;padding:24px;box-shadow:0 16px 40px rgba(15,23,42,0.08);">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-      <img src="/assets/leyeco-logo.webp" alt="LEYECO III" width="34" height="34" style="display:block;width:34px;height:34px;object-fit:contain;background:transparent;flex:0 0 34px;" />
+      <img src="/assets/requisition-logo.webp" alt="Requisition System" width="34" height="34" style="display:block;width:34px;height:34px;object-fit:contain;background:transparent;flex:0 0 34px;" />
       <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#d97706;">
-        LEYECO III Requisition System
+        Requisition System
       </div>
     </div>
     ${badgeText ? `<div style="display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;background:${badge.bg};color:${badge.fg};border:1px solid ${badge.border};margin-bottom:10px;">${escapeHtml(badgeText)}</div>` : ''}
@@ -4290,7 +4301,7 @@ app.post(
           fullName: nextName,
           role: cr.role || matchedUser?.role || existingRec.role || 'Staff',
           roleKey: cr.roleKey || cr.role || existingRec.roleKey || 'Staff',
-          department: cr.department || matchedUser?.department || existingRec.department || 'LEYECO III',
+          department: cr.department || matchedUser?.department || existingRec.department || 'Requisition System',
           previousSignature: oldSig || existingRec.specimenSignature || null,
           specimenSignature: cr.proposedSignature,
           registeredAt: existingRec.registeredAt || nowText,
@@ -4309,7 +4320,7 @@ app.post(
             fullName: nextName,
             role: curProfile.role || cr.role || cr.roleKey,
             roleLabel: curProfile.roleLabel || cr.role || cr.roleKey,
-            department: cr.department || curProfile.department || matchedUser?.department || 'LEYECO III',
+            department: cr.department || curProfile.department || matchedUser?.department || 'Requisition System',
             email: effectiveEmail || curProfile.email || '',
             nameOverridden: Boolean(cr.proposedName),
             specimenSignature: cr.proposedSignature,
@@ -4363,8 +4374,8 @@ app.post(
         to: [effectiveEmail],
         title: isApproved ? 'Signature Change Request Approved' : 'Signature Change Request Rejected',
         customSubject: isApproved
-          ? 'Your LEYECO III Signature Change Was Approved'
-          : 'Update on Your LEYECO III Signature Change Request',
+          ? 'Your Signature Change Was Approved'
+          : 'Update on Your Signature Change Request',
         message: isApproved
           ? `Hi ${nextName}, your signature change request has been approved by the Administrator. Your new signature is now active, and both your old and updated signatures are recorded in your Change Signature panel.`
           : `Hi ${nextName}, your signature change request was not approved by the Administrator.${note ? ` Reason: ${note}` : ''} Your previous signature remains active.`,
@@ -4566,8 +4577,8 @@ app.post('/api/db/admin/update-role', async (req, res) => {
     const mailRes = await sendServerNotificationEmail(req, {
       to: [target.email],
       title: 'System Role Updated',
-      customSubject: 'Your LEYECO III System Role Was Updated',
-      message: `Hi ${target.full_name || 'User'}, the Administrator updated your LEYECO III system role assignment to: ${roleLabel}.`,
+      customSubject: 'Your System Role Was Updated',
+      message: `Hi ${target.full_name || 'User'}, the Administrator updated your system role assignment to: ${roleLabel}.`,
       ref: target.email,
       stage: 'Role Assignment',
       actions: [{ label: 'Sign In to Portal', url: '/html/auth/index.html', variant: 'primary' }],
@@ -4654,8 +4665,8 @@ app.post('/api/db/admin/delete-user', async (req, res) => {
     const mailRes = await sendServerNotificationEmail(req, {
       to: [tEmail],
       title: 'Account Removed',
-      customSubject: 'LEYECO III Account Removed by Administrator',
-      message: `Hi ${target.full_name || 'User'}, your LEYECO III Requisition System account (${roleLabel}) has been removed by the Administrator.`,
+      customSubject: 'Requisition System Account Removed by Administrator',
+      message: `Hi ${target.full_name || 'User'}, your Requisition System account (${roleLabel}) has been removed by the Administrator.`,
       ref: tEmail,
       stage: 'Account Deleted',
     }).catch(() => ({ sent: false }));
@@ -4870,7 +4881,7 @@ app.use((_req, res) => {
 });
 
 const httpServer = app.listen(PORT, HOST, () => {
-  console.log(`LEYECO III Requisition System listening on http://${HOST}:${PORT}`);
+  console.log(`Requisition System listening on http://${HOST}:${PORT}`);
 });
 
 httpServer.on('error', (err) => {

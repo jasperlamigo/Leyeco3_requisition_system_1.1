@@ -774,8 +774,16 @@
     updateCreateLiveSigPreview();
     if (createReqFormTitle) createReqFormTitle.textContent = 'Create Requisition Form';
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.innerHTML = SUBMIT_SVG_HTML;
-    if (approverResetFormBtn) approverResetFormBtn.innerHTML = RESET_SVG_HTML;
+    if (submitBtn) {
+      submitBtn.innerHTML = SUBMIT_SVG_HTML;
+      submitBtn.title = 'Submit Requisition';
+      submitBtn.setAttribute('aria-label', 'Submit Requisition');
+    }
+    if (approverResetFormBtn) {
+      approverResetFormBtn.innerHTML = RESET_SVG_HTML;
+      approverResetFormBtn.title = 'Reset Form';
+      approverResetFormBtn.setAttribute('aria-label', 'Reset Form');
+    }
   }
 
   function isOwnSubmission(req) {
@@ -839,8 +847,16 @@
 
     if (createReqFormTitle) createReqFormTitle.textContent = `Revise & Resubmit (${req.rf_control_no})`;
     const submitBtn = approverReqForm?.querySelector('button[type="submit"]');
-    if (submitBtn) submitBtn.textContent = `Re-Sign & Resubmit ${req.rf_control_no}`;
-    if (approverResetFormBtn) approverResetFormBtn.textContent = 'Cancel Edit';
+    if (submitBtn) {
+      submitBtn.innerHTML = SUBMIT_SVG_HTML;
+      submitBtn.title = `Re-Sign & Resubmit ${req.rf_control_no}`;
+      submitBtn.setAttribute('aria-label', `Re-Sign & Resubmit ${req.rf_control_no}`);
+    }
+    if (approverResetFormBtn) {
+      approverResetFormBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+      approverResetFormBtn.title = 'Cancel Edit';
+      approverResetFormBtn.setAttribute('aria-label', 'Cancel Edit');
+    }
     showBanner(approverReqBanner, `Editing ${req.rf_control_no} (${req.status}). Update items, affix a fresh signature, and resubmit.`);
   }
 
@@ -945,8 +961,8 @@
                   type="button"
                   class="decision-icon-btn btn-view-icon canvass-icon-sky"
                   data-preview-fm-id="${req.id}"
-                  aria-label="Inspect FM-PUR-05"
-                  title="Inspect FM-PUR-05"
+                  aria-label="Inspect Requisition Form"
+                  title="Inspect Requisition Form"
                 >
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -955,7 +971,7 @@
                 </button>
                 ${
                   canResubmit
-                    ? `<button type="button" class="decision-icon-btn canvass-icon-emerald" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
+                    ? `<button type="button" class="btn-edit-icon" data-edit-own-req-id="${req.id}" aria-label="Revise &amp; Resubmit" title="Revise &amp; Resubmit"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg></button>`
                     : ''
                 }
                 ${
@@ -1368,7 +1384,7 @@
 
     const signatureDataUrl = window.LeyecoUserPopover?.obtainActionSignature
       ? await window.LeyecoUserPopover.obtainActionSignature({
-          actionLabel: 'submit FM-PUR-05',
+          actionLabel: 'submit Requisition Form',
           roleKey: u.role || 'Canvasing',
         })
       : Store.getCurrentUserSignatureState?.(u.role || 'Canvasing')?.specimenSignature || '';
@@ -1570,7 +1586,7 @@
     document.getElementById('bacCancelReqModal')?.classList.add('hidden');
   }
 
-  // Inspect FM-PUR-05 Modal
+  // Inspect Requisition Form Modal
   function closeFmModal() {
     fmPreviewModal?.classList.add('hidden');
     activeFmReqId = null;

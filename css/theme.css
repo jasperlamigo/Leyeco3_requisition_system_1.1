@@ -423,6 +423,58 @@ button.ghost-3d-btn.btn-view-icon svg {
   color: #7dd3fc !important;
 }
 
+button.btn-edit-icon {
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  padding: 0.25rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #d97706 !important;
+  transition: transform 0.14s ease, color 0.15s ease !important;
+}
+
+button.btn-edit-icon::after {
+  display: none !important;
+}
+
+button.btn-edit-icon:hover:not(:disabled) {
+  transform: translate3d(0, -2px, 0) scale(1.14) !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  animation: none !important;
+  color: #b45309 !important;
+}
+
+button.btn-edit-icon:active:not(:disabled) {
+  transform: translate3d(0, 1px, 0) scale(0.95) !important;
+}
+
+button.btn-edit-icon svg {
+  display: block;
+  width: 19px;
+  height: 19px;
+  color: inherit;
+}
+
+[data-theme="dark"] button.btn-edit-icon {
+  color: #fbbf24 !important;
+}
+
+[data-theme="dark"] button.btn-edit-icon:hover:not(:disabled) {
+  color: #fde047 !important;
+}
+
 button.btn-print-icon {
   display: inline-flex;
   align-items: center;
@@ -630,12 +682,14 @@ button svg,
 #clearReqSigBtn,
 #approverClearReqSigBtn,
 #clearFormBtn,
+#reqFormBackBtn,
 #approverResetFormBtn,
 #backToTrackerBtn,
 #closeFmModalBtn,
 #closeReviewBtn,
 #closeFmPreviewBtn,
 #closeQuickViewBtn,
+#closeShowSigModalBtn,
 #closeSigChangeModalBtn,
 #cancelGlobalSigChangeBtn,
 #cancelFirstLoginBtn,
@@ -644,6 +698,7 @@ button svg,
 #requisitionForm button[type="submit"],
 #approverReqForm button[type="submit"],
 #globalSigChangeForm button[type="submit"],
+button.btn-save-draft,
 button.settings-icon-btn,
 button.popover-action-btn,
 button.notif-bell-btn,
@@ -672,12 +727,14 @@ button[data-approver-cancel-req] {
 [data-theme="dark"] #clearReqSigBtn,
 [data-theme="dark"] #approverClearReqSigBtn,
 [data-theme="dark"] #clearFormBtn,
+[data-theme="dark"] #reqFormBackBtn,
 [data-theme="dark"] #approverResetFormBtn,
 [data-theme="dark"] #backToTrackerBtn,
 [data-theme="dark"] #closeFmModalBtn,
 [data-theme="dark"] #closeReviewBtn,
 [data-theme="dark"] #closeFmPreviewBtn,
 [data-theme="dark"] #closeQuickViewBtn,
+[data-theme="dark"] #closeShowSigModalBtn,
 [data-theme="dark"] #closeSigChangeModalBtn,
 [data-theme="dark"] #cancelGlobalSigChangeBtn,
 [data-theme="dark"] #cancelFirstLoginBtn,
@@ -686,6 +743,7 @@ button[data-approver-cancel-req] {
 [data-theme="dark"] #requisitionForm button[type="submit"],
 [data-theme="dark"] #approverReqForm button[type="submit"],
 [data-theme="dark"] #globalSigChangeForm button[type="submit"],
+[data-theme="dark"] button.btn-save-draft,
 [data-theme="dark"] button.settings-icon-btn,
 [data-theme="dark"] button.popover-action-btn,
 [data-theme="dark"] button.notif-bell-btn,
@@ -765,6 +823,14 @@ button.btn-approve {
 [data-theme="dark"] #popoverSettingsBtn,
 [data-theme="dark"] .notif-settings-btn {
   color: #38bdf8 !important;
+}
+
+#openShowSigModalBtn {
+  color: #7c3aed !important;
+}
+
+[data-theme="dark"] #openShowSigModalBtn {
+  color: #a78bfa !important;
 }
 
 #openSigChangeModalBtn,
@@ -920,6 +986,7 @@ button.btn-save {
 #clearReqSigBtn:hover:not(:disabled),
 #approverClearReqSigBtn:hover:not(:disabled),
 #clearFormBtn:hover:not(:disabled),
+#reqFormBackBtn:hover:not(:disabled),
 #approverResetFormBtn:hover:not(:disabled),
 #backToTrackerBtn:hover:not(:disabled),
 #closeFmModalBtn:hover:not(:disabled),
@@ -934,6 +1001,7 @@ button.btn-save {
 #requisitionForm button[type="submit"]:hover:not(:disabled),
 #approverReqForm button[type="submit"]:hover:not(:disabled),
 #globalSigChangeForm button[type="submit"]:hover:not(:disabled),
+button.btn-save-draft:hover:not(:disabled),
 button.settings-icon-btn:hover:not(:disabled),
 button.popover-action-btn:hover:not(:disabled),
 button.notif-bell-btn:hover:not(:disabled),
@@ -949,6 +1017,7 @@ button[data-approver-cancel-req]:hover:not(:disabled),
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
+  animation: none !important;
 }
 
 #addItemRowBtn:active:not(:disabled),
@@ -956,6 +1025,7 @@ button[data-approver-cancel-req]:hover:not(:disabled),
 #clearReqSigBtn:active:not(:disabled),
 #approverClearReqSigBtn:active:not(:disabled),
 #clearFormBtn:active:not(:disabled),
+#reqFormBackBtn:active:not(:disabled),
 #approverResetFormBtn:active:not(:disabled),
 #backToTrackerBtn:active:not(:disabled),
 #closeFmModalBtn:active:not(:disabled),
@@ -970,6 +1040,7 @@ button[data-approver-cancel-req]:hover:not(:disabled),
 #requisitionForm button[type="submit"]:active:not(:disabled),
 #approverReqForm button[type="submit"]:active:not(:disabled),
 #globalSigChangeForm button[type="submit"]:active:not(:disabled),
+button.btn-save-draft:active:not(:disabled),
 button.settings-icon-btn:active:not(:disabled),
 button.popover-action-btn:active:not(:disabled),
 button.notif-bell-btn:active:not(:disabled),
@@ -1796,6 +1867,34 @@ textarea:focus:not(:disabled),
   gap: 0.35rem;
 }
 
+.popover-role-badge-removable {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.role-req-pill-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  color: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.role-req-pill-remove:hover {
+  background: rgba(220, 38, 38, 0.85);
+  color: #ffffff;
+}
+
 .role-req-history-list {
   display: flex;
   flex-direction: column;
@@ -2314,6 +2413,58 @@ button.settings-icon-btn svg {
   max-width: 420px;
   text-align: center;
   align-items: center;
+}
+
+.show-sig-dialog {
+  max-width: 440px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.show-sig-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.show-sig-meta strong {
+  color: var(--text);
+  font-size: 0.94rem;
+}
+
+.show-sig-meta small {
+  font-size: 0.74rem;
+  opacity: 0.85;
+}
+
+.show-sig-preview-box {
+  width: 100%;
+  min-height: 150px;
+  border-radius: 14px;
+  border: 1px dashed rgba(148, 163, 184, 0.55);
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.9rem;
+}
+
+.show-sig-preview-box img {
+  max-width: 100%;
+  max-height: 170px;
+  object-fit: contain;
+  display: block;
+}
+
+.show-sig-empty {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #64748b;
+  text-align: center;
 }
 
 .delete-confirm-msg {
@@ -3892,7 +4043,7 @@ body {
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding-right: 34px;
+  padding-right: 0;
   line-height: 1;
   user-select: none;
 }
@@ -3906,10 +4057,10 @@ body {
 
 .brand-leyeco {
   font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
-  font-size: 2.05rem;
+  font-size: 1.24rem;
   font-weight: 900;
-  letter-spacing: 0.1em;
-  line-height: 0.88;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
   text-transform: uppercase;
   white-space: nowrap;
   background: linear-gradient(180deg,
@@ -3921,7 +4072,7 @@ body {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  -webkit-text-stroke: 0.7px rgba(127, 29, 29, 0.72);
+  -webkit-text-stroke: 0.5px rgba(127, 29, 29, 0.72);
   filter:
     drop-shadow(0 1.5px 0 rgba(127, 29, 29, 0.72)) drop-shadow(0 3px 7px rgba(153, 27, 27, 0.25));
 }
@@ -3937,7 +4088,7 @@ body[data-theme="dark"] .brand-leyeco {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  -webkit-text-stroke: 0.45px rgba(124, 45, 18, 0.65);
+  -webkit-text-stroke: 0.35px rgba(124, 45, 18, 0.65);
   filter:
     drop-shadow(0 2px 1px rgba(45, 5, 5, 0.9)) drop-shadow(0 0 12px rgba(250, 204, 21, 0.34));
 }
@@ -3962,43 +4113,30 @@ body[data-theme="dark"] .brand-leyeco {
 }
 
 .brand-bolt-3 {
-  position: absolute;
-  right: -2px;
-  top: -5px;
-  width: 44px;
-  height: 55px;
-  object-fit: contain;
-  pointer-events: none;
-  z-index: 2;
+  display: none;
 }
 
 @media (max-width: 560px) {
 
   .brand-badge:has(img),
   .brand-logo:has(img) {
-    width: 40px;
-    height: 40px;
+    width: 38px;
+    height: 38px;
   }
 
   .brand-lockup {
-    padding-right: 26px;
+    padding-right: 0;
   }
 
   .brand-leyeco {
-    font-size: 1.5rem;
-    letter-spacing: 0.08em;
+    font-size: 0.92rem;
+    letter-spacing: 0.045em;
   }
 
   .brand-coop-bar {
     font-size: 0.36rem;
     letter-spacing: 0.04em;
     padding: 2px 7px 2px 5px;
-  }
-
-  .brand-bolt-3 {
-    width: 34px;
-    height: 43px;
-    top: -4px;
   }
 }
 
@@ -4260,6 +4398,7 @@ body[data-theme="dark"] .bg-orb {
 
   button.btn-inspect.btn-view-icon,
   button.ghost-3d-btn.btn-view-icon,
+  button.btn-edit-icon,
   button.btn-print-icon,
   button.btn-header-export-icon {
     width: auto !important;
@@ -4873,6 +5012,8 @@ body.sig-security-locked {
   #clearReqSigBtn,
   #approverClearReqSigBtn,
   #clearFormBtn,
+  #reqFormBackBtn,
+  button.btn-save-draft,
   #approverResetFormBtn {
     min-height: 32px !important;
     padding: 0.34rem 0.44rem !important;
@@ -4881,9 +5022,11 @@ body.sig-security-locked {
   #clearReqSigBtn svg,
   #approverClearReqSigBtn svg,
   #clearFormBtn svg,
+  #reqFormBackBtn svg,
+  button.btn-save-draft svg,
   #approverResetFormBtn svg {
-    width: 16px !important;
-    height: 16px !important;
+    width: 18px !important;
+    height: 18px !important;
     flex-shrink: 0 !important;
     display: block !important;
   }
@@ -7300,23 +7443,72 @@ button.req-draft-delete-btn {
 }
 
 button.btn-save-draft {
-  padding: 0.48rem 0.88rem !important;
-  border-radius: 10px !important;
-  border: 1px solid rgba(2, 132, 199, 0.38) !important;
-  background: rgba(14, 165, 233, 0.11) !important;
-  color: #0369a1 !important;
-  font-size: 0.8rem !important;
+  padding: 0.28rem !important;
+  border-radius: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  color: #0284c7 !important;
   box-shadow: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  animation: none !important;
+}
+
+button.btn-save-draft::before,
+button.btn-save-draft::after,
+#reqFormBackBtn::before,
+#reqFormBackBtn::after {
+  display: none !important;
+  content: none !important;
 }
 
 [data-theme="dark"] button.btn-save-draft {
-  color: #7dd3fc !important;
-  background: rgba(14, 165, 233, 0.16) !important;
+  color: #38bdf8 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
 button.btn-save-draft:hover:not(:disabled) {
-  background: rgba(14, 165, 233, 0.2) !important;
-  transform: translateY(-1px);
+  color: #0369a1 !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  transform: translate3d(0, -2px, 0) scale(1.12) !important;
+}
+
+[data-theme="dark"] button.btn-save-draft:hover:not(:disabled) {
+  color: #7dd3fc !important;
+  background: transparent !important;
+}
+
+button.btn-save-draft svg,
+#reqFormBackBtn svg {
+  width: 17px !important;
+  height: 17px !important;
+  display: block;
+}
+
+#reqFormBackBtn {
+  padding: 0.28rem !important;
+  color: #475569 !important;
+  opacity: 0.88;
+}
+
+[data-theme="dark"] #reqFormBackBtn {
+  color: #cbd5e1 !important;
+}
+
+#reqFormBackBtn:hover:not(:disabled) {
+  color: #0f172a !important;
+  opacity: 1;
+}
+
+[data-theme="dark"] #reqFormBackBtn:hover:not(:disabled) {
+  color: #ffffff !important;
+  opacity: 1;
 }
 
 /* ============================================================================
@@ -8182,4 +8374,26 @@ button.leyeco-install-popup-pill {
 [data-theme="dark"] .btn-quick-approve-icon:hover {
   background: #16a34a;
   color: #ffffff;
+}
+
+/* ==========================================================================
+ * Universal Empty Table Header Auto-Hide (All Portals & Cards)
+ * ========================================================================== */
+table.data-table:not(.items-table):has(> tbody > tr > td.empty-cell) > thead,
+table.data-table:not(.items-table):has(> tbody > tr.friendly-empty-row) > thead,
+table.data-table:not(.items-table):has(> tbody:empty) > thead {
+  display: none !important;
+}
+
+table.data-table:not(.items-table):has(> tbody > tr > td.empty-cell),
+table.data-table:not(.items-table):has(> tbody > tr.friendly-empty-row),
+table.data-table:not(.items-table):has(> tbody:empty) {
+  min-width: 0 !important;
+  width: 100% !important;
+}
+
+.table-wrap:has(> table.data-table:not(.items-table) > tbody > tr > td.empty-cell),
+.table-wrap:has(> table.data-table:not(.items-table) > tbody > tr.friendly-empty-row),
+.table-wrap:has(> table.data-table:not(.items-table) > tbody:empty) {
+  overflow-x: hidden !important;
 }

@@ -1,5 +1,5 @@
 /* ==========================================================================
- * LEYECO III Auto-Escalation / SLA Monitor (> 3 Business Days)
+ * Requisition System Auto-Escalation / SLA Monitor (> 3 Business Days)
  * Zero Blaze-plan required: runs cleanly whenever Admin, Approvers, or
  * BAC Secretary opens a portal. Deduplicated per session + Firestore flag.
  * ========================================================================== */
