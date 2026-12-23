@@ -12,10 +12,18 @@
   const ROLE = document.body.dataset.approverRole || 'Department Head';
   const normalizeRoleAlias = (val) => {
     const clean = String(val || '').trim();
-    if (/^warehouse(?:\s+section)?\s+head$/i.test(clean)) return 'Warehouse Section Head';
+    if (/^warehouse(?:\s+(?:section\s+head|head|inventory\s+check|check))?$/i.test(clean)) return 'Warehouse Section Head';
     if (/^(?:internal\s+)?auditor$/i.test(clean)) return 'Auditor';
     return clean;
   };
+  const ROLE_TO_SLOT_KEY = {
+    'Department Head': 'recommending_approval',
+    'Warehouse Section Head': 'inventory_checked',
+    'Budget Officer': 'budget_approved',
+    Auditor: 'checked_by',
+    'General Manager': 'approved_by',
+  };
+  const ROLE_SLOT_KEY = ROLE_TO_SLOT_KEY[normalizeRoleAlias(ROLE)] || '';
   const matchesRoleAlias = (val, targetRole = ROLE) =>
     normalizeRoleAlias(val).toLowerCase() === normalizeRoleAlias(targetRole).toLowerCase();
   const formatDisplayRole = (val) =>
@@ -738,6 +746,68 @@
     );
   }
 
+  function getRoleHistoryEntriesForReq(req) {
+    if (!req) return [];
+    const primaryList = Array.isArray(req.approval_history) && req.approval_history.length
+      ? req.approval_history
+      : Array.isArray(req.approvalHistory)
+        ? req.approvalHistory
+        : [];
+    const matched = primaryList.filter((h) => {
+      if (!h) return false;
+      if (matchesRoleAlias(h.role, ROLE)) return true;
+      const hSlot = String(h.slotKey || h.slot_key || '').trim();
+      if (ROLE_SLOT_KEY && hSlot === ROLE_SLOT_KEY) return true;
+      if (IS_WAREHOUSE_CHECK) {
+        const combined = `${String(h.role || '')} ${String(h.action || '')}`;
+        if (/\b(?:warehouse|stock\s*check|partial\s*ris|ris\s*issued)\b/i.test(combined)) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (matched.length) return matched;
+
+    const slot = ROLE_SLOT_KEY ? req.signatories?.[ROLE_SLOT_KEY] : null;
+    if (
+      slot &&
+      (slot.status === 'signed' ||
+        slot.status === 'disapproved' ||
+        Boolean(slot.signature_data_url) ||
+        Boolean(slot.signed_at))
+    ) {
+      return [
+        {
+          approverName: slot.name || DISPLAY_ROLE,
+          role: ROLE,
+          slotKey: ROLE_SLOT_KEY,
+          action: slot.status === 'disapproved' ? 'Disapproved & Returned' : 'Approved',
+          remarks: '',
+          timestamp: slot.signed_at || req.date || '',
+        },
+      ];
+    }
+
+    if (
+      IS_WAREHOUSE_CHECK &&
+      (req.stock_result || req.stock_branch || req.ris_no || req.risNo || req.issued_from_stock || req.partial_ris)
+    ) {
+      const risCode = req.ris_no || req.risNo || '';
+      const branchLabel = req.stock_branch || req.stock_result || 'Stock Verified';
+      return [
+        {
+          approverName: slot?.name || DISPLAY_ROLE,
+          role: ROLE,
+          slotKey: 'inventory_checked',
+          action: risCode ? `Stock Check (${branchLabel}) — ${risCode}` : `Approved (${branchLabel})`,
+          remarks: '',
+          timestamp: slot?.signed_at || req.date || '',
+        },
+      ];
+    }
+    return [];
+  }
+
   function getStageStats(requisitions) {
     const awaiting = requisitions.filter(
       (r) => matchesRoleAlias(r.current_stage, ROLE) && isPendingQueueStatus(r.status)
@@ -748,11 +818,10 @@
     let disapprovedByRole = 0;
 
     requisitions.forEach((req) => {
-      (req.approval_history || []).forEach((h) => {
-        if (matchesRoleAlias(h.role, ROLE)) {
-          if (h.action === 'Disapproved & Returned') disapprovedByRole += 1;
-          else approvedByRole += 1;
-        }
+      const roleEntries = getRoleHistoryEntriesForReq(req);
+      roleEntries.forEach((h) => {
+        if (h.action === 'Disapproved & Returned') disapprovedByRole += 1;
+        else approvedByRole += 1;
       });
     });
 
@@ -762,15 +831,12 @@
   function getApproverHistoryEntries(requisitions) {
     return requisitions
       .map((req) => {
-        const roleEntries = [
-          ...(Array.isArray(req.approval_history) ? req.approval_history : []),
-          ...(Array.isArray(req.approvalHistory) ? req.approvalHistory : []),
-        ].filter((h) => matchesRoleAlias(h.role, ROLE));
+        const roleEntries = getRoleHistoryEntriesForReq(req);
         const awaitingMe =
           matchesRoleAlias(req.current_stage, ROLE) &&
-          req.status === 'Pending Approval' &&
+          isPendingQueueStatus(req.status) &&
           !isSelfApprovalRestricted(req);
-        if (!roleEntries.length) return null;
+        if (!roleEntries.length && !awaitingMe) return null;
 
         const latestRoleEntry = roleEntries.length ? roleEntries[roleEntries.length - 1] : null;
         return {
@@ -3382,6 +3448,8 @@
       syncCreateFormIdentity(true);
       updateApproverLiveSigPreview();
     }
+    renderTables();
+    renderAllHistoryViews();
   };
   window.addEventListener('leyeco:user-updated', handleApproverIdentityUpdate);
   window.addEventListener('leyeco:firebase-auth-changed', handleApproverIdentityUpdate);

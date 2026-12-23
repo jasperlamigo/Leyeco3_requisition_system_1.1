@@ -264,14 +264,30 @@ if (host) {
         ? `RIS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
         : '';
       const classified = classifyStockBranch(req.items || [], inventory);
+      const approverDisplayName = String(
+        u.fullName || u.name || currentUser.displayName || currentUser.email || 'Warehouse Head'
+      ).slice(0, 120);
+      const signedAtStr = new Date().toLocaleString('en-PH').slice(0, 64);
+      const safeSigRef = String(sigRef).slice(0, 220000);
       const auditEntry = {
-        approverName: String(u.fullName || u.name || currentUser.displayName || currentUser.email || 'Warehouse Head').slice(0, 120),
+        approverName: approverDisplayName,
         role: 'Warehouse Section Head',
         slotKey: 'inventory_checked',
         action: (risNo ? `Stock Check (${branch}) — ${risNo}` : `Approved & Routed (${branch})`).slice(0, 80),
         remarks: `Routed to ${nextStatus}`.slice(0, 400),
-        timestamp: new Date().toLocaleString('en-PH').slice(0, 64),
-        signatureDataUrl: String(sigRef).slice(0, 220000),
+        timestamp: signedAtStr,
+        signatureDataUrl: safeSigRef,
+      };
+
+      const existingSigs = req.signatories && typeof req.signatories === 'object' ? req.signatories : {};
+      const nextSignatories = {
+        ...existingSigs,
+        inventory_checked: {
+          name: approverDisplayName,
+          signature_data_url: safeSigRef,
+          signed_at: signedAtStr,
+          status: 'signed',
+        },
       };
 
       const nextStage = isFullStock ? 'Completed - Issued from Stock' : 'Budget Officer';
@@ -288,6 +304,7 @@ if (host) {
           ...(isFullStock ? { issued_from_stock: true } : {}),
           ...(isPartialStock ? { partial_ris: true } : {}),
           ...(risNo ? { risNo, ris_no: risNo } : {}),
+          signatories: nextSignatories,
           approvalHistory: nextHistory,
           updatedAt: serverTimestamp(),
         });

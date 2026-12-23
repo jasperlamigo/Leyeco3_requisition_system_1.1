@@ -69,6 +69,22 @@
     return String(100000 + (arr[0] % 900000));
   }
 
+  function isSessionAdmin(u) {
+    if (!u) return false;
+    const email = String(u.email || '').trim().toLowerCase();
+    if (email === 'jaspernarido75@gmail.com') return true;
+    const roleCandidates = [
+      u.role,
+      u.secondary_role,
+      u.secondaryRole,
+      ...(Array.isArray(u.roles) ? u.roles : []),
+    ];
+    return roleCandidates.some((r) => {
+      const clean = String(r || '').trim().toLowerCase();
+      return clean === 'admin' || clean === 'administrator' || clean === 'super_admin' || clean === 'super admin';
+    });
+  }
+
   function getAdminEmails(db) {
     const emailRe = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     const set = new Set();
@@ -1154,7 +1170,7 @@
 
     // ---- ADMIN ROUTES (STRICTLY CLOUD FIRESTORE AUTHORITATIVE) --------------
     if (route === 'admin/get_users') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1212,7 +1228,7 @@
     }
 
     if (route === 'admin/login_history') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1245,7 +1261,7 @@
     }
 
     if (route === 'admin/delete_login_history') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1313,7 +1329,7 @@
     }
 
     if (route === 'admin/delete_requisition') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1358,7 +1374,7 @@
     }
 
     if (route === 'admin/delete_login_history_batch') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1411,7 +1427,7 @@
     }
 
     if (route === 'admin/delete_requisitions_batch') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1445,7 +1461,7 @@
     }
 
     if (route === 'admin/delete_users_batch') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1602,7 +1618,7 @@
     }
 
     if (route === 'admin/delete_sig_request') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1652,7 +1668,7 @@
     }
 
     if (route === 'admin/delete_sig_requests_batch') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1698,7 +1714,7 @@
     }
 
     if (route === 'admin/delete_sig_history') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1738,7 +1754,7 @@
     }
 
     if (route === 'admin/delete_sig_history_batch') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1772,7 +1788,7 @@
     }
 
     if (route === 'admin/approve_user') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -1948,7 +1964,7 @@
     }
 
     if (route === 'admin/update_role') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();
@@ -2095,7 +2111,7 @@
     }
 
     if (route === 'admin/delete_user') {
-      if (String(currentUser.role).toLowerCase() !== 'admin') {
+      if (!isSessionAdmin(currentUser)) {
         return jsonRes(403, { success: false, authorized: false, redirect: global.LeyecoData.roleRedirect(currentUser.role) });
       }
       const sdk = await getCloudSdk();

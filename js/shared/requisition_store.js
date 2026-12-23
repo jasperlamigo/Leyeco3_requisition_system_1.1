@@ -621,8 +621,18 @@
     return null;
   }
 
-  async function syncFromServer() {
+  let lastSyncFromServerAt = 0;
+  async function syncFromServer({ force = false } = {}) {
     if (syncPromise) return syncPromise;
+    const sdk = global.LeyecoFirebaseSDK;
+    if (sdk?.isQuotaExhaustedRecently?.()) return false;
+    if (!force && sdk?.isLiveSyncActive?.() && serverHydrated) {
+      return true;
+    }
+    if (!force && Date.now() - lastSyncFromServerAt < 30000 && serverHydrated) {
+      return true;
+    }
+    lastSyncFromServerAt = Date.now();
     syncPromise = (async () => {
       try {
         const res = await global.LeyecoData.fetch('api/state', {
@@ -753,9 +763,20 @@
       return;
     }
     const authUid = String(sdk.getAuthUser?.()?.uid || '').trim();
-    if (authUid && activeCloudSyncUid === authUid) return;
-    activeCloudSyncUid = authUid || 'signed_in';
     const activeUser = getAuthoritativeSessionUser();
+    const roleSig = [
+      String(activeUser?.role || '').trim().toLowerCase(),
+      String(activeUser?.secondary_role || activeUser?.secondaryRole || '').trim().toLowerCase(),
+      ...(Array.isArray(activeUser?.roles)
+        ? activeUser.roles.map((r) => String(r || '').trim().toLowerCase())
+        : []),
+    ]
+      .filter(Boolean)
+      .sort()
+      .join(',');
+    const syncKey = `${authUid || 'signed_in'}|${roleSig}`;
+    if (authUid && activeCloudSyncUid === syncKey) return;
+    activeCloudSyncUid = syncKey;
     sdk.startLiveSync(activeUser, (partial) => {
       if (!partial) return;
       const merged = {};
@@ -5899,26 +5920,34 @@
     }
   }
 
-  syncFromServer();
   connectLiveWorkflowEvents();
 
   waitForCloudSdk()
     .then((sdk) => {
-      if (!sdk?.ready) return;
+      if (!sdk?.ready) {
+        syncFromServer();
+        return;
+      }
       return Promise.resolve(sdk.ready).then(() => {
         if (sdk.isSignedIn?.()) {
-          syncFromServer();
           startCloudLiveSyncIfSignedIn();
+          if (!sdk.isLiveSyncActive?.()) {
+            syncFromServer();
+          }
         }
         connectLiveWorkflowEvents();
       });
     })
-    .catch(() => {});
+    .catch(() => {
+      syncFromServer();
+    });
 
   window.addEventListener('leyeco:firebase-auth-changed', (ev) => {
     if (ev?.detail?.user) {
-      syncFromServer();
       startCloudLiveSyncIfSignedIn();
+      if (!global.LeyecoFirebaseSDK?.isLiveSyncActive?.()) {
+        syncFromServer();
+      }
       connectLiveWorkflowEvents();
     } else {
       activeCloudSyncUid = '';
@@ -5926,23 +5955,32 @@
   });
   window.addEventListener('focus', () => {
     const now = Date.now();
-    if (now - lastFocusSyncAt > 2500) {
+    if (now - lastFocusSyncAt > 15000) {
       lastFocusSyncAt = now;
-      syncFromServer();
+      if (!global.LeyecoFirebaseSDK?.isLiveSyncActive?.()) {
+        syncFromServer();
+      }
       connectLiveWorkflowEvents();
     }
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {
-      syncFromServer();
+      if (!global.LeyecoFirebaseSDK?.isLiveSyncActive?.()) {
+        syncFromServer();
+      }
       connectLiveWorkflowEvents();
     }
   });
   setInterval(() => {
-    if (!document.hidden && !liveSseConnected) {
+    if (
+      !document.hidden &&
+      !liveSseConnected &&
+      !global.LeyecoFirebaseSDK?.isLiveSyncActive?.() &&
+      !global.LeyecoFirebaseSDK?.isQuotaExhaustedRecently?.()
+    ) {
       syncFromServer();
     }
-  }, 6000);
+  }, 60000);
 
   /* --------------------------------------------------------------------------
    * HTML5 <canvas> Signature Pad (Mouse, Touch & Stylus — Transparent PNG Export)

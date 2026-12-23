@@ -2046,7 +2046,22 @@ function syncPendingCloudUsers(users) {
   });
 }
 
-async function loadUsers() {
+async function loadUsers({ force = false } = {}) {
+  const sdk = window.LeyecoFirebaseSDK;
+  const cachedLive = sdk?.getLatestLiveUsers?.();
+  if (Array.isArray(cachedLive) && cachedLive.length) {
+    allUsers = cachedLive;
+    lastUsersSnapshot = JSON.stringify(allUsers);
+    renderTables();
+    syncPendingCloudUsers(allUsers);
+    if (!force && sdk?.isLiveSyncActive?.()) {
+      return;
+    }
+  }
+  if (sdk?.isQuotaExhaustedRecently?.()) {
+    if (!allUsers.length) renderTables();
+    return;
+  }
   if (!allUsers.length && window.LeyecoRequisitionStore?.buildSkeletonRowsHtml) {
     if (pendingUsersBody) pendingUsersBody.innerHTML = window.LeyecoRequisitionStore.buildSkeletonRowsHtml(6, 3);
     if (managedUsersBody) managedUsersBody.innerHTML = window.LeyecoRequisitionStore.buildSkeletonRowsHtml(5, 4);
@@ -2065,9 +2080,12 @@ async function loadUsers() {
         return;
       }
       if (!res.ok || !data.success) {
-        allUsers = [];
-        renderTables();
-        showBanner(data.error || 'Unable to load user directory.', true);
+        if (!allUsers.length) {
+          renderTables();
+          if (res.status !== 503) {
+            showBanner(data.error || 'Unable to load user directory.', true);
+          }
+        }
         return;
       }
       allUsers = data.users || [];
@@ -2077,13 +2095,15 @@ async function loadUsers() {
       syncPendingCloudSigReviews();
       return;
     }
-    allUsers = [];
-    renderTables();
-    showBanner('Unable to load user directory from database.', true);
+    if (!allUsers.length) {
+      renderTables();
+      showBanner('Unable to load user directory from database.', true);
+    }
   } catch (err) {
-    allUsers = [];
-    renderTables();
-    showBanner('Unable to connect to user directory.', true);
+    if (!allUsers.length) {
+      renderTables();
+      showBanner('Unable to connect to user directory.', true);
+    }
   }
 }
 
@@ -5687,8 +5707,27 @@ window.addEventListener('leyeco:role-requests-live-changed', (ev) => {
 });
 
 window.addEventListener('leyeco:firebase-sdk-ready', () => {
+  loadUsers();
+  loadLoginHistory();
   loadRoleRequests();
 });
+
+window.addEventListener('leyeco:firebase-auth-changed', (ev) => {
+  if (ev?.detail?.user) {
+    loadUsers();
+    loadLoginHistory();
+    loadRoleRequests();
+  }
+});
+
+// Replay any Firestore users snapshot that arrived before this script attached its listener
+const initialLiveUsers = window.LeyecoFirebaseSDK?.getLatestLiveUsers?.();
+if (Array.isArray(initialLiveUsers) && initialLiveUsers.length && !allUsers.length) {
+  allUsers = initialLiveUsers;
+  lastUsersSnapshot = JSON.stringify(allUsers);
+  renderTables();
+  syncPendingCloudUsers(allUsers);
+}
 
 window.addEventListener('leyeco:login-history-live-changed', (ev) => {
   const incomingList = Array.isArray(ev?.detail?.history) ? ev.detail.history : [];
@@ -5715,8 +5754,18 @@ window.addEventListener('leyeco:login-history-live-changed', (ev) => {
   }
 });
 
+window.addEventListener('leyeco:firestore-quota-exceeded', () => {
+  showBanner(
+    'Firebase Firestore daily free-tier quota exceeded. Reads/writes pause until daily reset (midnight Pacific) or plan upgrade.',
+    true
+  );
+});
+
 async function silentRefreshUsers() {
   if (document.hidden) return;
+  const sdk = window.LeyecoFirebaseSDK;
+  if (sdk?.isQuotaExhaustedRecently?.()) return;
+  if (sdk?.isLiveSyncActive?.() && allUsers.length > 0) return;
   const active = document.activeElement;
   if (active && (active.tagName === 'SELECT' || active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
   try {
@@ -5727,40 +5776,45 @@ async function silentRefreshUsers() {
     if (!res.ok) return;
     const data = await res.json();
     if (!data.success) return;
-    const snapshot = JSON.stringify(data.users || []);
-    if (snapshot === lastUsersSnapshot) return;
-    const first = lastUsersSnapshot === '';
+    const incomingUsers = Array.isArray(data.users) ? data.users : [];
+    const snapshot = JSON.stringify(incomingUsers);
+    if (snapshot === lastUsersSnapshot && allUsers.length === incomingUsers.length) return;
     lastUsersSnapshot = snapshot;
-    if (first) return; // initial load is handled by loadUsers()
-    allUsers = data.users || [];
+    allUsers = incomingUsers;
     syncPendingCloudUsers(allUsers);
     if (currentAdminView === 'approvals' || currentAdminView === 'active-users') {
       renderTables();
     } else if (currentAdminView === 'history') {
-      await loadLoginHistory();
+      renderStats(allUsers);
+      if (!sdk?.isLiveSyncActive?.()) {
+        await loadLoginHistory();
+      }
     } else {
       renderStats(allUsers);
     }
-    window.LeyecoRequisitionStore?.syncFromServer?.();
   } catch (err) {
     // ignore transient network errors
   }
 }
-silentRefreshUsers();
 setInterval(() => {
-  if (!adminSseConnected && !window.LeyecoRequisitionStore?.isLiveSseConnected?.()) {
+  const sdk = window.LeyecoFirebaseSDK;
+  if (sdk?.isQuotaExhaustedRecently?.()) return;
+  if (sdk?.isLiveSyncActive?.() && allUsers.length > 0) return;
+  if (!allUsers.length || (!adminSseConnected && !window.LeyecoRequisitionStore?.isLiveSseConnected?.())) {
     silentRefreshUsers();
   }
-}, 2500);
+}, 30000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
-    silentRefreshUsers();
-    loadRoleRequests();
+    const sdk = window.LeyecoFirebaseSDK;
+    if (!sdk?.isLiveSyncActive?.() && !sdk?.isQuotaExhaustedRecently?.()) {
+      silentRefreshUsers();
+      loadRoleRequests();
+    }
     connectAdminLiveEvents();
   }
 });
 updateSignatureRegistryStats();
-loadLoginHistory();
 syncPendingCloudSigReviews();
 renderAdminPipeline();
 switchAdminView('active-users');

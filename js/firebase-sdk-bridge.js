@@ -492,6 +492,19 @@ function displayNow() {
   });
 }
 
+let lastQuotaErrorAt = 0;
+let lastQuotaEventDispatchedAt = 0;
+
+function isQuotaExceededError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error instanceof Error ? error.message : error || '').toLowerCase();
+  return code === 'resource-exhausted' || msg.includes('quota exceeded') || msg.includes('resource_exhausted');
+}
+
+function isQuotaExhaustedRecently() {
+  return lastQuotaErrorAt > 0 && Date.now() - lastQuotaErrorAt < 60000;
+}
+
 function handleFirestoreError(error, operationType, path, details = null) {
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -514,6 +527,21 @@ function handleFirestoreError(error, operationType, path, details = null) {
   };
   if (details && typeof details === 'object') {
     errInfo.details = details;
+  }
+  if (isQuotaExceededError(error)) {
+    lastQuotaErrorAt = Date.now();
+    if (Date.now() - lastQuotaEventDispatchedAt > 15000) {
+      lastQuotaEventDispatchedAt = Date.now();
+      try {
+        window.dispatchEvent(
+          new CustomEvent('leyeco:firestore-quota-exceeded', {
+            detail: { path, operationType, message: errInfo.error },
+          })
+        );
+      } catch (_e) {
+        // ignore
+      }
+    }
   }
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(`${errInfo.error} [${operationType} -> ${path}]`);
@@ -2233,10 +2261,10 @@ async function fetchCurrentUserProfile() {
 
 async function fetchAllUsers() {
   await readyPromise;
-  if (!isSignedInVerified()) return null;
+  if (!isSignedInVerified() || isQuotaExhaustedRecently()) return null;
   const colPath = 'users';
   try {
-    const snap = await getDocs(query(collection(db, colPath), limit(100)));
+    const snap = await getDocs(query(collection(db, colPath), limit(60)));
     return snap.docs.map((d) => mapUserDocToAppUser(d.data()));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, colPath);
@@ -5125,14 +5153,27 @@ async function fetchRoleScopedNotifications(uid, role, secondaryRole, isAdmin, a
   return Array.from(merged.values()).sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 50);
 }
 
-async function fetchCloudState(activeUser) {
+let lastCloudStateAt = 0;
+let lastCloudStateUid = '';
+let lastCloudStateData = null;
+
+async function fetchCloudState(activeUser, { force = false } = {}) {
   await readyPromise;
-  if (!isSignedInVerified()) return null;
+  if (!isSignedInVerified() || isQuotaExhaustedRecently()) return null;
 
   const uid = auth.currentUser.uid;
+  if (
+    !force &&
+    lastCloudStateData &&
+    lastCloudStateUid === uid &&
+    Date.now() - lastCloudStateAt < 30000
+  ) {
+    return lastCloudStateData;
+  }
+
   const email = String(auth.currentUser.email || '').toLowerCase();
   const role = activeUser?.role || '';
-  const secondaryRole = activeUser?.secondary_role || '';
+  const secondaryRole = activeUser?.secondary_role || activeUser?.secondaryRole || '';
   const allRoles = normalizeUserRolesList({
     role,
     secondaryRole,
@@ -5172,14 +5213,14 @@ async function fetchCloudState(activeUser) {
   let requisitions = [];
   try {
     const reqQuery = isAdmin
-      ? query(collection(db, 'requisitions'), orderBy('numericId', 'desc'), limit(120))
+      ? query(collection(db, 'requisitions'), orderBy('numericId', 'desc'), limit(60))
       : isApprover
         ? query(
             collection(db, 'requisitions'),
             where('status', 'in', VALID_REQUISITION_STATUS_LIST),
-            limit(120)
+            limit(60)
           )
-        : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(120));
+        : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(60));
     const reqSnap = await getDocs(reqQuery);
     requisitions = reqSnap.docs
       .map((d) => mapRequisitionDocToApp(d.data()))
@@ -5195,8 +5236,8 @@ async function fetchCloudState(activeUser) {
   let changeRequests = [];
   try {
     const crQuery = isAdmin
-      ? query(collection(db, 'signature_change_requests'), limit(50))
-      : query(collection(db, 'signature_change_requests'), where('ownerUid', '==', uid), limit(50));
+      ? query(collection(db, 'signature_change_requests'), limit(35))
+      : query(collection(db, 'signature_change_requests'), where('ownerUid', '==', uid), limit(25));
     const crSnap = await getDocs(crQuery);
     changeRequests = crSnap.docs
       .map((d) => mapChangeRequestDocToApp(d.data()))
@@ -5209,8 +5250,8 @@ async function fetchCloudState(activeUser) {
   let sigHistory = [];
   try {
     const shQuery = isAdmin
-      ? query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(150))
-      : query(collection(db, 'signature_history'), where('ownerUid', '==', uid), limit(100));
+      ? query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(60))
+      : query(collection(db, 'signature_history'), where('ownerUid', '==', uid), limit(40));
     const shSnap = await getDocs(shQuery);
     sigHistory = shSnap.docs
       .map((d) => mapSigHistoryDocToApp(d.data()))
@@ -5223,10 +5264,10 @@ async function fetchCloudState(activeUser) {
   let purchaseOrders = [];
   try {
     const poQuery = isAdmin
-      ? query(collection(db, 'purchase_orders'), limit(60))
+      ? query(collection(db, 'purchase_orders'), limit(40))
       : isApprover
-        ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(60))
-        : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(60));
+        ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(40))
+        : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(40));
     const poSnap = await getDocs(poQuery);
     purchaseOrders = poSnap.docs
       .map((d) => mapPurchaseOrderDocToApp(d.data()))
@@ -5239,10 +5280,10 @@ async function fetchCloudState(activeUser) {
   let aocs = [];
   try {
     const aocQuery = isAdmin
-      ? query(collection(db, 'bac_abstracts'), limit(60))
+      ? query(collection(db, 'bac_abstracts'), limit(40))
       : isApprover
-        ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(60))
-        : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(60));
+        ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(40))
+        : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(40));
     const aocSnap = await getDocs(aocQuery);
     aocs = aocSnap.docs
       .map((d) => mapBacAbstractDocToApp(d.data()))
@@ -5255,7 +5296,7 @@ async function fetchCloudState(activeUser) {
   const userSignatures = {};
   try {
     const uSigQuery = isAdmin
-      ? query(collection(db, 'user_signatures'), limit(100))
+      ? query(collection(db, 'user_signatures'), limit(60))
       : query(collection(db, 'user_signatures'), where('uid', '==', uid), limit(5));
     const uSigSnap = await getDocs(uSigQuery);
     uSigSnap.docs.forEach((d) => {
@@ -5274,7 +5315,7 @@ async function fetchCloudState(activeUser) {
   // 9. Saved Requisition Drafts (Owner-scoped)
   const drafts = await fetchUserDrafts(uid);
 
-  return {
+  const result = {
     success: true,
     driver: 'firebase-cloud',
     profiles: profilesMap,
@@ -5289,9 +5330,14 @@ async function fetchCloudState(activeUser) {
     notifications,
     drafts,
   };
+  lastCloudStateUid = uid;
+  lastCloudStateAt = Date.now();
+  lastCloudStateData = result;
+  return result;
 }
 
 let latestLiveRoleRequests = null;
+let latestLiveUsers = null;
 
 function stopLiveSync() {
   activeUnsubscribers.forEach((unsub) => {
@@ -5303,6 +5349,7 @@ function stopLiveSync() {
   });
   activeUnsubscribers = [];
   latestLiveRoleRequests = null;
+  latestLiveUsers = null;
 }
 
 function startLiveSync(activeUser, onUpdate) {
@@ -5325,14 +5372,14 @@ function startLiveSync(activeUser, onUpdate) {
   const isApprover = isAdmin || allRoles.some((r) => isApproverRoleName(r));
 
   const reqQuery = isAdmin
-    ? query(collection(db, 'requisitions'), orderBy('numericId', 'desc'), limit(120))
+    ? query(collection(db, 'requisitions'), orderBy('numericId', 'desc'), limit(60))
     : isApprover
       ? query(
           collection(db, 'requisitions'),
           where('status', 'in', VALID_REQUISITION_STATUS_LIST),
-          limit(120)
+          limit(60)
         )
-      : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(120));
+      : query(collection(db, 'requisitions'), where('ownerUid', '==', uid), limit(60));
 
   const unsubReqs = onSnapshot(
     reqQuery,
@@ -5349,10 +5396,10 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubReqs);
 
   const poQuery = isAdmin
-    ? query(collection(db, 'purchase_orders'), limit(60))
+    ? query(collection(db, 'purchase_orders'), limit(40))
     : isApprover
-      ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(60))
-      : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(60));
+      ? query(collection(db, 'purchase_orders'), where('status', 'in', VALID_PO_STATUS_LIST), limit(40))
+      : query(collection(db, 'purchase_orders'), where('reqOwnerUid', '==', uid), limit(40));
 
   const unsubPos = onSnapshot(
     poQuery,
@@ -5369,10 +5416,10 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubPos);
 
   const aocQuery = isAdmin
-    ? query(collection(db, 'bac_abstracts'), limit(60))
+    ? query(collection(db, 'bac_abstracts'), limit(40))
     : isApprover
-      ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(60))
-      : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(60));
+      ? query(collection(db, 'bac_abstracts'), where('status', 'in', VALID_BAC_ABSTRACT_STATUS_LIST), limit(40))
+      : query(collection(db, 'bac_abstracts'), where('reqOwnerUid', '==', uid), limit(40));
 
   const unsubAocs = onSnapshot(
     aocQuery,
@@ -5389,7 +5436,7 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubAocs);
 
   const uSigQuery = isAdmin
-    ? query(collection(db, 'user_signatures'), limit(100))
+    ? query(collection(db, 'user_signatures'), limit(60))
     : query(collection(db, 'user_signatures'), where('uid', '==', uid), limit(5));
 
   const unsubUserSigs = onSnapshot(
@@ -5440,8 +5487,8 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubProfiles);
 
   const crQuery = isAdmin
-    ? query(collection(db, 'signature_change_requests'), limit(50))
-    : query(collection(db, 'signature_change_requests'), where('ownerUid', '==', uid), limit(50));
+    ? query(collection(db, 'signature_change_requests'), limit(35))
+    : query(collection(db, 'signature_change_requests'), where('ownerUid', '==', uid), limit(25));
   const unsubCr = onSnapshot(
     crQuery,
     (snap) => {
@@ -5457,8 +5504,8 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubCr);
 
   const rrQuery = isAdmin
-    ? query(collection(db, 'role_requests'), limit(80))
-    : query(collection(db, 'role_requests'), where('ownerUid', '==', uid), limit(50));
+    ? query(collection(db, 'role_requests'), limit(50))
+    : query(collection(db, 'role_requests'), where('ownerUid', '==', uid), limit(30));
   const unsubRr = onSnapshot(
     rrQuery,
     (snap) => {
@@ -5484,8 +5531,8 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubRr);
 
   const shQuery = isAdmin
-    ? query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(150))
-    : query(collection(db, 'signature_history'), where('ownerUid', '==', uid), limit(100));
+    ? query(collection(db, 'signature_history'), orderBy('numericId', 'desc'), limit(60))
+    : query(collection(db, 'signature_history'), where('ownerUid', '==', uid), limit(40));
   const unsubSh = onSnapshot(
     shQuery,
     (snap) => {
@@ -5501,11 +5548,12 @@ function startLiveSync(activeUser, onUpdate) {
   activeUnsubscribers.push(unsubSh);
 
   if (isAdmin) {
-    const usersQuery = query(collection(db, 'users'), limit(100));
+    const usersQuery = query(collection(db, 'users'), limit(60));
     const unsubUsers = onSnapshot(
       usersQuery,
       (snap) => {
         const list = snap.docs.map((d) => mapUserDocToAppUser(d.data()));
+        latestLiveUsers = list.slice();
         onUpdate({ users: list });
         try {
           window.dispatchEvent(
@@ -5523,7 +5571,7 @@ function startLiveSync(activeUser, onUpdate) {
     );
     activeUnsubscribers.push(unsubUsers);
 
-    const notifQuery = query(collection(db, 'notifications'), orderBy('numericId', 'desc'), limit(100));
+    const notifQuery = query(collection(db, 'notifications'), orderBy('numericId', 'desc'), limit(50));
     const unsubNotif = onSnapshot(
       notifQuery,
       (snap) => {
@@ -5539,7 +5587,7 @@ function startLiveSync(activeUser, onUpdate) {
     );
     activeUnsubscribers.push(unsubNotif);
 
-    const lhQuery = query(collection(db, 'login_history'), orderBy('numericId', 'desc'), limit(120));
+    const lhQuery = query(collection(db, 'login_history'), orderBy('numericId', 'desc'), limit(60));
     const unsubLoginHist = onSnapshot(
       lhQuery,
       (snap) => {
@@ -5581,10 +5629,10 @@ function startLiveSync(activeUser, onUpdate) {
     };
 
     const liveQueries = [
-      { key: `uid:${uid}`, q: query(colRef, where('targetUid', '==', uid), limit(30)) },
+      { key: `uid:${uid}`, q: query(colRef, where('targetUid', '==', uid), limit(20)) },
       ...Array.from(targetRoles).map((tr) => ({
         key: `role:${tr}`,
-        q: query(colRef, where('targetRole', '==', tr), limit(30)),
+        q: query(colRef, where('targetRole', '==', tr), limit(20)),
       })),
     ];
 
@@ -5607,6 +5655,15 @@ function startLiveSync(activeUser, onUpdate) {
       activeUnsubscribers.push(unsub);
     });
   }
+
+  // Load owner-scoped drafts once per live sync startup so initial fetchCloudState is not needed
+  fetchUserDrafts(uid)
+    .then((drafts) => {
+      if (Array.isArray(drafts)) {
+        onUpdate({ drafts });
+      }
+    })
+    .catch(() => {});
 
   return stopLiveSync;
 }
@@ -6076,6 +6133,7 @@ window.LeyecoFirebaseSDK = {
   createRoleRequest,
   fetchRoleRequests,
   getLatestLiveRoleRequests: () => (Array.isArray(latestLiveRoleRequests) ? latestLiveRoleRequests.slice() : null),
+  getLatestLiveUsers: () => (Array.isArray(latestLiveUsers) ? latestLiveUsers.slice() : null),
   reviewRoleRequest,
   deleteRoleRequest,
   normalizeUserRolesList,
@@ -6097,6 +6155,8 @@ window.LeyecoFirebaseSDK = {
   fetchCloudState,
   startLiveSync,
   stopLiveSync,
+  isLiveSyncActive: () => activeUnsubscribers.length > 0,
+  isQuotaExhaustedRecently,
   getAdminBootstrapStatus,
   markCloudAdminExists,
 };
