@@ -256,9 +256,11 @@ if (host) {
         timestamp: new Date().toLocaleString('en-PH'),
       };
 
+      const nextStage = nextStatus === 'Pending Funds Check' ? 'Budget Officer' : 'Warehouse Section Head';
       await updateDoc(doc(db, 'requisitions', reqId), {
         status: nextStatus,
-        stockBranchSuggested: branch,
+        currentStage: nextStage,
+        stock_branch: branch,
         ...(risNo ? { risNo } : {}),
         approvalHistory: arrayUnion(auditEntry),
         updatedAt: serverTimestamp(),

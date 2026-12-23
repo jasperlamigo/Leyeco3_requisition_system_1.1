@@ -1062,17 +1062,6 @@
     history.unshift(newEntry);
     writeJson(STORAGE_KEYS.SIG_HISTORY, history);
 
-    const regNotif = addNotification(
-      {
-        targetRole: 'Admin',
-        title: 'Security Signature Registered',
-        message: `${resolvedName} (${resolvedRole}) registered their official account signature.`,
-        type: 'signature',
-        ref: normEmail || resolvedRoleKey,
-      },
-      { skipRemote: true }
-    );
-
     pushCloud((sdk) => {
       const isCurrentAdmin = String(curSession?.role || '').trim().toLowerCase() === 'admin';
       const archiveTask =
@@ -1086,7 +1075,6 @@
       const tasks = [
         sdk.saveUserSignature(userSigRecord),
         archiveTask.then(() => sdk.createSignatureHistory(newEntry)),
-        sdk.createNotification(regNotif),
       ];
       if (updatedProfile) {
         tasks.push(sdk.upsertApproverProfile(resolvedRoleKey, updatedProfile));
@@ -1318,22 +1306,10 @@
     history.unshift(newEntry);
     writeJson(STORAGE_KEYS.SIG_HISTORY, history);
 
-    const regNotif = addNotification(
-      {
-        targetRole: 'Admin',
-        title: 'Security Signature Registered',
-        message: `${resolvedName} (${resolvedRole}) registered their official account signature.`,
-        type: 'signature',
-        ref: normEmail || roleKey,
-      },
-      { skipRemote: true }
-    );
-
     pushCloud((sdk) => {
       const tasks = [
         sdk.upsertApproverProfile(roleKey, profile),
         sdk.createSignatureHistory(newEntry),
-        sdk.createNotification(regNotif),
       ];
       if (userSigRecord) {
         tasks.push(sdk.saveUserSignature(userSigRecord));
@@ -1632,18 +1608,6 @@
           },
           { skipRemote: true, stage: displayNextStage }
         );
-    const adminNotif = addNotification(
-      {
-        targetRole: 'Admin',
-        title: `New Requisition ${rfControlNo}`,
-        message: isAutoFinal
-          ? `${requestorName} (${department}) submitted ${rfControlNo}. All pre-approval roles auto-approved; ready for BAC.${autoSummary}`
-          : `${requestorName} (${department}) submitted ${rfControlNo} awaiting ${displayNextStage} signature.${autoSummary}`,
-        type: 'requisition',
-        ref: rfControlNo,
-      },
-      { skipRemote: true, skipEmail: true, stage: displayNextStage }
-    );
     const submitActorNotif = addNotification(
       {
         targetRole: newReq.ownerUid ? 'User' : (submittedByRole || 'Requestor'),
@@ -1689,7 +1653,6 @@
     pushCloud((sdk) => {
       const ops = [
         createdNotif ? sdk.createNotification(createdNotif) : null,
-        sdk.createNotification(adminNotif),
         sdk.createNotification(submitActorNotif),
         sdk.createNotification(bacCanvassNotif),
         sdk.createNotification(bacAbstractNotif),

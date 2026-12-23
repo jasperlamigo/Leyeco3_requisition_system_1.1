@@ -4909,21 +4909,17 @@
                     knownUnreadNotifIds.add(String(userNotif.id));
                   }
                 }
-                if (String(sigActorRole).toLowerCase() !== 'admin') {
+                if (!isFirstActivation && String(sigActorRole).toLowerCase() !== 'admin') {
                   Store.addNotification(
                     {
                       targetRole: 'Admin',
-                      title: isFirstActivation
-                        ? 'Signature Activated'
-                        : 'Welcome Back — Signature Active Again',
-                      message: isFirstActivation
-                        ? `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) registered and activated their official e-signature for the first time.`
-                        : `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) returned after 30+ days and reactivated their e-signature.`,
+                      title: 'Welcome Back — Signature Active Again',
+                      message: `${sigActorName} (${sigActorRole}${sigActorEmail ? ` • ${sigActorEmail}` : ''}) returned after 30+ days and reactivated their e-signature.`,
                       type: 'signature',
                       ref: sigActorEmail || sigActorRole,
                     },
                     {
-                      stage: isFirstActivation ? 'First Signature Activated' : 'Signature Reactivated',
+                      stage: 'Signature Reactivated',
                       actions: [{ label: 'View Login History', url: '/html/admin/dashboard.html?view=login-history', variant: 'primary' }],
                     }
                   );
